@@ -13,7 +13,13 @@ from umseitig.config import Settings
 from umseitig.db import DbSession
 from umseitig.imports.importer import import_path
 from umseitig.imports.schemas import AlbumName, PairingMode, SessionOut, SideOut
-from umseitig.imports.sessions import _side_out, session_out, update_session
+from umseitig.imports.sessions import (
+    _lock_session,
+    _settle,
+    _side_out,
+    session_out,
+    update_session,
+)
 from umseitig.models import (
     Album,
     ImportLoad,
@@ -130,11 +136,20 @@ def upload_files(
 
 
 def _reject(
-    db: DbSession, sides: list[PhotoSide], user: User, status: int, detail: str
+    db: DbSession,
+    sides: list[PhotoSide],
+    user: User,
+    status: int,
+    detail: str,
+    settle: uuid.UUID | None = None,
 ) -> NoReturn:
     now = datetime.now(UTC)
     for side in sides:
         side.discarded_at, side.discarded_by = now, user.id
+    if settle is not None:
+        # a pairing that ran meanwhile may have warned about the side that is gone now
+        db.flush()
+        _settle(db, db.get_one(ImportSession, settle))
     db.commit()
     raise HTTPException(status_code=status, detail=detail)
 
@@ -185,6 +200,7 @@ def add_back(
             front.first_seen_at if front else datetime.now(UTC),
         )
         row.load_number = front.load_number if front else None
+        row.added_back = True
         db.add(row)
         db.commit()  # the importer works on its own connection
         import_path(
@@ -204,16 +220,24 @@ def add_back(
     if len(sides) != 1:
         _reject(db, sides, user, 422, "one_page_only")
     side = sides[0]
+    if row.session_id is not None:
+        # the lock of the import check, so a mode switch finishes before this attaches or after
+        _lock_session(db, row.session_id)
     # compare and set, so a change made while the file was importing is not overwritten
-    expected = version if version is not None else db.get_one(Photo, photo_id).version
-    new_version = db.scalar(
-        update(Photo)
-        .where(Photo.id == photo_id, Photo.version == expected, Photo.deleted_at.is_(None))
-        .values(version=expected + 1)
-        .returning(Photo.version)
+    current = db.scalar(select(Photo.version).where(Photo.id == photo_id))
+    expected = version if version is not None else current
+    new_version = (
+        None
+        if expected is None
+        else db.scalar(
+            update(Photo)
+            .where(Photo.id == photo_id, Photo.version == expected, Photo.deleted_at.is_(None))
+            .values(version=expected + 1)
+            .returning(Photo.version)
+        )
     )
     if new_version is None:
-        _reject(db, sides, user, 409, "version_conflict")
+        _reject(db, sides, user, 409, "version_conflict", row.session_id)
     position = None
     for old in db.scalars(
         select(PhotoSide).where(PhotoSide.photo_id == photo_id, PhotoSide.kind == "back")

@@ -249,6 +249,7 @@ class SourceFile(Base):
     media_type: Mapped[str | None] = mapped_column(String)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     page_count: Mapped[int | None] = mapped_column(Integer)
+    added_back: Mapped[bool] = mapped_column(Boolean, default=False)
     state: Mapped[str] = mapped_column(String, default="seen")
     error: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)

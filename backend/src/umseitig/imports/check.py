@@ -16,7 +16,7 @@ from umseitig.imports.schemas import (
     UnsessionedOut,
     WarningOut,
 )
-from umseitig.imports.sessions import _settle, _side_out, load_rows, session_out
+from umseitig.imports.sessions import _lock_session, _settle, _side_out, load_rows, session_out
 from umseitig.models import (
     AlbumPhoto,
     ImportLoad,
@@ -31,26 +31,6 @@ from umseitig.models import now as utcnow
 
 def _refuse(status: int, code: str) -> HTTPException:
     return HTTPException(status_code=status, detail=code)
-
-
-def _lock_session(db: Session, session_id: UUID) -> ImportSession | None:
-    """Takes the write lock before anything is read.
-
-    A no-op UPDATE does it on both databases: SQLite only starts its transaction at the first
-    write (and `with_for_update` is ignored there), PostgreSQL locks the row. The session row
-    serialises every action on a session, so settling it never works on half the picture.
-    """
-    db.execute(
-        update(ImportSession)
-        .where(ImportSession.id == session_id)
-        .values(state=ImportSession.state, updated_at=ImportSession.updated_at)
-        .execution_options(synchronize_session=False)
-    )
-    return db.scalars(
-        select(ImportSession)
-        .where(ImportSession.id == session_id)
-        .execution_options(populate_existing=True)
-    ).first()
 
 
 def _lock_file(db: Session, file_id: UUID) -> SourceFile | None:

@@ -90,7 +90,7 @@ def stop_session(
 def set_session_mode(
     session_id: uuid.UUID, body: ModeIn, user: Editor, db: DbSession, request: Request
 ) -> SessionOut:
-    switch_mode(db, session_id, body.pairing_mode, user, datetime.now(UTC))
+    switch_mode(db, session_id, body.pairing_mode, user)
     return session_out(db, _get(db, session_id), request.app.state.settings.data_dir)
 
 

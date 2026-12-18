@@ -6,7 +6,7 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import Engine, delete, func, select, update
+from sqlalchemy import Engine, and_, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role
@@ -179,9 +179,14 @@ def _write(
     db.flush()
 
 
-def _reset(db: Session, file_ids: Any) -> None:
-    """Hard-deletes the provisional photos of these files; their sides become pending again."""
-    side_filter = PhotoSide.source_file_id.in_(file_ids)
+def _reset(db: Session, file_ids: Any, *, keep_envelope: bool = False) -> None:
+    """Hard-deletes the provisional photos of these files; their sides become pending again.
+
+    Discarded sides are out of pairing and stay as they are.
+    """
+    side_filter = and_(PhotoSide.source_file_id.in_(file_ids), PhotoSide.discarded_at.is_(None))
+    if keep_envelope:
+        side_filter = and_(side_filter, PhotoSide.kind != "envelope")
     photo_ids = list(
         db.scalars(select(PhotoSide.photo_id).where(side_filter, PhotoSide.photo_id.is_not(None)))
     )
@@ -193,10 +198,20 @@ def _reset(db: Session, file_ids: Any) -> None:
 
 
 def _pair_load_rows(
-    db: Session, session: ImportSession, number: int, in_load: list[SourceFile]
+    db: Session,
+    session: ImportSession,
+    number: int,
+    in_load: list[SourceFile],
+    *,
+    keep_envelope: bool = False,
 ) -> None:
-    """Pairs the pending sides of one load with the session's mode; the photos start hidden."""
-    ready = [f for f in in_load if f.state == "imported"]
+    """Pairs the pending sides of one load with the session's mode; the photos start hidden.
+
+    A file added as the back of a photo is no part of the scan order: its sides wait as backs.
+    With `keep_envelope` the sides already marked as envelope stay it.
+    """
+    added = [f.id for f in in_load if f.added_back]
+    ready = [f for f in in_load if f.state == "imported" and not f.added_back]
     by_id = {f.id: f for f in in_load}
     sides = {
         s.id: s
@@ -210,7 +225,11 @@ def _pair_load_rows(
         )
     }
     envelope_file = None
-    if session.expects_envelope and number == 1 and ready:
+    if keep_envelope:
+        envelope_file = next(
+            (s.source_file_id for s in sides.values() if s.kind == "envelope"), None
+        )
+    elif session.expects_envelope and number == 1 and ready:
         envelope_file = min(
             ready, key=lambda f: (natural_key(f.original_name), f.first_seen_at, f.id)
         ).id
@@ -223,26 +242,41 @@ def _pair_load_rows(
     _write(db, result, sides, by_id, session.album_id, visible=False)
     if result.envelope and session.album_id is not None:
         db.get_one(Album, session.album_id).envelope_side_id = result.envelope[0]
+    db.execute(
+        update(PhotoSide)
+        .where(PhotoSide.source_file_id.in_(added), PhotoSide.discarded_at.is_(None))
+        .values(kind="back", photo_id=None, position=None)
+        .execution_options(synchronize_session=False)
+    )
 
 
-def switch_mode(db: Session, session_id: UUID, mode: str, user: User, now: datetime) -> None:
-    """Re-pairs a session in the import check with another mode; manual fixes are dropped.
+def _lock_session(db: Session, session_id: UUID) -> ImportSession | None:
+    """Takes the write lock before anything is read.
 
-    The photos of a checking session are all hidden and unedited, so they are deleted and made
-    anew. The envelope is found again by the same rule, so it keeps its sides.
+    A no-op UPDATE does it on both databases: SQLite only starts its transaction at the first
+    write (and `with_for_update` is ignored there), PostgreSQL locks the row. The session row
+    serialises every action on a session, so settling it never works on half the picture.
     """
-    # the same session-row lock as update_session, so a pairing job and a switch never interleave
     db.execute(
         update(ImportSession)
         .where(ImportSession.id == session_id)
-        .values(state=ImportSession.state)
+        .values(state=ImportSession.state, updated_at=ImportSession.updated_at)
         .execution_options(synchronize_session=False)
     )
-    session = db.scalars(
+    return db.scalars(
         select(ImportSession)
         .where(ImportSession.id == session_id)
         .execution_options(populate_existing=True)
     ).first()
+
+
+def switch_mode(db: Session, session_id: UUID, mode: str, user: User) -> None:
+    """Re-pairs a session in the import check with another mode; manual fixes are dropped.
+
+    The photos of a checking session are all hidden and unedited, so they are deleted and made
+    anew. The envelope keeps its sides, and the backs added by hand wait to be attached again.
+    """
+    session = _lock_session(db, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="not_found")
     if session.user_id != user.id and user.role != Role.admin:
@@ -257,7 +291,7 @@ def switch_mode(db: Session, session_id: UUID, mode: str, user: User, now: datet
             .execution_options(populate_existing=True)
         )
     )
-    _reset(db, [f.id for f in files if f.state in ("imported", "failed")])
+    _reset(db, [f.id for f in files if f.state in ("imported", "failed")], keep_envelope=True)
     db.execute(
         update(ImportLoad)
         .where(ImportLoad.session_id == session_id)
@@ -265,7 +299,8 @@ def switch_mode(db: Session, session_id: UUID, mode: str, user: User, now: datet
         .execution_options(synchronize_session=False)
     )
     for number in sorted({f.load_number for f in files if f.load_number is not None}):
-        _pair_load_rows(db, session, number, [f for f in files if f.load_number == number])
+        in_load = [f for f in files if f.load_number == number]
+        _pair_load_rows(db, session, number, in_load, keep_envelope=True)
     db.flush()
     _settle(db, session)
 
