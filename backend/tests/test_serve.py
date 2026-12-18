@@ -112,6 +112,7 @@ def test_serve_imports_a_dropped_file_and_renders_its_preview(
         import_dir=str(import_dir),
         base_url=base,
         poll_seconds="1",
+        stable_seconds="0",
         load_pause_seconds="1",
     )
     pids: set[int] = set()

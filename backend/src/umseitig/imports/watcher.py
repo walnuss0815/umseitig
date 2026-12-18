@@ -200,7 +200,11 @@ def _follow(
     passes = row.stable_passes + 1
     path = str(row.source_path)
     readable = _readable(path)
-    if readable and passes >= STABLE_PASSES:
+    # A network share can stall a copy for longer than a few passes, so a file also has to stay
+    # unchanged for a while; an empty file is a copy that has not begun.
+    quiet = now - row.last_change_at >= timedelta(seconds=settings.stable_seconds)
+    complete = readable and stat.st_size > 0
+    if complete and passes >= STABLE_PASSES and quiet:
         if _update_if(db, row, {"state": "ready", "stable_passes": passes}, same_file=True):
             enqueue(
                 db,
@@ -209,8 +213,8 @@ def _follow(
                 priority=Priority.IMPORT,
                 dedupe_key=f"import:{row.id}",
             )
-    elif not readable and now - row.last_change_at >= NEVER_READY:
-        reason = "file did not become readable"
+    elif not complete and now - row.last_change_at >= NEVER_READY:
+        reason = "file did not become readable" if not readable else "file is empty"
         if _update_if(db, row, {"state": "failed", "error": reason}, same_file=True):
             if row.session_id:
                 _enqueue_pairing(db, row)

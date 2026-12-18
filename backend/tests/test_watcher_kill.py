@@ -29,6 +29,7 @@ def test_killing_the_worker_never_loses_or_repeats_a_file(
 ) -> None:
     make_user("editor", username="alice")
     settings.poll_seconds = 1
+    settings.stable_seconds = 0
     hooks = tmp_path / "hooks"
     hooks.mkdir()
     folder = settings.import_dir / "alice"

@@ -61,6 +61,7 @@ class Watch:
 
 @pytest.fixture
 def watch(engine: Engine, settings: Settings, db: Session) -> Watch:
+    settings.stable_seconds = 0  # the passes below are 3 s apart
     return Watch(engine, settings, db)
 
 
@@ -203,6 +204,45 @@ def test_growing_file_waits(watch: Watch, make_user: Callable[..., User], photo:
     (row,) = watch.rows()
     assert row.state == "imported"
     assert row.size_bytes == len(data)
+
+
+def test_file_must_stay_unchanged_for_the_stable_time(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.settings.stable_seconds = 30
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)  # a stalled upload looks like this
+    watch.scan(8)  # first seen at 3 s, unchanged since: 21 s
+    assert [(r.state, r.stable_passes) for r in watch.rows()] == [("seen", 7)]
+    assert source.exists()
+    watch.scan(2)  # 27 s
+    assert watch.rows()[0].state == "seen"
+    watch.scan()  # 30 s
+    assert watch.rows()[0].state == "imported"
+    assert not source.exists()
+
+
+def test_empty_file_is_never_ready(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = watch.folder("alice") / "scan.jpg"
+    source.touch()
+    watch.scan(5)
+    assert [(r.state, r.stable_passes) for r in watch.rows()] == [("seen", 4)]
+    source.write_bytes(photo.read_bytes())  # the upload goes on
+    watch.scan(4)
+    assert watch.rows()[0].state == "imported"
+
+    other = watch.folder("alice") / "never.jpg"
+    other.touch()
+    watch.scan(3)
+    scan_once(watch.engine, watch.settings, T0 + 13 * PASS + NEVER_READY)
+    row = watch.rows()[-1]
+    assert (row.state, row.error) == ("failed", "file is empty")
+    assert (watch.folder("_error") / "never.jpg").exists()
 
 
 def test_same_name_again_is_new_file(
@@ -518,6 +558,8 @@ def test_changed_file_is_re_enqueued_after_the_importer_reset_it(
     (row,) = watch.rows()
     assert (row.state, row.stable_passes) == ("seen", 0)
     assert source.exists()
+    row.last_change_at = T0  # the importer stamped real time; the passes here run on T0 time
+    watch.db.commit()
     watch.scan(jobs=False)
     assert watch.rows()[0].state == "seen"
     watch.scan(jobs=False)
