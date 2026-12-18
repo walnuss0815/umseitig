@@ -8,7 +8,14 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.imports import pairing
-from umseitig.imports.schemas import CheckOut, SessionOut, UnsessionedOut, WarningOut
+from umseitig.imports.schemas import (
+    CheckOut,
+    ConfirmIn,
+    SessionOut,
+    SideAction,
+    UnsessionedOut,
+    WarningOut,
+)
 from umseitig.imports.sessions import _settle, _side_out, load_rows, session_out
 from umseitig.models import (
     AlbumPhoto,
@@ -26,9 +33,28 @@ def _refuse(status: int, code: str) -> HTTPException:
     return HTTPException(status_code=status, detail=code)
 
 
-def _photo(db: Session, photo_id: UUID, version: int) -> Photo:
+def _lock(db: Session, side: PhotoSide) -> None:
+    """Serialises the actions on one load (one file without a session); refuses open loads."""
+    file = db.get_one(SourceFile, side.source_file_id)
+    if file.session_id is None:
+        db.execute(select(SourceFile.id).where(SourceFile.id == file.id).with_for_update())
+        return
+    load = db.scalars(
+        select(ImportLoad)
+        .where(ImportLoad.session_id == file.session_id, ImportLoad.number == file.load_number)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if load is None or load.closed_at is None:
+        raise _refuse(409, "load_open")
+
+
+def _locked_photo(db: Session, photo_id: UUID, version: int | None) -> Photo:
     photo = db.scalars(
-        select(Photo).where(Photo.id == photo_id, Photo.deleted_at.is_(None)).with_for_update()
+        select(Photo)
+        .where(Photo.id == photo_id, Photo.deleted_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).first()
     if photo is None:
         raise _refuse(404, "not_found")
@@ -37,26 +63,41 @@ def _photo(db: Session, photo_id: UUID, version: int) -> Photo:
     return photo
 
 
-def _side(db: Session, side_id: UUID) -> PhotoSide:
-    side = db.get(PhotoSide, side_id)
-    if side is None or side.discarded_at is not None:
-        raise _refuse(404, "not_found")
-    return side
-
-
 def _sides_of(db: Session, photo: Photo) -> dict[str, PhotoSide]:
-    sides = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == photo.id))
+    sides = db.scalars(
+        select(PhotoSide)
+        .where(PhotoSide.photo_id == photo.id)
+        .execution_options(populate_existing=True)
+    )
     return {s.kind: s for s in sides}
 
 
-def _closed(db: Session, *sides: PhotoSide) -> None:
-    for side in sides:
-        file = db.get_one(SourceFile, side.source_file_id)
-        if file.session_id is None:
-            continue  # files without a session have no loads
-        load = db.get(ImportLoad, (file.session_id, file.load_number or 0))
-        if load is None or load.closed_at is None:
-            raise _refuse(409, "load_open")
+def _open_photo(db: Session, photo_id: UUID, version: int) -> tuple[Photo, dict[str, PhotoSide]]:
+    """The photo with its sides, read after the load is locked, so the version is current."""
+    front = db.scalars(
+        select(PhotoSide).where(PhotoSide.photo_id == photo_id, PhotoSide.kind == "front")
+    ).first()
+    if front is None:
+        raise _refuse(404, "not_found")
+    _lock(db, front)
+    photo = _locked_photo(db, photo_id, version)
+    return photo, _sides_of(db, photo)
+
+
+def _open_side(db: Session, body: SideAction) -> PhotoSide:
+    """The side as the client saw it: same photo, same photo version."""
+    side = db.get(PhotoSide, body.side_id)
+    if side is None:
+        raise _refuse(404, "not_found")
+    _lock(db, side)
+    db.refresh(side)
+    if side.discarded_at is not None:
+        raise _refuse(404, "not_found")
+    if side.photo_id != body.photo_id:
+        raise _refuse(409, "version_conflict")
+    if side.photo_id is not None:
+        _locked_photo(db, side.photo_id, body.version)
+    return side
 
 
 def _loose_warnings(sides: Sequence[PhotoSide]) -> list[tuple[PhotoSide, pairing.Warning]]:
@@ -143,30 +184,30 @@ def _finish(db: Session, sides: Sequence[PhotoSide], data_dir: Path) -> SessionO
     return check_out(db, data_dir)
 
 
-def _front_and_back(db: Session, photo: Photo) -> tuple[PhotoSide, PhotoSide]:
-    found = _sides_of(db, photo)
-    if "back" not in found:
+def _front_and_back(sides: dict[str, PhotoSide]) -> tuple[PhotoSide, PhotoSide]:
+    if "back" not in sides:
         raise _refuse(409, "no_back")
-    _closed(db, found["front"], found["back"])
-    return found["front"], found["back"]
+    return sides["front"], sides["back"]
 
 
 def swap(db: Session, photo_id: UUID, version: int, data_dir: Path) -> SessionOut | CheckOut:
-    photo = _photo(db, photo_id, version)
-    front, back = _front_and_back(db, photo)
+    photo, sides = _open_photo(db, photo_id, version)
+    front, back = _front_and_back(sides)
     # one step at a time: a photo may never hold two sides of one kind, not even for a moment
     back.photo_id = None
     db.flush()
     front.kind = "back"
     db.flush()
     back.kind, back.photo_id = "front", photo.id
+    # the positions go along, so a front stays on an even position and a back on an odd one
+    front.position, back.position = back.position, front.position
     photo.version += 1
     return _finish(db, [front, back], data_dir)
 
 
 def no_back(db: Session, photo_id: UUID, version: int, data_dir: Path) -> SessionOut | CheckOut:
-    photo = _photo(db, photo_id, version)
-    front, back = _front_and_back(db, photo)
+    photo, sides = _open_photo(db, photo_id, version)
+    front, back = _front_and_back(sides)
     back.photo_id = None
     photo.version += 1
     return _finish(db, [front, back], data_dir)
@@ -175,10 +216,22 @@ def no_back(db: Session, photo_id: UUID, version: int, data_dir: Path) -> Sessio
 def attach(
     db: Session, photo_id: UUID, version: int, side_id: UUID, data_dir: Path
 ) -> SessionOut | CheckOut:
-    photo = _photo(db, photo_id, version)
-    back = _side(db, side_id)
-    found = _sides_of(db, photo)
-    _closed(db, found["front"], back)
+    photo, found = _open_photo(db, photo_id, version)
+    back = db.get(PhotoSide, side_id)
+    if back is None:
+        raise _refuse(404, "not_found")
+    here = db.get_one(SourceFile, found["front"].source_file_id)
+    there = db.get_one(SourceFile, back.source_file_id)
+    same = (
+        here.id == there.id
+        if here.session_id is None
+        else (here.session_id, here.load_number) == (there.session_id, there.load_number)
+    )
+    if not same:
+        raise _refuse(409, "not_applicable")
+    db.refresh(back)
+    if back.discarded_at is not None:
+        raise _refuse(404, "not_found")
     if "back" in found:
         raise _refuse(409, "has_back")
     if back.kind != "back" or back.photo_id is not None:
@@ -188,11 +241,10 @@ def attach(
     return _finish(db, [found["front"], back], data_dir)
 
 
-def discard(db: Session, user: User, side_id: UUID, data_dir: Path) -> SessionOut | CheckOut:
-    side = _side(db, side_id)
+def discard(db: Session, user: User, body: SideAction, data_dir: Path) -> SessionOut | CheckOut:
+    side = _open_side(db, body)
     if side.kind not in ("front", "back"):
         raise _refuse(409, "not_applicable")
-    _closed(db, side)
     others: list[PhotoSide] = []
     if side.photo_id is not None:
         photo = db.get_one(Photo, side.photo_id)
@@ -208,8 +260,8 @@ def discard(db: Session, user: User, side_id: UUID, data_dir: Path) -> SessionOu
     return _finish(db, [side, *others], data_dir)
 
 
-def shift(db: Session, side_id: UUID, data_dir: Path) -> SessionOut | CheckOut:
-    side = _side(db, side_id)
+def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOut:
+    side = _open_side(db, body)
     file = db.get_one(SourceFile, side.source_file_id)
     session = db.get(ImportSession, file.session_id) if file.session_id else None
     if (
@@ -219,7 +271,6 @@ def shift(db: Session, side_id: UUID, data_dir: Path) -> SessionOut | CheckOut:
         or side.position is None
     ):
         raise _refuse(409, "not_applicable")
-    _closed(db, side)
     rows = load_rows(db, session.id)
     in_load = {f.id for f in rows.files.values() if f.load_number == file.load_number}
     sides = [
@@ -232,6 +283,8 @@ def shift(db: Session, side_id: UUID, data_dir: Path) -> SessionOut | CheckOut:
         s.position = (s.position or 0) + 1
     doomed = {s.photo_id for s in moving if s.photo_id is not None}
     affected = [s for s in sides if s in moving or s.photo_id in doomed]
+    # what stays behind keeps its kind: a back never turns into a photo on its own
+    was = {s.id: s.kind for s in affected if s not in moving}
     slots = list(
         db.scalars(
             select(AlbumPhoto.position)
@@ -257,7 +310,8 @@ def shift(db: Session, side_id: UUID, data_dir: Path) -> SessionOut | CheckOut:
         s = by_position[position]
         if s.kind != "pending":
             continue  # already taken as the back of the front before it
-        if position % 2 == 0 and position != last:
+        is_front = was[s.id] == "front" if s.id in was else position % 2 == 0 and position != last
+        if is_front:
             photo = Photo(
                 id=uuid.uuid7(),
                 origin_album_id=session.album_id,
@@ -282,9 +336,16 @@ def shift(db: Session, side_id: UUID, data_dir: Path) -> SessionOut | CheckOut:
     return _finish(db, affected, data_dir)
 
 
-def confirm(db: Session, user: User, session_id: UUID, number: int, data_dir: Path) -> SessionOut:
-    session = db.get(ImportSession, session_id)
-    load = db.get(ImportLoad, (session_id, number))
+def confirm(db: Session, user: User, body: ConfirmIn, data_dir: Path) -> SessionOut | CheckOut:
+    if body.file_id is not None:
+        return _confirm_file(db, body.file_id, data_dir)
+    session = db.get(ImportSession, body.session_id) if body.session_id else None
+    load = db.scalars(
+        select(ImportLoad)
+        .where(ImportLoad.session_id == body.session_id, ImportLoad.number == body.number)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
     if session is None or load is None:
         raise _refuse(404, "not_found")
     if load.closed_at is None:
@@ -293,3 +354,25 @@ def confirm(db: Session, user: User, session_id: UUID, number: int, data_dir: Pa
     db.flush()
     _settle(db, session)
     return session_out(db, session, data_dir)
+
+
+def _confirm_file(db: Session, file_id: UUID, data_dir: Path) -> CheckOut:
+    file = db.scalars(select(SourceFile).where(SourceFile.id == file_id).with_for_update()).first()
+    if file is None or file.state != "imported":
+        raise _refuse(404, "not_found")
+    if file.session_id is not None:
+        raise _refuse(409, "not_applicable")
+    sides = list(
+        db.scalars(
+            select(PhotoSide)
+            .where(PhotoSide.source_file_id == file.id, PhotoSide.discarded_at.is_(None))
+            .execution_options(populate_existing=True)
+        )
+    )
+    if not sides:
+        raise _refuse(404, "not_found")
+    for s in sides:
+        s.is_blank, s.looks_like_photo = False, False
+    db.flush()
+    _show_clean(db, [file.id])
+    return check_out(db, data_dir)

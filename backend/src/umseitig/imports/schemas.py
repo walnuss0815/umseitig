@@ -114,11 +114,22 @@ class AttachIn(PhotoAction):
 
 class SideAction(BaseModel):
     side_id: uuid.UUID
+    # the photo as the client saw it; both null for a waiting back
+    photo_id: uuid.UUID | None
+    version: int | None
 
 
 class ConfirmIn(BaseModel):
-    session_id: uuid.UUID
-    number: int
+    session_id: uuid.UUID | None = None
+    number: int | None = None
+    file_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_target(self) -> Self:
+        by_load = self.session_id is not None and self.number is not None
+        if by_load == (self.file_id is not None):
+            raise ValueError("give a session_id and number, or a file_id")
+        return self
 
 
 class UnsessionedOut(BaseModel):

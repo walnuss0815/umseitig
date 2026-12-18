@@ -43,17 +43,18 @@ def attach(body: AttachIn, _: Editor, db: DbSession, request: Request) -> Sessio
 
 @router.post("/pairs/shift")
 def shift(body: SideAction, _: Editor, db: DbSession, request: Request) -> SessionOut | CheckOut:
-    return check.shift(db, body.side_id, request.app.state.settings.data_dir)
+    return check.shift(db, body, request.app.state.settings.data_dir)
 
 
 @router.post("/pairs/discard")
 def discard(
     body: SideAction, user: Editor, db: DbSession, request: Request
 ) -> SessionOut | CheckOut:
-    return check.discard(db, user, body.side_id, request.app.state.settings.data_dir)
+    return check.discard(db, user, body, request.app.state.settings.data_dir)
 
 
 @router.post("/loads/confirm")
-def confirm(body: ConfirmIn, user: Editor, db: DbSession, request: Request) -> SessionOut:
-    data_dir = request.app.state.settings.data_dir
-    return check.confirm(db, user, body.session_id, body.number, data_dir)
+def confirm(
+    body: ConfirmIn, user: Editor, db: DbSession, request: Request
+) -> SessionOut | CheckOut:
+    return check.confirm(db, user, body, request.app.state.settings.data_dir)

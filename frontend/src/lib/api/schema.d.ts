@@ -419,13 +419,12 @@ export interface components {
         };
         /** ConfirmIn */
         ConfirmIn: {
+            /** File Id */
+            file_id?: string | null;
             /** Number */
-            number: number;
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            session_id: string;
+            number?: number | null;
+            /** Session Id */
+            session_id?: string | null;
         };
         /** FailedFileOut */
         FailedFileOut: {
@@ -630,11 +629,15 @@ export interface components {
         };
         /** SideAction */
         SideAction: {
+            /** Photo Id */
+            photo_id: string | null;
             /**
              * Side Id
              * Format: uuid
              */
             side_id: string;
+            /** Version */
+            version: number | null;
         };
         /** SideOut */
         SideOut: {
@@ -917,7 +920,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionOut"];
+                    "application/json": components["schemas"]["SessionOut"] | components["schemas"]["CheckOut"];
                 };
             };
             /** @description Validation Error */
