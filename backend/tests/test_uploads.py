@@ -1,0 +1,354 @@
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tests.photos.generate import generate_files
+from umseitig.config import Settings
+from umseitig.models import Album, ImportSession, Photo, PhotoSide, SourceFile
+from umseitig.storage.previews import preview_relpaths, render_previews
+
+HEADERS = {"X-Umseitig": "1"}
+Upload = list[tuple[str, bytes]]
+
+
+@pytest.fixture
+def editor_client(login_as: Callable[[str], TestClient]) -> TestClient:
+    return login_as("editor")
+
+
+@pytest.fixture(scope="session")
+def files(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    return generate_files(tmp_path_factory.mktemp("files"))
+
+
+def upload(client: TestClient, items: Upload, **data: str) -> Any:
+    return client.post(
+        "/api/v1/uploads",
+        files=[("files[]", (name, content, "application/octet-stream")) for name, content in items],
+        data={"pairing_mode": "scan_order"} | data,
+    )
+
+
+def uploaded_photo(
+    client: TestClient, photos: dict[str, list[Path]]
+) -> tuple[UUID, dict[str, Any]]:
+    response = upload(
+        client,
+        [("front.jpg", photos["front"][0].read_bytes())],
+        pairing_mode="fronts_only",
+    )
+    assert response.status_code == 201
+    (pair,) = response.json()["loads"][0]["pairs"]
+    return UUID(pair["photo_id"]), pair
+
+
+def add_back(client: TestClient, photo_id: UUID, content: bytes, **data: str) -> Any:
+    return client.post(
+        f"/api/v1/photos/{photo_id}/back", files={"file": ("back.jpg", content)}, data=data
+    )
+
+
+def test_upload_four_images_closes_session(
+    editor_client: TestClient, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    sources = [
+        test_photos["front"][0],
+        test_photos["back"][0],
+        test_photos["front"][1],
+        test_photos["back"][1],
+    ]
+    response = upload(
+        editor_client,
+        [(f"s{n}.jpg", path.read_bytes()) for n, path in enumerate(sources)],
+        album_name="Holiday",
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["kind"] == "upload" and body["state"] == "closed"
+    assert body["album"]["name"] == "Holiday" and body["pending_files"] == 0
+    (load,) = body["loads"]
+    assert load["closed"] and len(load["pairs"]) == 2 and load["warnings"] == []
+    assert all(pair["back"] is not None for pair in load["pairs"])
+    photos = db.scalars(select(Photo)).all()
+    assert len(photos) == 2 and all(p.visible for p in photos)
+    rows = db.scalars(select(SourceFile)).all()
+    assert {(r.channel, r.state, r.imported_by) for r in rows} == {
+        ("upload", "imported", db.scalars(select(ImportSession.user_id)).one())
+    }
+    assert db.scalars(select(Album.name)).all() == ["Holiday"]
+
+
+def test_upload_three_images_needs_checking(
+    editor_client: TestClient, test_photos: dict[str, list[Path]]
+) -> None:
+    sources = [test_photos["front"][0], test_photos["back"][0], test_photos["front"][1]]
+    response = upload(editor_client, [(f"s{n}.jpg", p.read_bytes()) for n, p in enumerate(sources)])
+    body = response.json()
+    assert body["state"] == "checking" and body["album"] is None
+    (load,) = body["loads"]
+    assert len(load["pairs"]) == 1 and len(load["waiting_backs"]) == 1
+
+
+def test_upload_into_existing_album(
+    editor_client: TestClient, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    album = Album(name="Old")
+    db.add(album)
+    db.commit()
+    content = test_photos["front"][0].read_bytes()
+    body = upload(
+        editor_client, [("a.jpg", content)], pairing_mode="fronts_only", album_id=str(album.id)
+    ).json()
+    assert body["album"] == {"id": str(album.id), "name": "Old"}
+    missing = upload(
+        editor_client,
+        [("a.jpg", content)],
+        pairing_mode="fronts_only",
+        album_id="018f0000-0000-7000-8000-000000000000",
+    )
+    assert (missing.status_code, missing.json()) == (404, {"detail": "album_not_found"})
+    both = upload(editor_client, [("a.jpg", content)], album_id=str(album.id), album_name="X")
+    assert both.status_code == 422
+
+
+def test_upload_heic_fails_that_file(
+    editor_client: TestClient, files: dict[str, Path], test_photos: dict[str, list[Path]]
+) -> None:
+    response = upload(
+        editor_client,
+        [
+            ("a.jpg", test_photos["front"][0].read_bytes()),
+            ("b.heic", files["heic_header"].read_bytes()),
+        ],
+        pairing_mode="fronts_only",
+    )
+    body = response.json()
+    assert [(f["name"], f["error"]) for f in body["failed_files"]] == [
+        ("b.heic", "HEIC is not supported yet")
+    ]
+    assert body["state"] == "checking" and len(body["loads"][0]["pairs"]) == 1
+
+
+def test_upload_size_limit(
+    editor_client: TestClient,
+    settings: Settings,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    settings.max_file_mb = 1
+    big = test_photos["front"][0].read_bytes().ljust(1024 * 1024 + 5, b"\0")
+    response = upload(
+        editor_client,
+        [("big.jpg", big), ("small.jpg", test_photos["front"][0].read_bytes())],
+        pairing_mode="fronts_only",
+    )
+    body = response.json()
+    assert [(f["name"], f["error"]) for f in body["failed_files"]] == [
+        ("big.jpg", "file is larger than the size limit")
+    ]
+    assert not list((settings.data_dir / "tmp").iterdir())
+
+
+def test_upload_name_is_not_a_path(
+    editor_client: TestClient,
+    db: Session,
+    settings: Settings,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    name = "../../evil/" + "x" * 300 + ".jpg"
+    response = upload(
+        editor_client,
+        [(name, test_photos["front"][0].read_bytes())],
+        pairing_mode="fronts_only",
+    )
+    assert response.status_code == 201
+    (row,) = db.scalars(select(SourceFile)).all()
+    assert row.original_name == name[:255]
+    assert row.stored_relpath is not None and row.stored_relpath.startswith("originals/")
+    assert not (settings.data_dir.parent / "evil").exists()
+    assert not (settings.data_dir / "evil").exists()
+    assert not list((settings.data_dir / "tmp").iterdir())
+
+
+def test_add_back_replaces_and_frees_old_back(
+    editor_client: TestClient, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    photo_id, pair = uploaded_photo(editor_client, test_photos)
+    first = add_back(editor_client, photo_id, test_photos["back"][0].read_bytes())
+    assert first.status_code == 200
+    one = first.json()
+    assert one["photo_id"] == str(photo_id) and one["version"] == 2
+    assert one["back"]["file_name"] == "back.jpg" and one["back"]["preview_400"] is None
+
+    second = add_back(
+        editor_client, photo_id, test_photos["back"][1].read_bytes(), version=str(one["version"])
+    )
+    two = second.json()
+    assert second.status_code == 200 and two["version"] == 3
+
+    sides = {s.id: s for s in db.scalars(select(PhotoSide))}
+    assert sides[UUID(pair["front"]["id"])].kind == "front"
+    new = sides[UUID(two["back"]["id"])]
+    assert (new.kind, new.photo_id) == ("back", photo_id)
+    old = sides[UUID(one["back"]["id"])]
+    assert (old.kind, old.photo_id) == ("back", None)
+    backs = [s for s in sides.values() if s.photo_id == photo_id and s.kind == "back"]
+    assert backs == [new]
+    assert db.get_one(Photo, photo_id).version == 3
+    channels = {r.channel: r.session_id for r in db.scalars(select(SourceFile))}
+    assert set(channels) == {"upload"}
+
+
+def test_add_back_conflicts_and_bad_input(
+    editor_client: TestClient,
+    db: Session,
+    files: dict[str, Path],
+    test_photos: dict[str, list[Path]],
+) -> None:
+    photo_id, _ = uploaded_photo(editor_client, test_photos)
+    back = test_photos["back"][0].read_bytes()
+    stale = add_back(editor_client, photo_id, back, version="7")
+    assert (stale.status_code, stale.json()) == (409, {"detail": "version_conflict"})
+
+    two_pages = add_back(editor_client, photo_id, files["tiff_2page"].read_bytes())
+    assert two_pages.status_code == 422
+    broken = add_back(editor_client, photo_id, files["heic_header"].read_bytes())
+    assert (broken.status_code, broken.json()) == (422, {"detail": "HEIC is not supported yet"})
+    missing = add_back(editor_client, UUID(int=1), back)
+    assert (missing.status_code, missing.json()) == (404, {"detail": "not_found"})
+
+    db.expire_all()
+    assert db.get_one(Photo, photo_id).version == 1
+    attached = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == photo_id)).all()
+    assert [s.kind for s in attached] == ["front"]
+    # nothing rejected is left behind as a waiting back
+    loose = db.scalars(
+        select(PhotoSide).where(PhotoSide.photo_id.is_(None), PhotoSide.discarded_at.is_(None))
+    ).all()
+    assert loose == []
+
+
+def test_preview_pending_then_served(
+    editor_client: TestClient,
+    db: Session,
+    settings: Settings,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    _, pair = uploaded_photo(editor_client, test_photos)
+    side_id = UUID(pair["front"]["id"])
+    url = f"/api/v1/sides/{side_id}/preview/400"
+    pending = editor_client.get(url)
+    assert (pending.status_code, pending.json()) == (404, {"detail": "preview_pending"})
+
+    side = db.get_one(PhotoSide, side_id)
+    row = db.get_one(SourceFile, side.source_file_id)
+    assert row.stored_relpath is not None and row.media_type is not None
+    render_previews(
+        settings.data_dir,
+        row.stored_relpath,
+        side_id,
+        0,
+        max_pixels=settings.max_megapixels * 1_000_000,
+        media_type=row.media_type,
+    )
+    served = editor_client.get(url)
+    assert served.status_code == 200
+    assert served.headers["content-type"] == "image/webp"
+    assert served.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert served.content == (settings.data_dir / preview_relpaths(side_id, 0)["400"]).read_bytes()
+    assert editor_client.get(f"/api/v1/sides/{side_id}/preview/2048").status_code == 200
+    assert editor_client.get(f"/api/v1/sides/{side_id}/preview/800").status_code == 422
+
+    side.discarded_at = side.created_at
+    db.commit()
+    gone = editor_client.get(url)
+    assert (gone.status_code, gone.json()) == (404, {"detail": "not_found"})
+
+
+def make_side(db: Session, user_id: UUID) -> tuple[PhotoSide, Photo]:
+    photo = Photo()
+    db.add(photo)
+    db.flush()
+    file = SourceFile(
+        channel="upload", original_name="x.jpg", state="imported", imported_by=user_id
+    )
+    db.add(file)
+    db.flush()
+    side = PhotoSide(
+        source_file_id=file.id, page_index=0, photo_id=photo.id, kind="front", width=1, height=1
+    )
+    db.add(side)
+    db.commit()
+    return side, photo
+
+
+@pytest.mark.parametrize(
+    ("actor", "status"),
+    [("anonymous", 401), ("viewer", 404), ("editor", 404), ("admin", 404)],
+)
+def test_preview_roles(
+    client: TestClient,
+    login_as: Callable[[str], TestClient],
+    db: Session,
+    make_user: Callable[..., Any],
+    actor: str,
+    status: int,
+) -> None:
+    side, _ = make_side(db, make_user("editor", username="owner").id)
+    if actor != "anonymous":
+        login_as(actor)
+    response = client.get(f"/api/v1/sides/{side.id}/preview/400")
+    assert response.status_code == status
+    if status == 404:
+        assert response.json() == {"detail": "preview_pending"}
+
+
+@pytest.mark.parametrize(
+    ("actor", "status"),
+    [("anonymous", 401), ("viewer", 403), ("editor", 201), ("admin", 201)],
+)
+def test_upload_roles(
+    client: TestClient,
+    login_as: Callable[[str], TestClient],
+    test_photos: dict[str, list[Path]],
+    actor: str,
+    status: int,
+) -> None:
+    if actor != "anonymous":
+        login_as(actor)
+    response = client.post(
+        "/api/v1/uploads",
+        files=[("files[]", ("a.jpg", test_photos["front"][0].read_bytes()))],
+        data={"pairing_mode": "fronts_only"},
+        headers=HEADERS,
+    )
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("actor", "status"),
+    [("anonymous", 401), ("viewer", 403), ("editor", 200), ("admin", 200)],
+)
+def test_add_back_roles(
+    client: TestClient,
+    login_as: Callable[[str], TestClient],
+    db: Session,
+    make_user: Callable[..., Any],
+    test_photos: dict[str, list[Path]],
+    actor: str,
+    status: int,
+) -> None:
+    _, photo = make_side(db, make_user("editor", username="owner").id)
+    if actor != "anonymous":
+        login_as(actor)
+    response = client.post(
+        f"/api/v1/photos/{photo.id}/back",
+        files={"file": ("b.jpg", test_photos["back"][0].read_bytes())},
+        headers=HEADERS,
+    )
+    assert response.status_code == status

@@ -1,0 +1,208 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Literal, NoReturn
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy import select, update
+
+from umseitig.auth.deps import Role, require_role
+from umseitig.config import Settings
+from umseitig.db import DbSession
+from umseitig.imports.importer import import_path
+from umseitig.imports.schemas import AlbumName, PairingMode, SessionOut, SideOut
+from umseitig.imports.sessions import _side_out, session_out, update_session
+from umseitig.models import Album, ImportSession, Photo, PhotoSide, SourceFile, User
+from umseitig.storage.previews import preview_relpaths
+
+router = APIRouter(prefix="/api/v1")
+
+Editor = Annotated[User, Depends(require_role(Role.editor))]
+Viewer = Annotated[User, Depends(require_role(Role.viewer))]
+CHUNK = 1 << 20
+CACHE_FOREVER = "private, max-age=31536000, immutable"
+
+
+class BackOut(BaseModel):
+    photo_id: uuid.UUID
+    version: int
+    back: SideOut
+
+
+def _stream(upload: UploadFile, settings: Settings) -> Path:
+    """Copies the upload to data/tmp, up to one byte past the limit for the importer to reject."""
+    tmp_dir = settings.data_dir / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    path = tmp_dir / str(uuid.uuid7())
+    left = settings.max_file_mb * 1024 * 1024 + 1
+    with path.open("wb") as out:
+        while left > 0 and (chunk := upload.file.read(min(CHUNK, left))):
+            out.write(chunk)
+            left -= len(chunk)
+    return path
+
+
+def _name(upload: UploadFile) -> str:
+    return (upload.filename or "upload")[:255]  # display only, never part of a path
+
+
+def _new_file(
+    user: User, upload: UploadFile, session_id: uuid.UUID | None, now: datetime
+) -> SourceFile:
+    return SourceFile(
+        session_id=session_id,
+        imported_by=user.id,
+        channel="upload",
+        original_name=_name(upload),
+        state="ready",
+        first_seen_at=now,
+        last_change_at=now,
+    )
+
+
+@router.post("/uploads", status_code=201)
+def upload_files(
+    files: Annotated[list[UploadFile], File(alias="files[]")],
+    pairing_mode: Annotated[PairingMode, Form()],
+    user: Editor,
+    db: DbSession,
+    request: Request,
+    album_id: Annotated[uuid.UUID | None, Form()] = None,
+    album_name: Annotated[AlbumName | None, Form()] = None,
+) -> SessionOut:
+    settings: Settings = request.app.state.settings
+    if album_id is not None and album_name is not None:
+        raise HTTPException(status_code=422, detail="give at most one of album_name and album_id")
+    if album_id is not None:
+        if db.get(Album, album_id) is None:
+            raise HTTPException(status_code=404, detail="album_not_found")
+    elif album_name is not None:
+        album = Album(name=album_name)
+        db.add(album)
+        db.flush()
+        album_id = album.id
+    now = datetime.now(UTC)
+    session = ImportSession(
+        user_id=user.id,
+        album_id=album_id,
+        kind="upload",
+        pairing_mode=pairing_mode,
+        expects_envelope=False,
+        state="stopping",
+        stopped_at=now,
+    )
+    db.add(session)
+    db.flush()
+    paths: list[Path] = []
+    try:
+        rows = []
+        for upload in files:
+            paths.append(_stream(upload, settings))
+            rows.append(_new_file(user, upload, session.id, now))
+        db.add_all(rows)
+        db.commit()  # the importer works on its own connection
+        for row, path in zip(rows, paths, strict=True):
+            import_path(
+                request.app.state.engine,
+                settings,
+                row.id,
+                path,
+                delete_source=True,
+                enqueue_pairing=False,
+            )
+    finally:
+        for path in paths:
+            path.unlink(missing_ok=True)
+    db.commit()  # drop the rows loaded before the import, it changed them
+    update_session(
+        db, session.id, datetime.now(UTC), timedelta(seconds=settings.load_pause_seconds)
+    )
+    return session_out(db, session, settings.data_dir)
+
+
+def _reject(
+    db: DbSession, sides: list[PhotoSide], user: User, status: int, detail: str
+) -> NoReturn:
+    now = datetime.now(UTC)
+    for side in sides:
+        side.discarded_at, side.discarded_by = now, user.id
+    db.commit()
+    raise HTTPException(status_code=status, detail=detail)
+
+
+@router.post("/photos/{photo_id}/back")
+def add_back(
+    photo_id: uuid.UUID,
+    file: Annotated[UploadFile, File()],
+    user: Editor,
+    db: DbSession,
+    request: Request,
+    version: Annotated[int | None, Form()] = None,
+) -> BackOut:
+    settings: Settings = request.app.state.settings
+    conflict = HTTPException(status_code=409, detail="version_conflict")
+    photo = db.get(Photo, photo_id)
+    if photo is None or photo.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="not_found")
+    if version is not None and version != photo.version:
+        raise conflict
+    path = _stream(file, settings)
+    try:
+        row = _new_file(user, file, None, datetime.now(UTC))
+        db.add(row)
+        db.commit()  # the importer works on its own connection
+        import_path(
+            request.app.state.engine,
+            settings,
+            row.id,
+            path,
+            delete_source=True,
+            enqueue_pairing=False,
+        )
+    finally:
+        path.unlink(missing_ok=True)
+    db.refresh(row)  # the importer changed it on another connection
+    if row.state == "failed":
+        raise HTTPException(status_code=422, detail=row.error or "import failed")
+    sides = list(db.scalars(select(PhotoSide).where(PhotoSide.source_file_id == row.id)))
+    if len(sides) != 1:
+        _reject(db, sides, user, 422, "one_page_only")
+    side = sides[0]
+    # compare and set, so a change made while the file was importing is not overwritten
+    expected = version if version is not None else db.get_one(Photo, photo_id).version
+    new_version = db.scalar(
+        update(Photo)
+        .where(Photo.id == photo_id, Photo.version == expected, Photo.deleted_at.is_(None))
+        .values(version=expected + 1)
+        .returning(Photo.version)
+    )
+    if new_version is None:
+        _reject(db, sides, user, 409, "version_conflict")
+    position = None
+    for old in db.scalars(
+        select(PhotoSide).where(PhotoSide.photo_id == photo_id, PhotoSide.kind == "back")
+    ):
+        old.photo_id, position = None, old.position
+    db.flush()  # one back per photo: the old one must be free first
+    side.kind, side.photo_id, side.position = "back", photo_id, position
+    db.flush()
+    return BackOut(
+        photo_id=photo_id,
+        version=new_version,
+        back=_side_out(side, row.original_name, settings.data_dir),
+    )
+
+
+@router.get("/sides/{side_id}/preview/{size}")
+def side_preview(
+    side_id: uuid.UUID, size: Literal["400", "2048"], _: Viewer, db: DbSession, request: Request
+) -> FileResponse:
+    side = db.get(PhotoSide, side_id)
+    if side is None or side.discarded_at is not None:
+        raise HTTPException(status_code=404, detail="not_found")
+    path = request.app.state.settings.data_dir / preview_relpaths(side.id, side.edit_version)[size]
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="preview_pending")
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": CACHE_FOREVER})

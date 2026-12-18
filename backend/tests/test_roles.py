@@ -13,7 +13,7 @@ from umseitig.config import Settings
 from umseitig.models import ImportSession, User
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 26
+ROUTE_COUNT = 29
 START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 

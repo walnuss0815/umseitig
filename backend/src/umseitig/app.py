@@ -8,6 +8,7 @@ from umseitig.config import Settings
 from umseitig.db import make_engine
 from umseitig.imports import check_routes
 from umseitig.imports import routes as import_routes
+from umseitig.imports import upload_routes
 from umseitig.spa import default_static_dir, mount_spa
 from umseitig.users import routes as user_routes
 
@@ -23,5 +24,6 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(user_routes.router)
     app.include_router(import_routes.router)
     app.include_router(check_routes.router)
+    app.include_router(upload_routes.router)
     mount_spa(app, settings.static_dir or default_static_dir())
     return app

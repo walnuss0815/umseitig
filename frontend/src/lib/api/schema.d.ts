@@ -225,6 +225,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/photos/{photo_id}/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Back */
+        post: operations["add_back_api_v1_photos__photo_id__back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions": {
         parameters: {
             query?: never;
@@ -289,6 +306,40 @@ export interface paths {
         put?: never;
         /** Setup */
         post: operations["setup_api_v1_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sides/{side_id}/preview/{size}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Side Preview */
+        get: operations["side_preview_api_v1_sides__side_id__preview__size__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Files */
+        post: operations["upload_files_api_v1_uploads_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -410,6 +461,41 @@ export interface components {
             side_id: string;
             /** Version */
             version: number;
+        };
+        /** BackOut */
+        BackOut: {
+            back: components["schemas"]["SideOut"];
+            /**
+             * Photo Id
+             * Format: uuid
+             */
+            photo_id: string;
+            /** Version */
+            version: number;
+        };
+        /** Body_add_back_api_v1_photos__photo_id__back_post */
+        Body_add_back_api_v1_photos__photo_id__back_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** Version */
+            version?: number | null;
+        };
+        /** Body_upload_files_api_v1_uploads_post */
+        Body_upload_files_api_v1_uploads_post: {
+            /** Album Id */
+            album_id?: string | null;
+            /** Album Name */
+            album_name?: string | null;
+            /** Files[] */
+            "files[]": string[];
+            /**
+             * Pairing Mode
+             * @enum {string}
+             */
+            pairing_mode: "two_page" | "scan_order" | "fronts_only";
         };
         /** CheckOut */
         CheckOut: {
@@ -1099,6 +1185,41 @@ export interface operations {
             };
         };
     };
+    add_back_api_v1_photos__photo_id__back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_add_back_api_v1_photos__photo_id__back_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sessions_api_v1_sessions_get: {
         parameters: {
             query?: {
@@ -1267,6 +1388,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    side_preview_api_v1_sides__side_id__preview__size__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                side_id: string;
+                size: "400" | "2048";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_files_api_v1_uploads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_files_api_v1_uploads_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
                 };
             };
             /** @description Validation Error */
