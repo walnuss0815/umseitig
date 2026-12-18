@@ -9,6 +9,7 @@ from sqlalchemy import Engine
 from umseitig.config import Settings
 from umseitig.db import make_engine
 from umseitig.imports import importer as _importer  # noqa: F401  (registers import.file)
+from umseitig.imports.watcher import run_watcher
 from umseitig.jobs import queue, registry
 from umseitig.storage import previews as _previews  # noqa: F401  (registers previews.render)
 
@@ -63,12 +64,16 @@ def run_worker(
     stop: threading.Event | None = None,
     idle_sleep: float = 1.0,
     name: str | None = None,
+    watch_folders: bool = False,
 ) -> None:
     stop = stop or threading.Event()
     name = name or f"{socket.gethostname()}:{os.getpid()}"
     engine = make_engine(settings.database_url)
     last_purge: datetime | None = None
+    watcher = threading.Thread(target=run_watcher, args=(settings, stop, name), daemon=True)
     try:
+        if watch_folders:
+            watcher.start()
         while not stop.is_set():
             now = _now()
             try:
@@ -84,4 +89,7 @@ def run_worker(
             else:
                 _run(engine, name, job)
     finally:
+        if watcher.is_alive():
+            stop.set()
+            watcher.join(10)
         engine.dispose()

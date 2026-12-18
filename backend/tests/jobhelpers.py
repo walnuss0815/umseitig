@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import Any
 
 from umseitig.config import Settings
+from umseitig.imports import importer, watcher
 from umseitig.jobs import queue
 from umseitig.jobs.registry import register
 from umseitig.jobs.worker import run_worker
+from umseitig.storage.originals import store_original
 
 echoed: list[dict[str, Any]] = []
 
@@ -45,3 +47,51 @@ def run_worker_process(settings: dict[str, Any], lease_seconds: float | None = N
     if lease_seconds is not None:
         queue.LEASE = timedelta(seconds=lease_seconds)
     run_worker(Settings(**settings), idle_sleep=0.2)
+
+
+def run_watching_worker_process(
+    settings: dict[str, Any], hooks_dir: str, lease_seconds: float
+) -> None:
+    """A worker with the folder watcher whose import can be made to hang once, on demand.
+
+    Creating `<hooks_dir>/<stage>.arm` makes the next import reaching that stage rename it to
+    `<stage>.fired` and sleep, so a test can kill the process at exactly that point.
+    """
+    queue.LEASE = timedelta(seconds=lease_seconds)
+    queue.MAX_ATTEMPTS = 10  # every kill costs the running job one attempt
+    watcher.LOCK_TTL = timedelta(seconds=lease_seconds)
+    hooks = Path(hooks_dir)
+    config = Settings(**settings)
+    # the import job reads its settings from the environment
+    os.environ.update(
+        UMSEITIG_SECRET_KEY=config.secret_key.get_secret_value(),
+        UMSEITIG_DATA_DIR=str(config.data_dir),
+        UMSEITIG_IMPORT_DIR=str(config.import_dir),
+        UMSEITIG_EXPORT_DIR=str(config.export_dir),
+        UMSEITIG_DATABASE_URL=config.database_url,
+    )
+
+    def hang(stage: str) -> None:
+        try:
+            (hooks / f"{stage}.arm").rename(hooks / f"{stage}.fired")
+        except FileNotFoundError:
+            return
+        time.sleep(3600)
+
+    real_unlink = Path.unlink
+
+    def store(*args: Any, **kwargs: Any) -> Any:
+        hang("store")
+        return store_original(*args, **kwargs)
+
+    def unlink(self: Path, *args: Any, **kwargs: Any) -> None:
+        watched = config.import_dir in self.parents
+        if watched:
+            hang("before_delete")
+        real_unlink(self, *args, **kwargs)
+        if watched:
+            hang("after_delete")
+
+    importer.store_original = store  # type: ignore[attr-defined]
+    Path.unlink = unlink  # type: ignore[method-assign]
+    run_worker(config, idle_sleep=0.2, watch_folders=True)

@@ -140,6 +140,8 @@ def import_path(
         # commit cannot lose them; the source is deleted only after it
         with Session(engine) as db, db.begin():
             row = db.get_one(SourceFile, source_file_id)
+            if row.channel == "folder" and row.state != "ready":
+                return  # the watcher gave up on it meanwhile
             if row.channel == "folder" and not (
                 stat.st_size == stored.size == row.source_size and stat.st_mtime == row.source_mtime
             ):

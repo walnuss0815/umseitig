@@ -356,3 +356,16 @@ def test_unreadable_source_fails_the_row(
     db.refresh(row)
     assert (row.state, row.error) == ("failed", "file could not be read")
     assert (settings.import_dir / "_error" / source.name).exists()
+
+
+def test_row_the_watcher_gave_up_on_is_not_imported(
+    settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    row.state = "failed"
+    db.commit()
+    import_path(engine, settings, row.id, source, delete_source=True)
+    db.refresh(row)
+    assert row.state == "failed"
+    assert source.exists()

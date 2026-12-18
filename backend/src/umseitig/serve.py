@@ -29,7 +29,7 @@ def uvicorn_kwargs(settings: Settings, host: str, port: int) -> dict[str, Any]:
 def _worker_main(settings: dict[str, Any]) -> None:
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    run_worker(Settings(**settings), stop=stop)
+    run_worker(Settings(**settings), stop=stop, watch_folders=True)
 
 
 def _supervise(settings: Settings, stopping: threading.Event) -> None:

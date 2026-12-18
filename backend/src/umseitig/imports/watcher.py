@@ -1,0 +1,269 @@
+import logging
+import os
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import Engine, select, update
+from sqlalchemy.orm import Session
+
+from umseitig.config import Settings
+from umseitig.db import make_engine
+from umseitig.imports.importer import ERROR_DIR, _enqueue_pairing, move_to_error
+from umseitig.jobs.locks import acquire_lock, release_lock
+from umseitig.jobs.queue import Priority, enqueue
+from umseitig.models import AppSetting, ImportSession, Job, SourceFile, User
+
+log = logging.getLogger(__name__)
+
+WATCHER_LOCK = "folder_watcher"
+LOCK_TTL = timedelta(seconds=30)
+NEVER_READY = timedelta(minutes=10)
+IGNORED_SUFFIXES = (".part", ".tmp")
+FOLDER_ERRORS_KEY = "import_folder_errors"
+STABLE_PASSES = 2
+
+type Listing = dict[str, os.stat_result]
+
+
+def _list_folder(folder: Path, label: str, errors: dict[str, str]) -> Listing | None:
+    """The files to watch in a folder, or None (with the reason in `errors`) if it is unusable."""
+    try:
+        folder.mkdir(exist_ok=True)
+        if not os.access(folder, os.W_OK | os.X_OK):
+            errors[label] = "folder is not writable"
+            return None
+        files: Listing = {}
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name.lower()
+                if name.startswith(".") or name.endswith(IGNORED_SUFFIXES) or not entry.is_file():
+                    continue
+                try:
+                    files[entry.path] = entry.stat()
+                except FileNotFoundError:
+                    continue
+    except OSError as error:
+        errors[label] = f"folder cannot be read: {error.strerror}"
+        return None
+    return files
+
+
+def _readable(path: str) -> bool:
+    try:
+        with Path(path).open("rb") as file:
+            file.read(1)
+    except OSError:
+        return False
+    return True
+
+
+def _already_handled(db: Session, path: str, size: int, mtime: float) -> bool:
+    """A finished row for this very file: it is a leftover the import job cleans up."""
+    rows = db.scalars(
+        select(SourceFile).where(
+            SourceFile.channel == "folder",
+            SourceFile.source_path == path,
+            SourceFile.state.in_(("imported", "failed")),
+        )
+    )
+    return any(row.source_size == size and row.source_mtime == mtime for row in rows)
+
+
+def _update_if(
+    db: Session, row: SourceFile, values: dict[str, Any], *, same_file: bool = False
+) -> bool:
+    """Writes only if the row is still in the state we read, so neither the import job nor the
+    watcher overwrites the other; `same_file` also requires the size and mtime we read."""
+    conditions = [SourceFile.id == row.id, SourceFile.state == row.state]
+    if same_file:
+        conditions += [
+            SourceFile.source_size == row.source_size,
+            SourceFile.source_mtime == row.source_mtime,
+        ]
+    done = db.connection().execute(update(SourceFile).where(*conditions).values(**values))
+    return done.rowcount == 1
+
+
+def _first_sighting(
+    db: Session, now: datetime, path: str, stat: os.stat_result, user_id: UUID | None
+) -> None:
+    if _already_handled(db, path, stat.st_size, stat.st_mtime):
+        return
+    session = None
+    if user_id is not None:
+        session = db.scalar(
+            select(ImportSession).where(
+                ImportSession.user_id == user_id,
+                ImportSession.kind == "folder",
+                ImportSession.state.in_(("active", "stopping")),
+            )
+        )
+        if session:
+            session.last_file_at = now
+    db.add(
+        SourceFile(
+            session_id=session.id if session else None,
+            imported_by=user_id,
+            channel="folder",
+            original_name=Path(path).name,
+            source_path=path,
+            source_size=stat.st_size,
+            source_mtime=stat.st_mtime,
+            state="seen",
+            first_seen_at=now,
+            last_change_at=now,
+            stable_passes=0,
+        )
+    )
+    db.commit()
+
+
+def _follow(
+    db: Session, settings: Settings, now: datetime, row: SourceFile, stat: os.stat_result
+) -> None:
+    if row.state == "ready":
+        return  # the import job owns it, and re-checks the file itself
+    if (stat.st_size, stat.st_mtime) != (row.source_size, row.source_mtime):
+        _update_if(
+            db,
+            row,
+            {
+                "source_size": stat.st_size,
+                "source_mtime": stat.st_mtime,
+                "last_change_at": now,
+                "stable_passes": 0,
+            },
+            same_file=True,
+        )
+        db.commit()
+        return
+    passes = row.stable_passes + 1
+    path = str(row.source_path)
+    readable = _readable(path)
+    if readable and passes >= STABLE_PASSES:
+        if _update_if(db, row, {"state": "ready", "stable_passes": passes}, same_file=True):
+            enqueue(
+                db,
+                "import.file",
+                {"source_file_id": str(row.id)},
+                priority=Priority.IMPORT,
+                dedupe_key=f"import:{row.id}",
+            )
+    elif not readable and now - row.last_change_at >= NEVER_READY:
+        reason = "file did not become readable"
+        if _update_if(db, row, {"state": "failed", "error": reason}, same_file=True):
+            if row.session_id:
+                _enqueue_pairing(db, row)
+            db.commit()
+            try:
+                move_to_error(settings.import_dir, Path(path), reason)
+            except OSError:
+                log.exception("could not move %s to %s", path, ERROR_DIR)
+        return
+    else:
+        _update_if(db, row, {"stable_passes": passes}, same_file=True)
+    db.commit()
+
+
+def _fail_open_row(db: Session, row: SourceFile, reason: str) -> bool:
+    failed = _update_if(db, row, {"state": "failed", "error": reason})
+    if failed and row.session_id:
+        _enqueue_pairing(db, row)
+    db.commit()
+    return failed
+
+
+def _sweep_stuck(db: Session, settings: Settings, row: SourceFile) -> None:
+    """A ready row whose import job gave up would keep its session from ever finishing."""
+    job_state = db.scalar(
+        select(Job.state)
+        .where(Job.dedupe_key == f"import:{row.id}")
+        .order_by(Job.created_at.desc())
+        .limit(1)
+    )
+    if job_state != "failed":
+        return
+    reason = "import failed repeatedly"
+    if not _fail_open_row(db, row, reason):
+        return
+    path = Path(str(row.source_path))
+    try:
+        if path.exists():
+            move_to_error(settings.import_dir, path, reason)
+    except OSError:
+        log.exception("could not move %s to %s", path, ERROR_DIR)
+
+
+def _record_errors(db: Session, errors: dict[str, str]) -> None:
+    setting = db.get(AppSetting, FOLDER_ERRORS_KEY)
+    if setting is None:
+        if errors:
+            db.add(AppSetting(key=FOLDER_ERRORS_KEY, value=errors))
+    elif setting.value != errors:
+        setting.value = errors
+    db.commit()
+
+
+def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
+    with Session(engine) as db:
+        users = db.execute(select(User.id, User.username).where(User.disabled_at.is_(None))).all()
+    folders: list[tuple[Path, str, UUID | None]] = [(settings.import_dir, "import", None)]
+    folders += [
+        (settings.import_dir / name, f"import/{name}", user_id)
+        for user_id, name in users
+        if name != ERROR_DIR
+    ]
+    errors: dict[str, str] = {}
+    listed: list[tuple[UUID | None, Listing]] = []
+    for folder, label, user_id in folders:
+        if (files := _list_folder(folder, label, errors)) is not None:
+            listed.append((user_id, files))
+    scanned = {str(folder) for folder, label, _ in folders if label not in errors}
+    # the rows are read after the listing: a job that deleted a file meanwhile is already imported
+    with Session(engine, expire_on_commit=False) as db:
+        live = {
+            str(row.source_path): row
+            for row in db.scalars(
+                select(SourceFile).where(
+                    SourceFile.channel == "folder", SourceFile.state.in_(("seen", "ready"))
+                )
+            )
+        }
+        present: set[str] = set()
+        for user_id, files in listed:
+            for path, stat in files.items():
+                present.add(path)
+                if (row := live.get(path)) is None:
+                    _first_sighting(db, now, path, stat, user_id)
+                else:
+                    _follow(db, settings, now, row, stat)
+        for path, row in live.items():
+            if str(Path(path).parent) not in scanned:
+                continue
+            if path not in present:
+                _fail_open_row(db, row, "file disappeared")
+            elif row.state == "ready":
+                _sweep_stuck(db, settings, row)
+        _record_errors(db, errors)
+
+
+def run_watcher(settings: Settings, stop: threading.Event, name: str) -> None:
+    engine = make_engine(settings.database_url)
+    try:
+        while not stop.is_set():
+            now = datetime.now(UTC)
+            try:
+                if acquire_lock(engine, WATCHER_LOCK, name, LOCK_TTL, now):
+                    scan_once(engine, settings, now)
+            except Exception:
+                log.exception("folder scan failed")
+            stop.wait(settings.poll_seconds)
+    finally:
+        try:
+            release_lock(engine, WATCHER_LOCK, name)
+        except Exception:
+            log.exception("could not release the folder watcher lock")
+        engine.dispose()

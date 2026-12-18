@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "create-admin":
         return create_admin(args.username, args.display_name, args.language)
     if args.command == "worker":
-        run_worker(get_settings())
+        run_worker(get_settings(), watch_folders=True)
         return 0
     serve(get_settings(), host=args.host, port=args.port, with_worker=not args.no_worker)
     return 0

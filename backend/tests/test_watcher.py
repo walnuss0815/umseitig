@@ -1,0 +1,448 @@
+import os
+import shutil
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from umseitig.config import Settings
+from umseitig.imports.importer import run_import_job
+from umseitig.imports.watcher import FOLDER_ERRORS_KEY, NEVER_READY, _follow, scan_once
+from umseitig.models import AppSetting, ImportSession, Job, SourceFile, User
+
+T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+PASS = timedelta(seconds=3)
+
+needs_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+
+
+class Watch:
+    def __init__(self, engine: Engine, settings: Settings, db: Session) -> None:
+        self.engine, self.settings, self.db = engine, settings, db
+        self.passes = 0
+        self.ran: set[object] = set()
+
+    def scan(self, times: int = 1, *, jobs: bool = True) -> None:
+        for _ in range(times):
+            scan_once(self.engine, self.settings, T0 + self.passes * PASS)
+            self.passes += 1
+            if jobs:
+                self.run_jobs()
+
+    def run_jobs(self) -> None:
+        self.db.expire_all()
+        for job in self.db.scalars(select(Job).where(Job.type == "import.file")):
+            if job.id not in self.ran:
+                self.ran.add(job.id)
+                run_import_job(self.engine, self.settings, job.payload)
+                job.state = "done"
+                self.db.commit()
+
+    def rows(self) -> list[SourceFile]:
+        self.db.expire_all()
+        return list(self.db.scalars(select(SourceFile).order_by(SourceFile.created_at)))
+
+    def folder(self, name: str | None = None) -> Path:
+        return self.settings.import_dir / name if name else self.settings.import_dir
+
+
+@pytest.fixture
+def watch(engine: Engine, settings: Settings, db: Session) -> Watch:
+    return Watch(engine, settings, db)
+
+
+@pytest.fixture
+def photo(test_photos: dict[str, list[Path]]) -> Path:
+    return test_photos["front"][0]
+
+
+def drop(folder: Path, source: Path, name: str | None = None) -> Path:
+    target = folder / (name or source.name)
+    shutil.copy(source, target)
+    return target
+
+
+def start_session(db: Session, user: User, state: str = "active") -> ImportSession:
+    session = ImportSession(
+        user_id=user.id, kind="folder", pairing_mode="two_page", expects_envelope=False, state=state
+    )
+    db.add(session)
+    db.commit()
+    return session
+
+
+def test_file_in_user_folder_joins_the_session(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    user = make_user("editor", username="alice")
+    session = start_session(db, user)
+    watch.scan()
+    drop(watch.folder("alice"), photo)
+    watch.scan()
+    (row,) = watch.rows()
+    assert (row.session_id, row.imported_by, row.channel) == (session.id, user.id, "folder")
+    assert (row.state, row.original_name, row.first_seen_at) == ("seen", photo.name, T0 + PASS)
+    db.refresh(session)
+    assert session.last_file_at == T0 + PASS
+
+
+def test_stopping_session_still_takes_files(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    session = start_session(db, make_user("editor", username="alice"), "stopping")
+    watch.scan()
+    drop(watch.folder("alice"), photo)
+    watch.scan()
+    assert watch.rows()[0].session_id == session.id
+
+
+def test_file_without_session_has_only_the_user(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    user = make_user("editor", username="alice")
+    start_session(db, user, "closed")
+    watch.scan()
+    drop(watch.folder("alice"), photo)
+    watch.scan()
+    (row,) = watch.rows()
+    assert (row.session_id, row.imported_by) == (None, user.id)
+
+
+def test_main_folder_has_neither(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    start_session(db, make_user("editor", username="alice"))
+    drop(watch.folder(), photo)
+    watch.scan()
+    (row,) = watch.rows()
+    assert (row.session_id, row.imported_by) == (None, None)
+
+
+def test_ignored_files(watch: Watch, make_user: Callable[..., User], photo: Path) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    for name in (".hidden.jpg", "a.part", "b.TMP"):
+        drop(watch.folder("alice"), photo, name)
+    for sub in ("_error", "alice", "nobody"):
+        (watch.folder() / sub).mkdir(exist_ok=True)
+    drop(watch.folder("_error"), photo)
+    drop(watch.folder("nobody"), photo)
+    watch.scan(4)
+    assert watch.rows() == []
+
+
+def test_folder_is_created_for_active_users_only(
+    watch: Watch, make_user: Callable[..., User], db: Session
+) -> None:
+    make_user("editor", username="alice")
+    bob = make_user("editor", username="bob")
+    bob.disabled_at = T0
+    db.commit()
+    watch.scan()
+    assert watch.folder("alice").is_dir()
+    assert not watch.folder("bob").exists()
+
+
+def test_disabled_user_folder_ignored(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    bob = make_user("editor", username="bob")
+    bob.disabled_at = T0
+    db.commit()
+    watch.folder("bob").mkdir()
+    drop(watch.folder("bob"), photo)
+    watch.scan(4)
+    assert watch.rows() == []
+    assert (watch.folder("bob") / photo.name).exists()
+
+
+def test_complete_file_is_imported_after_two_stable_passes(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    watch.scan(2)
+    assert watch.rows()[0].state == "seen"
+    assert source.exists()
+    watch.scan()
+    (row,) = watch.rows()
+    assert row.state == "imported"
+    assert not source.exists()
+
+
+def test_growing_file_waits(watch: Watch, make_user: Callable[..., User], photo: Path) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    data = photo.read_bytes()
+    source = watch.folder("alice") / "slow.jpg"
+    for part in (1, 2, 3):  # size changes on passes 1-3
+        source.write_bytes(data[: len(data) * part // 4])
+        watch.scan()
+        (row,) = watch.rows()
+        assert (row.state, row.stable_passes) == ("seen", 0)
+    source.write_bytes(data)
+    watch.scan()
+    assert watch.rows()[0].stable_passes == 0
+    watch.scan()
+    assert watch.rows()[0].state == "seen"
+    watch.scan()
+    (row,) = watch.rows()
+    assert row.state == "imported"
+    assert row.size_bytes == len(data)
+
+
+def test_same_name_again_is_new_file(
+    watch: Watch, make_user: Callable[..., User], test_photos: dict[str, list[Path]]
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    first = drop(watch.folder("alice"), test_photos["front"][0], "scan.jpg")
+    watch.scan(3)
+    assert not first.exists()
+    second = drop(watch.folder("alice"), test_photos["front"][1], "scan.jpg")
+    watch.scan(3)
+    assert not second.exists()
+    rows = watch.rows()
+    assert [r.state for r in rows] == ["imported", "imported"]
+    assert rows[0].sha256 != rows[1].sha256
+
+
+@pytest.mark.parametrize("state", ["imported", "failed"])
+def test_finished_row_with_file_left_is_not_a_new_file(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path, state: str
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    stat = source.stat()
+    db.add(
+        SourceFile(
+            channel="folder",
+            original_name=source.name,
+            source_path=str(source),
+            source_size=stat.st_size,
+            source_mtime=stat.st_mtime,
+            state=state,
+        )
+    )
+    db.commit()
+    watch.scan(4)
+    assert len(watch.rows()) == 1
+    assert source.exists()
+
+
+@needs_permissions
+def test_never_ready_file_goes_to_error(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    source.chmod(0)
+    watch.scan(3)
+    assert watch.rows()[0].state == "seen"
+    scan_once(watch.engine, watch.settings, T0 + 3 * PASS + NEVER_READY)
+    (row,) = watch.rows()
+    assert (row.state, row.error) == ("failed", "file did not become readable")
+    assert not source.exists()
+    moved = watch.folder("_error") / photo.name
+    assert moved.exists()
+    assert moved.with_name(moved.name + ".txt").read_text().strip() == row.error
+
+
+@needs_permissions
+def test_unwritable_folder_is_skipped_and_reported(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    folder = watch.folder("alice")
+    source = drop(folder, photo)
+    folder.chmod(0o500)
+    try:
+        watch.scan(4)
+        assert watch.rows() == []
+        assert source.exists()
+        db.expire_all()
+        setting = db.get(AppSetting, FOLDER_ERRORS_KEY)
+        assert setting is not None
+        assert list(setting.value) == ["import/alice"]
+    finally:
+        folder.chmod(0o700)
+    watch.scan()
+    db.expire_all()
+    assert db.get(AppSetting, FOLDER_ERRORS_KEY).value == {}  # type: ignore[union-attr]
+    assert len(watch.rows()) == 1
+
+
+def test_disappeared_file_fails(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    user = make_user("editor", username="alice")
+    session = start_session(db, user)
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    watch.scan()
+    source.unlink()
+    watch.scan()
+    (row,) = watch.rows()
+    assert (row.state, row.error) == ("failed", "file disappeared")
+    assert row.session_id == session.id
+    db.expire_all()
+    pairing = [j for j in db.scalars(select(Job)) if j.type == "pairing.update"]
+    assert [j.payload for j in pairing] == [{"session_id": str(session.id)}]
+
+
+def test_ready_file_that_disappears_fails(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    watch.scan(2)
+    watch.scan(jobs=False)
+    assert watch.rows()[0].state == "ready"
+    source.unlink()
+    watch.scan()
+    assert watch.rows()[0].state == "failed"
+
+
+def test_row_set_back_to_seen_is_followed_again(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    watch.scan(2)
+    watch.scan(jobs=False)
+    (row,) = watch.rows()
+    assert row.state == "ready"
+    # what the import job does when it finds the file changed
+    source.write_bytes(photo.read_bytes() + b"\0")
+    stat = source.stat()
+    row.state, row.stable_passes = "seen", 0
+    row.source_size, row.source_mtime = stat.st_size, stat.st_mtime
+    db.commit()
+    watch.run_jobs()  # the job that was already queued finds nothing to do
+    watch.scan(2)
+    (row,) = watch.rows()
+    assert row.state == "imported"
+    assert row.size_bytes == stat.st_size
+
+
+def test_ready_row_whose_import_job_gave_up_fails(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    session = start_session(db, make_user("editor", username="alice"))
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    watch.scan(3, jobs=False)
+    (row,) = watch.rows()
+    assert row.state == "ready"
+    watch.scan(jobs=False)  # the job is still queued: nothing to do
+    assert watch.rows()[0].state == "ready"
+
+    job = db.scalars(select(Job).where(Job.type == "import.file")).one()
+    job.state = "failed"
+    db.commit()
+    watch.scan(jobs=False)
+
+    (row,) = watch.rows()
+    assert (row.state, row.error) == ("failed", "import failed repeatedly")
+    assert not source.exists()
+    moved = watch.folder("_error") / photo.name
+    assert moved.with_name(moved.name + ".txt").read_text().strip() == row.error
+    pairing = [j for j in db.scalars(select(Job)) if j.type == "pairing.update"]
+    assert [j.payload for j in pairing] == [{"session_id": str(session.id)}]
+
+
+def test_changed_file_is_re_enqueued_after_the_importer_reset_it(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    watch.scan(3, jobs=False)
+    (row,) = watch.rows()
+    assert row.state == "ready"
+    source.write_bytes(photo.read_bytes() + b"\0")  # still being written when the job looks
+    watch.run_jobs()  # the importer sends the row back to seen
+    (row,) = watch.rows()
+    assert (row.state, row.stable_passes) == ("seen", 0)
+    assert source.exists()
+    watch.scan(jobs=False)
+    assert watch.rows()[0].state == "seen"
+    watch.scan(jobs=False)
+    assert watch.rows()[0].state == "ready"
+    import_jobs = [j for j in watch.db.scalars(select(Job)) if j.type == "import.file"]
+    assert [j.state for j in import_jobs].count("queued") == 1
+    watch.run_jobs()
+    (row,) = watch.rows()
+    assert row.state == "imported"
+    assert row.size_bytes == len(photo.read_bytes()) + 1
+    assert not source.exists()
+
+
+def test_watcher_writes_only_to_the_row_state_it_read(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    watch.scan(2)
+    stale = db.scalars(select(SourceFile)).one()
+    db.expunge(stale)
+    assert (stale.state, stale.stable_passes) == ("seen", 1)
+    stat = source.stat()
+
+    # the importer moved the row on: it is no longer the row the watcher read
+    row = db.scalars(select(SourceFile)).one()
+    row.state = "imported"
+    db.commit()
+    with Session(watch.engine) as other:
+        _follow(other, watch.settings, T0, stale, stat)
+    assert watch.rows()[0].state == "imported"
+    assert not [j for j in db.scalars(select(Job)) if j.type == "import.file"]
+
+    # the importer reset the row to a new size: the watcher's old view must not count it stable
+    row = db.scalars(select(SourceFile)).one()
+    row.state, row.stable_passes, row.source_size = "seen", 0, stat.st_size + 1
+    db.commit()
+    with Session(watch.engine) as other:
+        _follow(other, watch.settings, T0, stale, stat)
+    (row,) = watch.rows()
+    assert (row.state, row.stable_passes, row.source_size) == ("seen", 0, stat.st_size + 1)
+
+
+def test_failed_row_with_file_left_does_not_block_a_new_file(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    stat = source.stat()
+    db.add(
+        SourceFile(
+            channel="folder",
+            original_name=source.name,
+            source_path=str(source),
+            source_size=stat.st_size,
+            source_mtime=stat.st_mtime,
+            state="failed",
+            error="could not be moved",
+        )
+    )
+    db.commit()
+    watch.scan(4)
+    assert len(watch.rows()) == 1
+    assert source.exists()
+
+    source.write_bytes(photo.read_bytes() + b"\0")  # same name, different file
+    watch.scan(3)
+    rows = watch.rows()
+    assert [r.state for r in rows] == ["failed", "imported"]
+    assert not source.exists()
