@@ -1,6 +1,7 @@
 import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -170,6 +171,41 @@ def test_create_admin_cli(
     finally:
         get_settings.cache_clear()
     assert "password123" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "table"),
+    [
+        ("/api/v1/auth/login", CREDENTIALS, LoginSession),
+        ("/api/v1/setup", SETUP, User),
+    ],
+)
+def test_committed_before_response_starts(
+    settings: Settings,
+    engine: Engine,
+    make_user: Callable[..., User],
+    path: str,
+    body: dict[str, str],
+    table: type[LoginSession | User],
+) -> None:
+    if path.endswith("/login"):
+        make_user("viewer", username="alice")
+    app = create_app(settings)
+    seen: list[int] = []
+
+    async def spy(scope: Any, receive: Any, send: Any) -> None:
+        async def spying_send(message: Any) -> None:
+            if message["type"] == "http.response.start" and scope["path"] == path:
+                with Session(engine) as other:
+                    seen.append(len(other.scalars(select(table)).all()))
+            await send(message)
+
+        await app(scope, receive, spying_send)
+
+    response = TestClient(spy, base_url="https://testserver").post(path, json=body)
+    app.state.engine.dispose()
+    assert response.status_code in (200, 201)
+    assert seen == [1]
 
 
 def test_only_hash_stored(client: TestClient, make_user: Callable[..., User], db: Session) -> None:

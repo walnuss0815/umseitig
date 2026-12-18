@@ -1,11 +1,11 @@
 from collections.abc import Iterator
-from typing import Any
+from typing import Annotated, Any
 
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session
 
@@ -37,6 +37,10 @@ def get_db(request: Request) -> Iterator[Session]:
         except Exception:
             session.rollback()
             raise
+
+
+# scope="function" commits before the response is sent; the default scope commits after it.
+DbSession = Annotated[Session, Depends(get_db, scope="function")]
 
 
 def _config(url: str | None = None) -> Config:

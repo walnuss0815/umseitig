@@ -4,7 +4,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import current_user, public
 from umseitig.auth.passwords import (
@@ -22,13 +21,11 @@ from umseitig.auth.sessions import (
     set_cookie,
 )
 from umseitig.auth.setup import create_first_admin, users_exist
-from umseitig.db import get_db
+from umseitig.db import DbSession
 from umseitig.models import User
 from umseitig.users.schemas import UserOut
 
 router = APIRouter(prefix="/api/v1")
-
-DB = Annotated[Session, Depends(get_db)]
 
 
 class SetupIn(BaseModel):
@@ -44,12 +41,12 @@ class LoginIn(BaseModel):
 
 
 @router.get("/setup", dependencies=[Depends(public)])
-def setup_needed(db: DB) -> dict[str, bool]:
+def setup_needed(db: DbSession) -> dict[str, bool]:
     return {"needed": not users_exist(db)}
 
 
 @router.post("/setup", status_code=201, dependencies=[Depends(public)])
-def setup(body: SetupIn, request: Request, response: Response, db: DB) -> UserOut:
+def setup(body: SetupIn, request: Request, response: Response, db: DbSession) -> UserOut:
     user = create_first_admin(db, body.username, body.display_name, body.password, body.language)
     if user is None:
         raise HTTPException(status_code=409, detail="setup_done")
@@ -58,7 +55,7 @@ def setup(body: SetupIn, request: Request, response: Response, db: DB) -> UserOu
 
 
 @router.post("/auth/login", dependencies=[Depends(public)])
-def login(body: LoginIn, request: Request, response: Response, db: DB) -> UserOut:
+def login(body: LoginIn, request: Request, response: Response, db: DbSession) -> UserOut:
     limiter = request.app.state.login_limiter
     username = normalise_username(body.username)
     keys = [f"user:{username}", f"ip:{request.client.host if request.client else 'unknown'}"]
@@ -79,7 +76,7 @@ def login(body: LoginIn, request: Request, response: Response, db: DB) -> UserOu
 
 
 @router.post("/auth/logout", status_code=204, dependencies=[Depends(public)])
-def logout(request: Request, response: Response, db: DB) -> None:
+def logout(request: Request, response: Response, db: DbSession) -> None:
     token = request.cookies.get(COOKIE_NAME)
     if token:
         end_session(db, token)
