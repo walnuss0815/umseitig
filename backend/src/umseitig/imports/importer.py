@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, update
 from sqlalchemy.orm import Session
 
 from umseitig.config import Settings, get_settings
@@ -86,6 +86,16 @@ def _enqueue_pairing(db: Session, row: SourceFile) -> None:
     )
 
 
+def _mark_removed(engine: Engine, source_file_id: UUID) -> None:
+    """Records that the source is gone, so a file that shows up later is a new one."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(SourceFile)
+            .where(SourceFile.id == source_file_id)
+            .values(source_removed_at=datetime.now(UTC))
+        )
+
+
 def _fail(
     engine: Engine,
     settings: Settings,
@@ -104,14 +114,18 @@ def _fail(
         channel = row.channel
         if enqueue_pairing and row.session_id:
             _enqueue_pairing(db, row)
-    if delete_source and path.exists():
+    if not delete_source:
+        return
+    if path.exists():
         if channel != "folder":
             path.unlink(missing_ok=True)
-            return
-        try:
-            move_to_error(settings.import_dir, path, reason)
-        except OSError:
-            log.exception("could not move %s to %s", path, ERROR_DIR)
+        else:
+            try:
+                move_to_error(settings.import_dir, path, reason)
+            except OSError:
+                log.exception("could not move %s to %s", path, ERROR_DIR)
+                return
+    _mark_removed(engine, source_file_id)
 
 
 def import_path(
@@ -190,8 +204,8 @@ def import_path(
                 )
             if enqueue_pairing:
                 _enqueue_pairing(db, row)
-        if delete_source:
-            _unlink_if_same(path, stored.sha256)
+        if delete_source and _unlink_if_same(path, stored.sha256):
+            _mark_removed(engine, source_file_id)
         return
     _fail(
         engine,
@@ -204,15 +218,20 @@ def import_path(
     )
 
 
-def _unlink_if_same(path: Path, sha256: str) -> None:
-    """Deletes the source only if it is byte for byte the file that was stored."""
+def _unlink_if_same(path: Path, sha256: str) -> bool:
+    """Deletes the source only if it is byte for byte the file that was stored.
+
+    Returns whether the source is gone afterwards.
+    """
     try:
         if sha256_file(path) == sha256:
             path.unlink(missing_ok=True)
         else:
             log.warning("%s changed after it was stored, keeping it", path)
+            return False
     except FileNotFoundError:
         pass
+    return True
 
 
 def _unchanged(row: SourceFile) -> Path | None:
@@ -242,9 +261,11 @@ def run_import_job(engine: Engine, settings: Settings, payload: dict[str, Any]) 
     elif row.state in ("imported", "failed") and (path := _unchanged(row)):
         # a crash between the commit and the delete or move: finish it, never import again
         if row.state == "imported":
-            _unlink_if_same(path, row.sha256 or "")
+            if _unlink_if_same(path, row.sha256 or ""):
+                _mark_removed(engine, row.id)
         else:
             move_to_error(settings.import_dir, path, row.error or "import failed")
+            _mark_removed(engine, row.id)
 
 
 @register("import.file")

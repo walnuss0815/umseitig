@@ -230,7 +230,7 @@ def drop_stamped(folder: Path, source: Path, name: str, content: bytes | None = 
     return target
 
 
-def test_recopy_of_an_imported_file_is_removed(
+def test_recopy_of_an_imported_file_is_imported_again(
     watch: Watch, make_user: Callable[..., User], photo: Path
 ) -> None:
     make_user("editor", username="alice")
@@ -238,11 +238,14 @@ def test_recopy_of_an_imported_file_is_removed(
     source = drop_stamped(watch.folder("alice"), photo, "scan.jpg")
     watch.scan(3)
     assert not source.exists()
-    # Explorer, `cp -p` or rsync -t bring the same bytes back with the same path, size and mtime
+    # Explorer, `cp -p` or rsync -t bring the same bytes back with the same path, size and mtime:
+    # the library keeps duplicates for review, so it is imported again
     drop_stamped(watch.folder("alice"), photo, "scan.jpg")
-    watch.scan(4)
+    watch.scan(3)
     assert not source.exists()
-    assert [r.state for r in watch.rows()] == ["imported"]
+    rows = watch.rows()
+    assert [r.state for r in rows] == ["imported", "imported"]
+    assert rows[0].sha256 == rows[1].sha256
     assert not (watch.folder("_error")).exists()
 
 
@@ -281,6 +284,49 @@ def test_same_stat_but_other_content_is_a_new_file(
     assert [r.state for r in rows] == ["imported", "imported"]
 
 
+def test_file_returning_after_it_disappeared_is_imported(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop_stamped(watch.folder("alice"), photo, "scan.jpg")
+    watch.scan()
+    source.unlink()
+    watch.scan()
+    (row,) = watch.rows()
+    assert (row.state, row.error) == ("failed", "file disappeared")
+    assert row.source_removed_at is not None
+    drop_stamped(watch.folder("alice"), photo, "scan.jpg")  # e.g. a share that hiccuped
+    watch.scan(3)
+    assert [r.state for r in watch.rows()] == ["failed", "imported"]
+
+
+def test_file_moved_back_from_error_is_imported(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop_stamped(watch.folder("alice"), photo, "scan.jpg")
+    stat = source.stat()
+    db.add(
+        SourceFile(
+            channel="folder",
+            original_name=source.name,
+            source_path=str(source),
+            source_size=stat.st_size,
+            source_mtime=stat.st_mtime,
+            state="failed",
+            error="damaged or unreadable file",
+            source_removed_at=T0,  # the importer moved it to _error; the user moved it back
+        )
+    )
+    db.commit()
+    watch.scan(3)
+    assert [r.state for r in watch.rows()] == ["failed", "imported"]
+    assert not source.exists()
+    assert not (watch.folder("_error")).exists()
+
+
 def test_failed_row_with_file_left_is_moved_again(
     watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
 ) -> None:
@@ -303,6 +349,7 @@ def test_failed_row_with_file_left_is_moved_again(
     watch.scan(3)
     assert len(watch.rows()) == 1
     assert not source.exists()
+    assert watch.rows()[0].source_removed_at is not None
     moved = watch.folder("_error") / photo.name
     assert moved.with_name(moved.name + ".txt").read_text().strip() == "import failed repeatedly"
 

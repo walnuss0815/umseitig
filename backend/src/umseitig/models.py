@@ -239,6 +239,7 @@ class SourceFile(Base):
     source_path: Mapped[str | None] = mapped_column(String)
     source_size: Mapped[int | None] = mapped_column(BigInteger)
     source_mtime: Mapped[float | None] = mapped_column(Float)
+    source_removed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     last_change_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     stable_passes: Mapped[int] = mapped_column(Integer, default=0)

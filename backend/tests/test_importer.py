@@ -77,6 +77,7 @@ def test_import_jpeg(
         0
     ].read_bytes()
     assert not source.exists()
+    assert row.source_removed_at is not None
     (side,) = db.scalars(select(PhotoSide).where(PhotoSide.source_file_id == row.id))
     assert (side.kind, side.page_index, side.edit_version) == ("pending", 0, 0)
     assert side.width > 0 and side.height > 0
@@ -175,6 +176,7 @@ def test_failures_move_to_error(
     assert not source.exists()
     db.refresh(row)
     assert (row.state, row.error) == ("failed", reason)
+    assert row.source_removed_at is not None
     assert not list(db.scalars(select(PhotoSide)))
     assert [j.type for j in jobs(db)] == ["pairing.update"]
 
@@ -340,6 +342,7 @@ def test_vanished_source_fails_the_row(
     run_import_job(engine, settings, {"source_file_id": str(row.id)})
     db.refresh(row)
     assert (row.state, row.error) == ("failed", "file disappeared before import")
+    assert row.source_removed_at is not None
     assert not (settings.import_dir / "_error").exists()
     assert [j.type for j in jobs(db)] == ["pairing.update"]
 

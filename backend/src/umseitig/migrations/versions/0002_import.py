@@ -118,6 +118,7 @@ def upgrade() -> None:
         sa.Column("source_path", sa.String(), nullable=True),
         sa.Column("source_size", sa.BigInteger(), nullable=True),
         sa.Column("source_mtime", sa.Float(), nullable=True),
+        sa.Column("source_removed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("first_seen_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("last_change_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("stable_passes", sa.Integer(), nullable=False),

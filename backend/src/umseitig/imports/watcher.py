@@ -63,29 +63,51 @@ def _readable(path: str) -> bool:
     return True
 
 
-def _is_leftover(db: Session, settings: Settings, path: str, stat: os.stat_result) -> bool:
-    """True if the file belongs to a finished row, which is dealt with instead of re-imported.
+def _mark_removed(db: Session, row_id: UUID) -> None:
+    """The source is gone: a file that shows up under this name later is a new one."""
+    db.execute(
+        update(SourceFile)
+        .where(SourceFile.id == row_id)
+        .values(source_removed_at=datetime.now(UTC))
+    )
+    db.commit()
 
-    A matching size and mtime is only a hint: an imported row must also match by checksum, so a
-    different file that happens to carry the same stat is imported as new.
+
+def _move_aside(db: Session, settings: Settings, row_id: UUID, path: Path, reason: str) -> None:
+    try:
+        if path.exists():
+            move_to_error(settings.import_dir, path, reason)
+        _mark_removed(db, row_id)
+    except OSError:
+        log.exception("could not move %s to %s", path, ERROR_DIR)
+
+
+def _is_leftover(db: Session, settings: Settings, path: str, stat: os.stat_result) -> bool:
+    """True if the file is the leftover of a finished row, which is cleaned up, not re-imported.
+
+    Only rows whose source was never removed count: once the importer or watcher has deleted or
+    moved the source, a file with the same stat is one the user brought back, and a new file.
+    A matching size and mtime is only a hint: an imported row must also match by checksum.
     """
     rows = db.scalars(
         select(SourceFile).where(
             SourceFile.channel == "folder",
             SourceFile.source_path == path,
             SourceFile.state.in_(("imported", "failed")),
+            SourceFile.source_removed_at.is_(None),
         )
     )
     for row in rows:
         if (row.source_size, row.source_mtime) != (stat.st_size, stat.st_mtime):
             continue
+        if row.state == "failed":
+            _move_aside(db, settings, row.id, Path(path), row.error or "import failed")
+            return True
         try:
-            if row.state == "failed":
-                move_to_error(settings.import_dir, Path(path), row.error or "import failed")
-                return True
             if row.sha256 and sha256_file(Path(path)) == row.sha256:
-                log.info("%s is already imported, removing the copy", path)
+                log.info("%s is a leftover of an imported file, removing it", path)
                 Path(path).unlink(missing_ok=True)
+                _mark_removed(db, row.id)
                 return True
         except OSError:
             log.exception("could not clean up %s", path)
@@ -187,18 +209,18 @@ def _follow(
             if row.session_id:
                 _enqueue_pairing(db, row)
             db.commit()
-            try:
-                move_to_error(settings.import_dir, Path(path), reason)
-            except OSError:
-                log.exception("could not move %s to %s", path, ERROR_DIR)
+            _move_aside(db, settings, row.id, Path(path), reason)
         return
     else:
         _update_if(db, row, {"stable_passes": passes}, same_file=True)
     db.commit()
 
 
-def _fail_open_row(db: Session, row: SourceFile, reason: str) -> bool:
-    failed = _update_if(db, row, {"state": "failed", "error": reason})
+def _fail_open_row(db: Session, row: SourceFile, reason: str, *, removed: bool = False) -> bool:
+    values: dict[str, Any] = {"state": "failed", "error": reason}
+    if removed:
+        values["source_removed_at"] = datetime.now(UTC)
+    failed = _update_if(db, row, values)
     if failed and row.session_id:
         _enqueue_pairing(db, row)
     db.commit()
@@ -218,12 +240,7 @@ def _sweep_stuck(db: Session, settings: Settings, row: SourceFile) -> None:
     reason = "import failed repeatedly"
     if not _fail_open_row(db, row, reason):
         return
-    path = Path(str(row.source_path))
-    try:
-        if path.exists():
-            move_to_error(settings.import_dir, path, reason)
-    except OSError:
-        log.exception("could not move %s to %s", path, ERROR_DIR)
+    _move_aside(db, settings, row.id, Path(str(row.source_path)), reason)
 
 
 def _record_errors(db: Session, errors: dict[str, str]) -> None:
@@ -280,7 +297,7 @@ def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
             if str(Path(path).parent) not in scanned:
                 continue
             if path not in present:
-                _fail_open_row(db, row, "file disappeared")
+                _fail_open_row(db, row, "file disappeared", removed=True)
             elif row.state == "ready":
                 _sweep_stuck(db, settings, row)
         _record_errors(db, errors)
