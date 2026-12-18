@@ -3,6 +3,7 @@
 docs/
 .worktrees/
 **/node_modules
+.pnpm-store/
 **/.venv
 **/__pycache__
 **/.pytest_cache
