@@ -1,1 +1,26 @@
+import { redirect } from '@sveltejs/kit';
+import { resolve } from '$app/paths';
+import { setLanguage, type Language } from '#lib/i18n.js';
+import { loadSession } from '#lib/session.js';
+import type { LayoutLoad } from './$types';
+
 export const ssr = false;
+
+export const load: LayoutLoad = async ({ url }) => {
+	const { user, setupNeeded } = await loadSession();
+	const path = url.pathname;
+
+	if (setupNeeded && path !== resolve('/setup')) redirect(307, resolve('/setup'));
+	if (!setupNeeded && !user && path !== resolve('/login')) {
+		const next =
+			path === resolve('/') || path === resolve('/setup')
+				? ''
+				: `?next=${encodeURIComponent(path)}`;
+		redirect(307, `${resolve('/login')}${next}`);
+	}
+	if (user && (path === resolve('/login') || path === resolve('/setup')))
+		redirect(307, resolve('/'));
+
+	if (user) setLanguage(user.language as Language);
+	return { user };
+};

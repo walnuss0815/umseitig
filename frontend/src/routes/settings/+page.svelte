@@ -1,5 +1,141 @@
 <script lang="ts">
+	import { invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { api } from '#lib/api/client.js';
+	import Field from '#lib/components/Field.svelte';
+	import OptionSelect from '#lib/components/OptionSelect.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import { errorText } from '#lib/errors.js';
+	import { languageOptions } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+	const user = $derived(data.user);
+
+	let displayName = $derived(user?.display_name ?? '');
+	let email = $derived(user?.email ?? '');
+	let profileStatus = $state('');
+	let profileError = $state('');
+
+	let current = $state('');
+	let next = $state('');
+	let repeat = $state('');
+	let passwordStatus = $state('');
+	let passwordError = $state('');
+
+	async function saveProfile(event: SubmitEvent) {
+		event.preventDefault();
+		profileStatus = profileError = '';
+		const { error, response } = await api.PATCH('/users/me', {
+			body: { display_name: displayName, email: email || null }
+		});
+		if (!response.ok) {
+			profileError = errorText(error, response);
+			return;
+		}
+		await invalidateAll();
+		profileStatus = m.saved();
+	}
+
+	async function changeLanguage(language: string) {
+		const { error, response } = await api.PATCH('/users/me', {
+			body: { language: language as 'de' | 'en' }
+		});
+		if (!response.ok) {
+			profileError = errorText(error, response);
+			return;
+		}
+		// The root layout applies the new language when it reloads the user.
+		await invalidateAll();
+	}
+
+	async function changePassword(event: SubmitEvent) {
+		event.preventDefault();
+		passwordStatus = passwordError = '';
+		if (next !== repeat) {
+			passwordError = m.error_password_mismatch();
+			return;
+		}
+		const { error, response } = await api.POST('/users/me/password', {
+			body: { current_password: current, new_password: next }
+		});
+		if (!response.ok) {
+			passwordError = errorText(error, response);
+			return;
+		}
+		current = next = repeat = '';
+		passwordStatus = m.saved();
+	}
 </script>
 
-<h1>{m.nav_settings()}</h1>
+<div class="mx-auto grid max-w-xl gap-4 p-4">
+	<h1 class="text-xl font-semibold">{m.settings_title()}</h1>
+
+	<Card.Root>
+		<Card.Header><Card.Title><h2>{m.settings_profile()}</h2></Card.Title></Card.Header>
+		<Card.Content>
+			<form class="grid gap-4" onsubmit={saveProfile}>
+				<Field label={m.field_display_name()} bind:value={displayName} required maxlength={100} />
+				<Field label={m.field_email()} type="email" bind:value={email} autocomplete="email" />
+				<OptionSelect
+					label={m.field_language()}
+					options={languageOptions()}
+					value={user?.language}
+					onchange={changeLanguage}
+				/>
+				{#if profileError}
+					<p role="alert" class="text-sm text-destructive">{profileError}</p>
+				{/if}
+				{#if profileStatus}
+					<p role="status" class="text-sm">{profileStatus}</p>
+				{/if}
+				<Button type="submit" class="justify-self-start">{m.save()}</Button>
+			</form>
+		</Card.Content>
+	</Card.Root>
+
+	<Card.Root>
+		<Card.Header><Card.Title><h2>{m.settings_password()}</h2></Card.Title></Card.Header>
+		<Card.Content>
+			<form class="grid gap-4" onsubmit={changePassword}>
+				<Field
+					label={m.field_current_password()}
+					type="password"
+					bind:value={current}
+					required
+					autocomplete="current-password"
+				/>
+				<Field
+					label={m.field_new_password()}
+					type="password"
+					bind:value={next}
+					required
+					minlength={8}
+					autocomplete="new-password"
+				/>
+				<Field
+					label={m.field_password_repeat()}
+					type="password"
+					bind:value={repeat}
+					required
+					autocomplete="new-password"
+				/>
+				{#if passwordError}
+					<p role="alert" class="text-sm text-destructive">{passwordError}</p>
+				{/if}
+				{#if passwordStatus}
+					<p role="status" class="text-sm">{passwordStatus}</p>
+				{/if}
+				<Button type="submit" class="justify-self-start">{m.settings_password_submit()}</Button>
+			</form>
+		</Card.Content>
+	</Card.Root>
+
+	{#if user?.role === 'admin'}
+		<Button variant="outline" href={resolve('/settings/users')} class="justify-self-start">
+			{m.nav_users()}
+		</Button>
+	{/if}
+</div>

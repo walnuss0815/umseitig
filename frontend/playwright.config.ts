@@ -1,6 +1,27 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
+
+// One backend per locale project, each on a fresh data directory, so both start at first-run setup.
+const locales = [
+	{ name: 'en', locale: 'en-US', port: 8765 },
+	{ name: 'de', locale: 'de-DE', port: 8766 }
+];
 
 export default defineConfig({
-	webServer: { command: 'pnpm run build && pnpm run preview', port: 4173 },
-	testMatch: '**/*.e2e.{ts,js}'
+	testDir: 'e2e',
+	testMatch: '**/*.spec.ts',
+	forbidOnly: !!process.env.CI,
+	reporter: process.env.CI ? 'github' : 'list',
+	use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
+	projects: locales.map(({ name, locale, port }) => ({
+		name,
+		use: { locale, baseURL: `http://localhost:${port}` }
+	})),
+	webServer: locales.map(({ port }) => ({
+		command: `export UMSEITIG_DATA_DIR=$(mktemp -d); exec uv run --project ../backend umseitig serve --port ${port}`,
+		url: `http://localhost:${port}/health/ready`,
+		env: {
+			UMSEITIG_SECRET_KEY: 'playwright-secret-key-0123456789abcdef',
+			UMSEITIG_STATIC_DIR: 'build'
+		}
+	}))
 });

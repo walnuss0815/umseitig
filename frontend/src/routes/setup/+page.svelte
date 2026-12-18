@@ -1,0 +1,92 @@
+<script lang="ts">
+	import { goto, invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { api } from '#lib/api/client.js';
+	import Field from '#lib/components/Field.svelte';
+	import OptionSelect from '#lib/components/OptionSelect.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import { errorText } from '#lib/errors.js';
+	import { languageOptions } from '#lib/i18n.js';
+	import { m } from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
+
+	let username = $state('');
+	let displayName = $state('');
+	let password = $state('');
+	let repeat = $state('');
+	let language = $state(getLocale());
+	let error = $state('');
+	let busy = $state(false);
+
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (password !== repeat) {
+			error = m.error_password_mismatch();
+			return;
+		}
+		busy = true;
+		const { error: err, response } = await api.POST('/setup', {
+			body: { username, display_name: displayName, password, language }
+		});
+		busy = false;
+		if (err !== undefined || !response.ok) {
+			error = errorText(err, response);
+			return;
+		}
+		await invalidateAll();
+		await goto(resolve('/'));
+	}
+</script>
+
+<main class="grid min-h-screen place-items-center p-4">
+	<Card.Root class="w-full max-w-sm">
+		<Card.Header>
+			<Card.Title><h1>{m.setup_title()}</h1></Card.Title>
+			<Card.Description>{m.setup_intro()}</Card.Description>
+		</Card.Header>
+		<Card.Content>
+			<form class="grid gap-4" onsubmit={submit}>
+				<Field
+					label={m.field_username()}
+					bind:value={username}
+					required
+					maxlength={32}
+					autocomplete="username"
+					autocapitalize="none"
+				/>
+				<Field
+					label={m.field_display_name()}
+					bind:value={displayName}
+					required
+					maxlength={100}
+					autocomplete="name"
+				/>
+				<Field
+					label={m.field_password()}
+					type="password"
+					bind:value={password}
+					required
+					minlength={8}
+					autocomplete="new-password"
+				/>
+				<Field
+					label={m.field_password_repeat()}
+					type="password"
+					bind:value={repeat}
+					required
+					autocomplete="new-password"
+				/>
+				<OptionSelect
+					label={m.field_language()}
+					options={languageOptions()}
+					bind:value={language}
+				/>
+				{#if error}
+					<p role="alert" class="text-sm text-destructive">{error}</p>
+				{/if}
+				<Button type="submit" disabled={busy}>{m.setup_submit()}</Button>
+			</form>
+		</Card.Content>
+	</Card.Root>
+</main>

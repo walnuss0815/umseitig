@@ -1,0 +1,145 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
+
+type Messages = Record<string, string>;
+
+const load = (locale: string) =>
+	JSON.parse(readFileSync(`messages/${locale}.json`, 'utf8')) as Messages;
+const messages = { en: load('en'), de: load('de') };
+
+const PASSWORD = 'correct-horse-battery';
+
+test.describe.configure({ mode: 'serial' });
+
+let page: Page;
+let m: Messages;
+let other: Messages;
+let ownName: string;
+let otherName: string;
+
+async function newPage(browser: Browser, testInfo: TestInfo) {
+	const { baseURL, locale } = testInfo.project.use;
+	const context = await browser.newContext({ baseURL, locale });
+	return context.newPage();
+}
+
+async function pick(p: Page, label: string, option: string) {
+	await p.getByLabel(label, { exact: true }).click();
+	await p.getByRole('option', { name: option, exact: true }).click();
+}
+
+async function login(p: Page, username: string, password: string) {
+	await p.getByLabel(m.field_username, { exact: true }).fill(username);
+	await p.getByLabel(m.field_password, { exact: true }).fill(password);
+	await p.getByRole('button', { name: m.login_submit }).click();
+}
+
+test.beforeAll(async ({ browser }, testInfo) => {
+	const name = testInfo.project.name === 'de' ? 'de' : 'en';
+	m = messages[name];
+	other = messages[name === 'de' ? 'en' : 'de'];
+	ownName = name === 'de' ? 'Deutsch' : 'English';
+	otherName = name === 'de' ? 'English' : 'Deutsch';
+	page = await newPage(browser, testInfo);
+});
+
+test.afterAll(async () => {
+	await page.context().close();
+});
+
+test('setup creates the first admin', async () => {
+	await page.goto('/');
+	await expect(page).toHaveURL(/\/setup$/);
+	await expect(page.getByRole('heading', { name: m.setup_title })).toBeVisible();
+
+	await page.getByLabel(m.field_username, { exact: true }).fill('admin');
+	await page.getByLabel(m.field_display_name, { exact: true }).fill('Admin');
+	await page.getByLabel(m.field_password, { exact: true }).fill(PASSWORD);
+	await page.getByLabel(m.field_password_repeat, { exact: true }).fill(PASSWORD);
+	await page.getByRole('button', { name: m.setup_submit }).click();
+
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByText(m.photos_empty)).toBeVisible();
+});
+
+test('logout and login', async () => {
+	await page.getByRole('button', { name: m.user_menu }).click();
+	await page.getByRole('menuitem', { name: m.logout }).click();
+	await expect(page).toHaveURL(/\/login/);
+
+	await login(page, 'admin', 'wrong-password-1');
+	await expect(page.getByRole('alert')).toHaveText(m.error_invalid_credentials);
+
+	await login(page, 'admin', PASSWORD);
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByText(m.photos_empty)).toBeVisible();
+});
+
+test('admin creates an editor', async ({ browser }, testInfo) => {
+	await page.getByRole('link', { name: m.nav_settings }).click();
+	await page.getByRole('link', { name: m.nav_users }).click();
+	await page.getByRole('button', { name: m.users_create }).click();
+
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel(m.field_username, { exact: true }).fill('editor1');
+	await dialog.getByLabel(m.field_display_name, { exact: true }).fill('Editor One');
+	await pick(page, m.field_role, m.role_editor);
+	await dialog.getByLabel(m.field_password, { exact: true }).fill(PASSWORD);
+	await dialog.getByRole('button', { name: m.create }).click();
+	await expect(page.getByRole('row', { name: /editor1/ })).toBeVisible();
+
+	// A second create with the same name is rejected and the dialog stays open.
+	await page.getByRole('button', { name: m.users_create }).click();
+	await dialog.getByLabel(m.field_username, { exact: true }).fill('editor1');
+	await dialog.getByLabel(m.field_display_name, { exact: true }).fill('Again');
+	await dialog.getByLabel(m.field_password, { exact: true }).fill(PASSWORD);
+	await dialog.getByRole('button', { name: m.create }).click();
+	await expect(dialog.getByRole('alert')).toHaveText(m.error_username_taken);
+	await page.keyboard.press('Escape');
+
+	// The only admin cannot be demoted.
+	await page.getByRole('button', { name: `${m.users_edit}: admin` }).click();
+	await pick(page, m.field_role, m.role_viewer);
+	await dialog.getByRole('button', { name: m.save }).click();
+	await expect(dialog.getByRole('alert')).toHaveText(m.error_last_admin);
+	await page.keyboard.press('Escape');
+
+	const editor = await newPage(browser, testInfo);
+	await editor.goto('/');
+	await expect(editor).toHaveURL(/\/login/);
+	await login(editor, 'editor1', PASSWORD);
+	await expect(editor.getByText(m.photos_empty)).toBeVisible();
+	await editor.getByRole('link', { name: m.nav_settings }).click();
+	await expect(editor.getByRole('heading', { name: m.settings_title })).toBeVisible();
+	await expect(editor.getByRole('link', { name: m.nav_users })).toHaveCount(0);
+	await editor.goto('/settings/users');
+	await expect(editor).toHaveURL(/\/$/);
+	await editor.context().close();
+});
+
+test('language switch', async () => {
+	await page.goto('/settings');
+	await page.evaluate(() => ((window as unknown as { stay: boolean }).stay = true));
+
+	await pick(page, m.field_language, otherName);
+	await expect(page.getByRole('link', { name: other.nav_photos })).toBeVisible();
+	expect(await page.evaluate(() => (window as unknown as { stay?: boolean }).stay)).toBe(true);
+
+	await page.reload();
+	await expect(page.getByRole('link', { name: other.nav_photos })).toBeVisible();
+
+	await pick(page, other.field_language, ownName);
+	await expect(page.getByRole('link', { name: m.nav_photos })).toBeVisible();
+});
+
+test('phone layout', async () => {
+	await page.setViewportSize({ width: 360, height: 740 });
+	for (const path of ['/', '/settings', '/settings/users']) {
+		await page.goto(path);
+		await expect(page.locator('aside')).toBeHidden();
+		await expect(page.getByRole('navigation', { name: m.nav_main })).toHaveCount(1);
+		await expect(page.getByRole('navigation', { name: m.nav_main })).toBeVisible();
+		const width = await page.evaluate(() => document.documentElement.scrollWidth);
+		expect(width, path).toBeLessThanOrEqual(360);
+	}
+});
