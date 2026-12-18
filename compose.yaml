@@ -1,0 +1,15 @@
+services:
+  umseitig:
+    build: .
+    image: ghcr.io/walnuss0815/umseitig:edge
+    ports:
+      - "8080:8080"
+    env_file: .env
+    volumes:
+      - ./data:/data
+      - ./import:/import
+      - ./export:/export
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
