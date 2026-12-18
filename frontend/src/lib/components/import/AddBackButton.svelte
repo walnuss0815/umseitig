@@ -20,16 +20,25 @@
 		const file = input.files?.[0];
 		if (!file) return;
 		busy = true;
-		const { error, response } = await api.POST('/photos/{photo_id}/back', {
-			params: { path: { photo_id: photoId } },
-			body: { file: file as unknown as string, version },
-			bodySerializer: toFormData
-		});
-		busy = false;
-		input.value = ''; // the same file can be chosen again
-		if (error) {
-			toast.error(response.status === 422 ? m.error_back_unreadable() : errorText(error, response));
-		} else toast.success(m.back_added());
+		try {
+			const { error, response } = await api.POST('/photos/{photo_id}/back', {
+				params: { path: { photo_id: photoId } },
+				body: { file: file as unknown as string, version },
+				bodySerializer: toFormData
+			});
+			if (error) {
+				toast.error(
+					response.status === 422 ? m.error_back_unreadable() : errorText(error, response)
+				);
+			} else {
+				toast.success(m.back_added());
+			}
+		} catch {
+			toast.error(m.error_unknown());
+		} finally {
+			busy = false;
+			input.value = ''; // the same file can be chosen again
+		}
 		await onDone();
 	}
 </script>

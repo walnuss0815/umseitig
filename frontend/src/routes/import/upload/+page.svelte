@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import UploadIcon from '@lucide/svelte/icons/upload';
-	import { api } from '#lib/api/client.js';
+	import { api, type SessionOut } from '#lib/api/client.js';
 	import { toFormData } from '#lib/api/form.js';
 	import Field from '#lib/components/Field.svelte';
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
@@ -45,24 +45,25 @@
 		event.preventDefault();
 		busy = true;
 		error = '';
-		const {
-			data: session,
-			error: err,
-			response
-		} = await api.POST('/uploads', {
-			body: {
-				'files[]': files as unknown as string[],
-				pairing_mode: mode as 'two_page' | 'scan_order' | 'fronts_only',
-				...(album === NEW ? { album_name: albumName.trim() } : {}),
-				...(album !== NEW && album !== NONE ? { album_id: album } : {})
-			},
-			bodySerializer: toFormData
-		});
-		busy = false;
-		if (!session) {
-			error = errorText(err, response);
-			return;
+		let session: SessionOut | undefined;
+		try {
+			const result = await api.POST('/uploads', {
+				body: {
+					'files[]': files as unknown as string[],
+					pairing_mode: mode as 'two_page' | 'scan_order' | 'fronts_only',
+					...(album === NEW ? { album_name: albumName.trim() } : {}),
+					...(album !== NEW && album !== NONE ? { album_id: album } : {})
+				},
+				bodySerializer: toFormData
+			});
+			session = result.data;
+			if (!session) error = errorText(result.error, result.response);
+		} catch {
+			error = m.error_unknown();
+		} finally {
+			busy = false;
 		}
+		if (!session) return;
 		await goto(resolve('/import/sessions/[id]', { id: session.id }));
 	}
 </script>

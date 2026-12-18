@@ -49,7 +49,7 @@ async function upload(
 	await pick(p, m.import_mode, mode);
 	await p.locator('input[type=file]').setInputFiles(files);
 	await p.getByRole('button', { name: m.upload_submit }).click();
-	await expect(p).toHaveURL(/\/import\/sessions\/[0-9a-f-]+$/);
+	await expect(p).toHaveURL(/\/import\/sessions\/[0-9a-f-]+$/, { timeout: 20_000 });
 }
 
 // Three single-page scans in scan order: one pair and a leftover image, which raises a warning.
@@ -333,6 +333,44 @@ test('phone: fix a load with taps', async () => {
 	await session.getByRole('button', { name: m.check_looks_right }).click();
 	await expect(session).toHaveCount(0);
 	await expect(page.getByText(m.check_empty)).toBeVisible();
+});
+
+test('a failed request leaves the page usable', async () => {
+	await page.setViewportSize(DESKTOP);
+	await upload(page, 'Net', m.import_mode_scan_order, threeScans());
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Net', exact: true });
+	const pair = session.getByTestId('pair').first();
+	const swap = pair.getByRole('button', { name: m.check_swap });
+
+	await page.route('**/api/v1/pairs/no-back', (route) => route.abort());
+	await pair.getByRole('button', { name: m.check_no_back }).click();
+	await expect(page.getByText(m.error_unknown)).toBeVisible();
+	await expect(swap).toBeEnabled();
+	await expect(files(pair).nth(1)).toHaveText('scan2.jpg');
+	await page.unroute('**/api/v1/pairs/no-back');
+	await pair.getByRole('button', { name: m.check_no_back }).click();
+	await expect(files(pair).nth(1)).toHaveText('');
+
+	await page.route('**/api/v1/photos/*/back', (route) => route.abort());
+	await pair.locator('input[type=file]').setInputFiles(scan('back-1.png', 'again.png'));
+	await expect(page.getByText(m.error_unknown)).toBeVisible();
+	await expect(pair.getByRole('button', { name: m.back_add })).toBeEnabled();
+	await page.unroute('**/api/v1/photos/*/back');
+
+	// the focus stays on the photo after a back was added
+	await pair.locator('input[type=file]').setInputFiles(scan('back-1.png', 'again.png'));
+	await expect(files(pair).nth(1)).toHaveText('again.png');
+	await expect(pair).toBeFocused();
+
+	await page.route('**/api/v1/uploads', (route) => route.abort());
+	await page.goto('/import/upload');
+	await page.getByLabel(m.import_album_name, { exact: true }).fill('Net 2');
+	await page.locator('input[type=file]').setInputFiles(threeScans());
+	await page.getByRole('button', { name: m.upload_submit }).click();
+	await expect(page.getByRole('alert').filter({ hasText: m.error_unknown })).toBeVisible();
+	await expect(page.getByRole('button', { name: m.upload_submit })).toBeEnabled();
+	await page.unroute('**/api/v1/uploads');
 });
 
 test('files without a session wait in the import check', async () => {

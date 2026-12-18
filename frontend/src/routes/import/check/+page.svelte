@@ -6,6 +6,7 @@
 	import { toast } from 'svelte-sonner';
 	import {
 		api,
+		type CheckOut,
 		type LoadOut,
 		type PairOut,
 		type SessionOut,
@@ -32,14 +33,20 @@
 
 	let { data }: PageProps = $props();
 
+	// The load gives null when the request failed; the last good data stays on screen then.
+	let check = $state<CheckOut | null>(null);
+	$effect.pre(() => {
+		if (data.check) check = data.check;
+	});
+
 	let busy = $state(false);
 	let discarding = $state<Item | null>(null);
 	let attaching = $state<Item | null>(null);
 	let heading: HTMLElement | undefined;
 
-	const unsessioned = $derived(data.check.unsessioned);
+	const unsessioned = $derived(check?.unsessioned ?? { waiting_backs: [], warnings: [] });
 	const nothing = $derived(
-		data.check.sessions.length === 0 &&
+		(check?.sessions.length ?? 0) === 0 &&
 			unsessioned.waiting_backs.length === 0 &&
 			unsessioned.warnings.length === 0
 	);
@@ -73,29 +80,38 @@
 		return Array.from(document.querySelectorAll<HTMLElement>('[data-card]'));
 	}
 
-	// Runs one action, then reloads the check and puts focus back on the photo or its neighbour.
-	async function run(id: string, call: () => Promise<{ error?: unknown; response: Response }>) {
-		if (busy) return;
-		busy = true;
+	// Reloads the check and puts focus back on the photo or its neighbour.
+	async function reload(id: string) {
 		const index = cards().findIndex((card) => card.dataset.card === id);
-		const { error, response } = await call();
-		if (error) {
-			// a stale view also answers 404 once a shift replaced its photos
-			toast.error(
-				response.status === 404 ? m.error_version_conflict() : errorText(error, response)
-			);
-		}
 		await invalidate('app:import-check');
 		await tick();
-		busy = false;
 		const now = cards();
 		(
 			now.find((card) => card.dataset.card === id) ??
 			now[Math.min(index, now.length - 1)] ??
 			heading
-		)?.focus({
-			preventScroll: true
-		});
+		)?.focus({ preventScroll: true });
+	}
+
+	async function run(id: string, call: () => Promise<{ error?: unknown; response: Response }>) {
+		if (busy) return;
+		busy = true;
+		try {
+			const { error, response } = await call();
+			if (error) {
+				// a stale view also answers 404 once a shift replaced its photos
+				toast.error(
+					response.status === 404 ? m.error_version_conflict() : errorText(error, response)
+				);
+			}
+		} catch {
+			toast.error(m.error_unknown());
+		}
+		try {
+			await reload(id);
+		} finally {
+			busy = false;
+		}
 	}
 
 	const photoBody = (item: Item) => ({
@@ -220,7 +236,7 @@
 			<AddBackButton
 				photoId={item.photo.photo_id}
 				version={item.photo.version}
-				onDone={() => invalidate('app:import-check')}
+				onDone={() => reload(item.id)}
 			/>
 		{/if}
 	</div>
@@ -284,11 +300,15 @@
 		<p class="text-sm text-muted-foreground">{m.check_intro()}</p>
 	</div>
 
-	{#if nothing}
+	{#if data.check === null}
+		<p role="alert" class="text-sm text-destructive">{m.error_unknown()}</p>
+	{/if}
+
+	{#if nothing && data.check !== null}
 		<p class="text-sm text-muted-foreground">{m.check_empty()}</p>
 	{/if}
 
-	{#each data.check.sessions as session (session.id)}
+	{#each check?.sessions ?? [] as session (session.id)}
 		<section class="grid gap-4" aria-labelledby="session-{session.id}">
 			<div class="grid gap-1">
 				<h2 id="session-{session.id}" class="text-lg font-semibold break-words">
