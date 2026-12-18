@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.db import make_engine
-from umseitig.imports.folders import FOLDER_ERRORS_KEY, MAIN_LABEL, user_label
+from umseitig.imports.folders import FOLDER_ERRORS_KEY, GONE, MAIN_LABEL, user_label
 from umseitig.imports.importer import ERROR_DIR, _enqueue_pairing, move_to_error
 from umseitig.jobs.locks import acquire_lock, release_lock
 from umseitig.jobs.queue import Priority, enqueue
@@ -42,7 +42,12 @@ def _list_folder(folder: Path, label: str, errors: dict[str, str]) -> Listing | 
         with os.scandir(folder) as entries:
             for entry in entries:
                 name = entry.name.lower()
-                if name.startswith(".") or name.endswith(IGNORED_SUFFIXES) or not entry.is_file():
+                # a link could point out of the folder, and the import deletes what it reads
+                if (
+                    name.startswith(".")
+                    or name.endswith(IGNORED_SUFFIXES)
+                    or not entry.is_file(follow_symlinks=False)
+                ):
                     continue
                 try:
                     files[entry.path] = entry.stat()
@@ -307,7 +312,7 @@ def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
             if str(Path(path).parent) not in scanned:
                 continue
             if path not in present:
-                _fail_open_row(db, row, "file disappeared", removed=True)
+                _fail_open_row(db, row, GONE, removed=True)
             elif row.state == "ready":
                 _sweep_stuck(db, settings, row)
         _record_errors(db, errors)

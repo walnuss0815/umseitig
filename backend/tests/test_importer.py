@@ -1,5 +1,6 @@
 import os
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -338,6 +339,18 @@ def test_recovery_keeps_a_different_file_with_the_same_stat(
     source.write_bytes(b"x" * stat.st_size)
     os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     assert source.stat().st_mtime == row.source_mtime
+    run_import_job(engine, settings, {"source_file_id": str(row.id)})
+    assert source.exists()
+
+
+def test_recovery_leaves_a_file_that_was_removed_and_came_back(
+    settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    import_path(engine, settings, row.id, source, delete_source=False)
+    row.source_removed_at = datetime.now(UTC)  # imported and deleted; this copy is a new file
+    db.commit()
     run_import_job(engine, settings, {"source_file_id": str(row.id)})
     assert source.exists()
 

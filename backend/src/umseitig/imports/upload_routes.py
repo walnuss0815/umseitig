@@ -83,32 +83,31 @@ def upload_files(
     settings: Settings = request.app.state.settings
     if album_id is not None and album_name is not None:
         raise HTTPException(status_code=422, detail="give at most one of album_name and album_id")
-    if album_id is not None:
-        if db.get(Album, album_id) is None:
-            raise HTTPException(status_code=404, detail="album_not_found")
-    elif album_name is not None:
-        album = Album(name=album_name)
-        db.add(album)
-        db.flush()
-        album_id = album.id
-    now = datetime.now(UTC)
-    session = ImportSession(
-        user_id=user.id,
-        album_id=album_id,
-        kind="upload",
-        pairing_mode=pairing_mode,
-        expects_envelope=False,
-        state="stopping",
-        stopped_at=now,
-    )
-    db.add(session)
-    db.flush()
+    if album_id is not None and db.get(Album, album_id) is None:
+        raise HTTPException(status_code=404, detail="album_not_found")
     paths: list[Path] = []
     try:
-        rows = []
+        # the copying comes first: nothing is written meanwhile, so no write lock is held
         for upload in files:
             paths.append(_stream(upload, settings))
-            rows.append(_new_file(user, upload, session.id, now))
+        if album_id is None and album_name is not None:
+            album = Album(name=album_name)
+            db.add(album)
+            db.flush()
+            album_id = album.id
+        now = datetime.now(UTC)
+        session = ImportSession(
+            user_id=user.id,
+            album_id=album_id,
+            kind="upload",
+            pairing_mode=pairing_mode,
+            expects_envelope=False,
+            state="stopping",
+            stopped_at=now,
+        )
+        db.add(session)
+        db.flush()
+        rows = [_new_file(user, upload, session.id, now) for upload in files]
         db.add_all(rows)
         db.commit()  # the importer works on its own connection
         for row, path in zip(rows, paths, strict=True):

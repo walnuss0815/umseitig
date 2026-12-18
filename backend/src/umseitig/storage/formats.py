@@ -72,7 +72,13 @@ def _pdf_page(path: Path, page_index: int, max_pixels: int) -> Image.Image:
             scan = objects[0]
             matrix = scan.get_matrix()
             # a rotated or flipped image has to be rendered to come out upright
-            if page.get_rotation() == 0 and matrix.b == 0 and matrix.c == 0:
+            if (
+                page.get_rotation() == 0
+                and matrix.b == 0
+                and matrix.c == 0
+                and matrix.a > 0
+                and matrix.d > 0
+            ):
                 px_width, px_height = scan.get_px_size()
                 _check_size(px_width, px_height, max_pixels)
                 image: Image.Image = scan.get_bitmap().to_pil()

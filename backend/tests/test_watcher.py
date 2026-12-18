@@ -145,6 +145,23 @@ def test_ignored_files(watch: Watch, make_user: Callable[..., User], photo: Path
     assert watch.rows() == []
 
 
+def test_symlinks_are_ignored(
+    watch: Watch, make_user: Callable[..., User], photo: Path, tmp_path: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = drop(outside, photo)
+    link = watch.folder("alice") / "link.jpg"
+    link.symlink_to(target)
+    (watch.folder("alice") / "linked_dir").symlink_to(outside, target_is_directory=True)
+    watch.scan(5)
+    assert watch.rows() == []
+    assert link.is_symlink()
+    assert target.exists()
+
+
 def test_folder_is_created_for_active_users_only(
     watch: Watch, make_user: Callable[..., User], db: Session
 ) -> None:

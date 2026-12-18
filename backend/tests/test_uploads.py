@@ -7,11 +7,12 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from tests.photos.generate import generate_files
 from umseitig.config import Settings
+from umseitig.imports import upload_routes
 from umseitig.models import Album, ImportLoad, ImportSession, Photo, PhotoSide, SourceFile
 from umseitig.storage.previews import preview_relpaths, render_previews
 
@@ -84,6 +85,40 @@ def test_upload_four_images_closes_session(
         ("upload", "imported", db.scalars(select(ImportSession.user_id)).one())
     }
     assert db.scalars(select(Album.name)).all() == ["Holiday"]
+
+
+def test_upload_writes_nothing_while_it_streams_the_files(
+    editor_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    # an open write transaction would hold the SQLite write lock for the whole copy
+    steps: list[str] = []
+    real_stream = upload_routes._stream
+
+    def stream(*args: Any, **kwargs: Any) -> Path:
+        steps.append("stream")
+        return real_stream(*args, **kwargs)
+
+    def record(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        if statement.startswith("INSERT"):
+            steps.append("insert")
+
+    monkeypatch.setattr(upload_routes, "_stream", stream)
+    engine = editor_client.app.state.engine  # type: ignore[attr-defined]
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        sources = [test_photos["front"][0], test_photos["back"][0]]
+        response = upload(
+            editor_client,
+            [(f"s{n}.jpg", p.read_bytes()) for n, p in enumerate(sources)],
+            album_name="Holiday",
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert response.status_code == 201
+    assert steps.count("stream") == 2
+    assert steps.index("insert") > max(i for i, step in enumerate(steps) if step == "stream")
 
 
 def test_upload_three_images_needs_checking(

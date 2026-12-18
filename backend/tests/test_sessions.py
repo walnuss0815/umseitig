@@ -472,6 +472,19 @@ def test_failed_file_warns(scene: Scene, editor: User) -> None:
     assert [(f.id, f.error) for f in out.failed_files] == [(bad.id, bad.error)]
 
 
+@pytest.mark.parametrize("error", ["file disappeared", "file disappeared before import"])
+def test_renamed_away_file_is_no_failure(scene: Scene, editor: User, error: str) -> None:
+    # a scanner that writes a temp name and renames it leaves a row whose file is gone
+    session = scene.session(editor, "fronts_only", state="stopping")
+    scene.file(session, scene.photos["front"][0], "a.jpg", T0, user=editor)
+    gone = scene.file(session, scene.photos["front"][0], "b.jpg", SOON, user=editor, state="failed")
+    gone.error = error
+    scene.db.commit()
+    scene.update(session, LATER)
+    assert session.state == "closed"
+    assert load_warnings(scene.db, session.id, 1) == []
+
+
 def test_unsessioned_files(scene: Scene) -> None:
     pages = scene.file(None, scene.photos["front"][0], "single.jpg", T0)
     update_unsessioned(scene.db, pages.id, LATER)

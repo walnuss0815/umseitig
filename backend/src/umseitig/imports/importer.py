@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
+from umseitig.imports.folders import GONE_BEFORE_IMPORT
 from umseitig.imports.sessions import enqueue_session_pairing
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
@@ -143,7 +144,7 @@ def import_path(
     except FileNotFoundError:
         if path.exists():
             raise
-        reason = "file disappeared before import"
+        reason = GONE_BEFORE_IMPORT
     except UnreadableFile as error:
         reason = str(error)
     except FileTooLarge:
@@ -259,7 +260,11 @@ def run_import_job(engine: Engine, settings: Settings, payload: dict[str, Any]) 
         if row.source_path is None:
             raise ValueError(f"source file {row.id} has no path")
         import_path(engine, settings, row.id, Path(row.source_path), delete_source=True)
-    elif row.state in ("imported", "failed") and (path := _unchanged(row)):
+    elif (
+        row.state in ("imported", "failed")
+        and row.source_removed_at is None
+        and (path := _unchanged(row))
+    ):
         # a crash between the commit and the delete or move: finish it, never import again
         if row.state == "imported":
             if _unlink_if_same(path, row.sha256 or ""):

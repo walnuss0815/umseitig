@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pikepdf
 import pytest
 from PIL import Image
 
@@ -109,6 +110,40 @@ def test_open_side_image_renders_drawn_pdf(files: dict[str, Path]) -> None:
     image = open_side_image(files["pdf_drawn"], "application/pdf", 0, max_pixels=PIXELS)
     assert image.size == (round(200 * 600 / 72), round(300 * 600 / 72))
     assert image.convert("RGB").getpixel((image.width // 2, image.height // 2)) == (0, 0, 255)
+
+
+@pytest.mark.parametrize(
+    ("matrix", "top_left"),
+    [
+        ("200 0 0 300 0 0", (255, 0, 0)),  # upright
+        ("-200 0 0 300 200 0", (0, 255, 0)),  # mirrored left to right
+        ("200 0 0 -300 0 300", (0, 0, 255)),  # mirrored top to bottom
+        ("-200 0 0 -300 200 300", (255, 255, 255)),  # both
+    ],
+)
+def test_pdf_image_placement_is_respected(
+    tmp_path: Path, matrix: str, top_left: tuple[int, int, int]
+) -> None:
+    quarters = [[(255, 0, 0), (0, 255, 0)], [(0, 0, 255), (255, 255, 255)]]  # rows of the image
+    raw = b"".join(bytes(quarters[y // 30][x // 20]) for y in range(60) for x in range(40))
+    pdf = pikepdf.Pdf.new()
+    page = pdf.add_blank_page(page_size=(200, 300))
+    scan = pikepdf.Stream(
+        pdf,
+        raw,
+        Type=pikepdf.Name.XObject,
+        Subtype=pikepdf.Name.Image,
+        Width=40,
+        Height=60,
+        ColorSpace=pikepdf.Name.DeviceRGB,
+        BitsPerComponent=8,
+    )
+    page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=scan))
+    page.Contents = pdf.make_stream(f"q {matrix} cm /Im0 Do Q".encode())
+    path = tmp_path / "placed.pdf"
+    pdf.save(path)
+    image = open_side_image(path, "application/pdf", 0, max_pixels=PIXELS).convert("RGB")
+    assert image.getpixel((image.width // 4, image.height // 4)) == top_left
 
 
 @pytest.mark.parametrize(

@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
 from umseitig.imports import pairing
-from umseitig.imports.folders import FOLDER_ERRORS_KEY, user_label
+from umseitig.imports.folders import (
+    FOLDER_ERRORS_KEY,
+    GONE,
+    GONE_BEFORE_IMPORT,
+    user_label,
+)
 from umseitig.imports.pairing import LoadResult, ScanImage, assign_loads, natural_key, pair_load
 from umseitig.imports.schemas import (
     AlbumRef,
@@ -95,8 +100,11 @@ def _warnings(mode: str, rows: Rows, number: int) -> list[pairing.Warning]:
                 found.append(pairing.Warning(code, side_id=side.id))
             if side.looks_like_photo:
                 found.append(pairing.Warning("photo_like_back", side_id=side.id))
+    # a file that vanished was renamed or taken away by its writer, which is no failure to check
     found += [
-        pairing.Warning("failed_file", file_id=f.id) for f in files.values() if f.state == "failed"
+        pairing.Warning("failed_file", file_id=f.id)
+        for f in files.values()
+        if f.state == "failed" and f.error not in (GONE, GONE_BEFORE_IMPORT)
     ]
     return found
 
