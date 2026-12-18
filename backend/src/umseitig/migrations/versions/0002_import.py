@@ -15,6 +15,7 @@ branch_labels = None
 depends_on = None
 
 OPEN_FOLDER_SESSION = sa.text("state IN ('active','stopping') AND kind = 'folder'")
+OPEN_SOURCE_FILE = sa.text("state IN ('seen','ready')")
 HAS_PHOTO = sa.text("photo_id IS NOT NULL")
 
 
@@ -142,6 +143,16 @@ def upgrade() -> None:
     op.create_index("ix_source_file_state", "source_file", ["state"])
     op.create_index("ix_source_file_session_id", "source_file", ["session_id"])
     op.create_index("ix_source_file_sha256", "source_file", ["sha256"])
+    op.create_index("ix_source_file_source_path", "source_file", ["source_path"])
+    op.create_index(
+        "one_open_row_per_path",
+        "source_file",
+        ["source_path"],
+        unique=True,
+        sqlite_where=OPEN_SOURCE_FILE,
+        postgresql_where=OPEN_SOURCE_FILE,
+    )
+    op.create_index("ix_job_dedupe_key", "job", ["dedupe_key"])
     op.create_table(
         "photo_side",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -196,6 +207,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index("ix_job_dedupe_key", table_name="job")
     with op.batch_alter_table("album") as batch:
         batch.drop_constraint("fk_album_envelope_side_id", type_="foreignkey")
     for table in (

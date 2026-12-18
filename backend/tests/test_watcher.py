@@ -5,13 +5,21 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, event, select
 from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
+from umseitig.imports import watcher
 from umseitig.imports.importer import run_import_job
-from umseitig.imports.watcher import FOLDER_ERRORS_KEY, NEVER_READY, _follow, scan_once
+from umseitig.imports.watcher import (
+    FOLDER_ERRORS_KEY,
+    NEVER_READY,
+    _first_sighting,
+    _follow,
+    scan_once,
+)
 from umseitig.models import AppSetting, ImportSession, Job, SourceFile, User
+from umseitig.storage.originals import sha256_file
 
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 PASS = timedelta(seconds=3)
@@ -211,9 +219,70 @@ def test_same_name_again_is_new_file(
     assert rows[0].sha256 != rows[1].sha256
 
 
-@pytest.mark.parametrize("state", ["imported", "failed"])
-def test_finished_row_with_file_left_is_not_a_new_file(
-    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path, state: str
+STAMP = 1_700_000_000_123_456_789  # ns, so a copy can carry exactly the same mtime
+
+
+def drop_stamped(folder: Path, source: Path, name: str, content: bytes | None = None) -> Path:
+    target = drop(folder, source, name)
+    if content is not None:
+        target.write_bytes(content)
+    os.utime(target, ns=(STAMP, STAMP))
+    return target
+
+
+def test_recopy_of_an_imported_file_is_removed(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop_stamped(watch.folder("alice"), photo, "scan.jpg")
+    watch.scan(3)
+    assert not source.exists()
+    # Explorer, `cp -p` or rsync -t bring the same bytes back with the same path, size and mtime
+    drop_stamped(watch.folder("alice"), photo, "scan.jpg")
+    watch.scan(4)
+    assert not source.exists()
+    assert [r.state for r in watch.rows()] == ["imported"]
+    assert not (watch.folder("_error")).exists()
+
+
+def test_imported_leftover_is_removed_without_a_new_row(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    source = drop_stamped(watch.folder("alice"), photo, "scan.jpg")
+    watch.scan(3, jobs=False)
+    row = watch.rows()[0]
+    # crash after the commit, and the job ran out of attempts: the file is still there
+    row.state, row.sha256 = "imported", sha256_file(source)
+    watch.db.commit()
+    watch.scan(2, jobs=False)
+    assert not source.exists()
+    assert len(watch.rows()) == 1
+
+
+def test_same_stat_but_other_content_is_a_new_file(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    data = photo.read_bytes()
+    source = drop_stamped(watch.folder("alice"), photo, "scan.jpg")
+    watch.scan(3)
+    assert not source.exists()
+    other = bytearray(data)
+    other[len(data) // 2] ^= 0xFF  # same size, same mtime, other bytes
+    drop_stamped(watch.folder("alice"), photo, "scan.jpg", bytes(other))
+    watch.scan(3)
+    rows = watch.rows()
+    assert len(rows) == 2
+    assert rows[0].sha256 != rows[1].sha256
+    assert [r.state for r in rows] == ["imported", "imported"]
+
+
+def test_failed_row_with_file_left_is_moved_again(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
 ) -> None:
     make_user("editor", username="alice")
     watch.scan()
@@ -226,13 +295,20 @@ def test_finished_row_with_file_left_is_not_a_new_file(
             source_path=str(source),
             source_size=stat.st_size,
             source_mtime=stat.st_mtime,
-            state=state,
+            state="failed",
+            error="import failed repeatedly",
         )
     )
     db.commit()
-    watch.scan(4)
+    watch.scan(3)
     assert len(watch.rows()) == 1
-    assert source.exists()
+    assert not source.exists()
+    moved = watch.folder("_error") / photo.name
+    assert moved.with_name(moved.name + ".txt").read_text().strip() == "import failed repeatedly"
+
+    drop(watch.folder("alice"), photo).write_bytes(photo.read_bytes() + b"\0")  # same name
+    watch.scan(3)
+    assert [r.state for r in watch.rows()] == ["failed", "imported"]
 
 
 @needs_permissions
@@ -418,31 +494,71 @@ def test_watcher_writes_only_to_the_row_state_it_read(
     assert (row.state, row.stable_passes, row.source_size) == ("seen", 0, stat.st_size + 1)
 
 
-def test_failed_row_with_file_left_does_not_block_a_new_file(
+def test_two_first_sightings_of_one_path_make_one_row(
+    watch: Watch, make_user: Callable[..., User], photo: Path
+) -> None:
+    user = make_user("editor", username="alice")
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    stat = source.stat()
+    # a second worker, whose lock lease ran out mid-pass, sees the same file as new
+    for _ in range(2):
+        with Session(watch.engine) as other:
+            _first_sighting(other, watch.settings, T0, str(source), stat, user.id)
+    assert len(watch.rows()) == 1
+    watch.scan(2)
+    assert [r.state for r in watch.rows()] == ["imported"]
+
+
+def test_pass_stops_when_its_time_budget_is_used(
+    watch: Watch, make_user: Callable[..., User], photo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_user("editor", username="alice")
+    watch.scan()
+    for index in range(3):
+        drop(watch.folder("alice"), photo, f"scan{index}.jpg")
+    monkeypatch.setattr(watcher, "LOCK_TTL", timedelta(0))  # no time at all: one file per pass
+    watch.scan()
+    assert len(watch.rows()) == 1
+    watch.scan(2)
+    assert len(watch.rows()) == 3
+    watch.scan(4)  # still no time: the vanished-file check must not misfire on skipped files
+    assert "failed" not in [r.state for r in watch.rows()]
+    monkeypatch.undo()
+    watch.scan(3)
+    assert [r.state for r in watch.rows()] == ["imported"] * 3
+
+
+def test_pass_cost_does_not_grow_with_the_library(
     watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
 ) -> None:
     make_user("editor", username="alice")
     watch.scan()
-    source = drop(watch.folder("alice"), photo)
-    stat = source.stat()
-    db.add(
+    db.add_all(
         SourceFile(
             channel="folder",
-            original_name=source.name,
-            source_path=str(source),
-            source_size=stat.st_size,
-            source_mtime=stat.st_mtime,
-            state="failed",
-            error="could not be moved",
+            original_name=f"old{n}.jpg",
+            source_path=f"/elsewhere/old{n}.jpg",
+            source_size=n,
+            source_mtime=float(n),
+            state="imported",
+            sha256="0" * 64,
         )
+        for n in range(2000)
     )
     db.commit()
-    watch.scan(4)
-    assert len(watch.rows()) == 1
-    assert source.exists()
-
-    source.write_bytes(photo.read_bytes() + b"\0")  # same name, different file
-    watch.scan(3)
-    rows = watch.rows()
-    assert [r.state for r in rows] == ["failed", "imported"]
-    assert not source.exists()
+    for index in range(50):
+        drop(watch.folder("alice"), photo, f"new{index}.jpg")
+    statements: list[str] = []
+    listener = lambda *args: statements.append(args[2])  # noqa: E731
+    event.listen(watch.engine, "before_cursor_execute", listener)
+    try:
+        watch.scan(jobs=False)
+        first = len(statements)
+        watch.scan(jobs=False)
+        second = len(statements) - first
+    finally:
+        event.remove(watch.engine, "before_cursor_execute", listener)
+    assert len(watch.rows()) == 2050
+    assert first < 50 * 8
+    assert second < 50 * 8

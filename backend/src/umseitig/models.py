@@ -82,6 +82,7 @@ class Job(Base):
     __table_args__ = (
         CheckConstraint("state IN ('queued','running','done','failed')", name="ck_job_state"),
         Index("ix_job_queue", "state", "priority", "run_after"),
+        Index("ix_job_dedupe_key", "dedupe_key"),
         Index(
             "uq_job_dedupe_open",
             "dedupe_key",
@@ -220,6 +221,14 @@ class SourceFile(Base):
         Index("ix_source_file_state", "state"),
         Index("ix_source_file_session_id", "session_id"),
         Index("ix_source_file_sha256", "sha256"),
+        Index("ix_source_file_source_path", "source_path"),
+        Index(
+            "one_open_row_per_path",
+            "source_path",
+            unique=True,
+            sqlite_where=text("state IN ('seen','ready')"),
+            postgresql_where=text("state IN ('seen','ready')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = id_column()

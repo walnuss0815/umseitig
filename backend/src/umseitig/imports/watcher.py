@@ -1,12 +1,14 @@
 import logging
 import os
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Engine, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
@@ -15,6 +17,7 @@ from umseitig.imports.importer import ERROR_DIR, _enqueue_pairing, move_to_error
 from umseitig.jobs.locks import acquire_lock, release_lock
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.models import AppSetting, ImportSession, Job, SourceFile, User
+from umseitig.storage.originals import sha256_file
 
 log = logging.getLogger(__name__)
 
@@ -60,8 +63,12 @@ def _readable(path: str) -> bool:
     return True
 
 
-def _already_handled(db: Session, path: str, size: int, mtime: float) -> bool:
-    """A finished row for this very file: it is a leftover the import job cleans up."""
+def _is_leftover(db: Session, settings: Settings, path: str, stat: os.stat_result) -> bool:
+    """True if the file belongs to a finished row, which is dealt with instead of re-imported.
+
+    A matching size and mtime is only a hint: an imported row must also match by checksum, so a
+    different file that happens to carry the same stat is imported as new.
+    """
     rows = db.scalars(
         select(SourceFile).where(
             SourceFile.channel == "folder",
@@ -69,7 +76,21 @@ def _already_handled(db: Session, path: str, size: int, mtime: float) -> bool:
             SourceFile.state.in_(("imported", "failed")),
         )
     )
-    return any(row.source_size == size and row.source_mtime == mtime for row in rows)
+    for row in rows:
+        if (row.source_size, row.source_mtime) != (stat.st_size, stat.st_mtime):
+            continue
+        try:
+            if row.state == "failed":
+                move_to_error(settings.import_dir, Path(path), row.error or "import failed")
+                return True
+            if row.sha256 and sha256_file(Path(path)) == row.sha256:
+                log.info("%s is already imported, removing the copy", path)
+                Path(path).unlink(missing_ok=True)
+                return True
+        except OSError:
+            log.exception("could not clean up %s", path)
+            return True
+    return False
 
 
 def _update_if(
@@ -88,9 +109,14 @@ def _update_if(
 
 
 def _first_sighting(
-    db: Session, now: datetime, path: str, stat: os.stat_result, user_id: UUID | None
+    db: Session,
+    settings: Settings,
+    now: datetime,
+    path: str,
+    stat: os.stat_result,
+    user_id: UUID | None,
 ) -> None:
-    if _already_handled(db, path, stat.st_size, stat.st_mtime):
+    if _is_leftover(db, settings, path, stat):
         return
     session = None
     if user_id is not None:
@@ -118,7 +144,10 @@ def _first_sighting(
             stable_passes=0,
         )
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()  # another watcher saw this file first; its row stands
 
 
 def _follow(
@@ -208,6 +237,7 @@ def _record_errors(db: Session, errors: dict[str, str]) -> None:
 
 
 def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
+    started = time.monotonic()
     with Session(engine) as db:
         users = db.execute(select(User.id, User.username).where(User.disabled_at.is_(None))).all()
     folders: list[tuple[Path, str, UUID | None]] = [(settings.import_dir, "import", None)]
@@ -232,14 +262,20 @@ def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
                 )
             )
         }
-        present: set[str] = set()
-        for user_id, files in listed:
-            for path, stat in files.items():
-                present.add(path)
-                if (row := live.get(path)) is None:
-                    _first_sighting(db, now, path, stat, user_id)
-                else:
-                    _follow(db, settings, now, row, stat)
+        present = {path for _, files in listed for path in files}
+        # New files first, then the rows touched longest ago, so a pass cut short by its time
+        # budget never starves the files at the end of the listing.
+        order = sorted(
+            ((u, p, st) for u, files in listed for p, st in files.items()),
+            key=lambda item: (item[1] in live, live[item[1]].updated_at if item[1] in live else 0),
+        )
+        for user_id, path, stat in order:
+            if (row := live.get(path)) is None:
+                _first_sighting(db, settings, now, path, stat, user_id)
+            else:
+                _follow(db, settings, now, row, stat)
+            if time.monotonic() - started > LOCK_TTL.total_seconds() / 2:
+                break  # the lock is renewed once per pass; the next pass continues
         for path, row in live.items():
             if str(Path(path).parent) not in scanned:
                 continue
