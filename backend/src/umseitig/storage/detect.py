@@ -17,7 +17,8 @@ def detect_media_type(head: bytes) -> str | None:
         return "image/tiff"
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
-    if head.startswith(b"%PDF-"):
+    # \x25 is "%"; the plain literal makes file(1) take this source for a PDF
+    if head.startswith(b"\x25PDF-"):
         return "application/pdf"
     if head[4:8] == b"ftyp" and head[8:12] in HEIC_BRANDS:
         return "image/heic"
