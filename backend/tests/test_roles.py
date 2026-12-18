@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 from fastapi.dependencies.models import Dependant
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 
 from umseitig.app import create_app
@@ -12,6 +12,7 @@ from umseitig.config import Settings
 from umseitig.models import User
 
 ROLES = ["viewer", "editor", "admin"]
+M1_ROUTE_COUNT = 13
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
 ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
@@ -40,14 +41,19 @@ def _calls(dependant: Dependant) -> list[Any]:
 
 
 def test_every_route_declares_access(settings: Settings) -> None:
+    checked = set()
     offending = []
-    for route in create_app(settings).routes:
+    for ctx in iter_route_contexts(create_app(settings).routes):
+        route = ctx.original_route
         if not isinstance(route, APIRoute):
             continue
+        checked.add((tuple(sorted(route.methods or ())), route.path))
         calls = _calls(route.dependant)
         if public not in calls and not any(hasattr(c, "__umseitig_role__") for c in calls):
             offending.append(route.path)
     assert offending == []
+    # guards against the walk finding no routes and passing vacuously
+    assert len(checked) >= M1_ROUTE_COUNT
 
 
 def test_public_routes(client: TestClient) -> None:
