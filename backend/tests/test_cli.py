@@ -1,9 +1,27 @@
 import pytest
 
-from umseitig.cli import main
+from umseitig import cli
+from umseitig.config import Settings
 
 
-@pytest.mark.parametrize("argv", [["serve"], ["serve", "--no-worker", "--port", "9000"]])
-def test_unimplemented_commands(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(argv) == 2
-    assert "not implemented" in capsys.readouterr().out
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["serve"], {"host": "0.0.0.0", "port": 8080, "with_worker": True}),  # noqa: S104
+        (
+            ["serve", "--no-worker", "--port", "9000"],
+            {"host": "0.0.0.0", "port": 9000, "with_worker": False},  # noqa: S104
+        ),
+    ],
+)
+def test_serve_command(
+    argv: list[str],
+    expected: dict[str, object],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[Settings, dict[str, object]]] = []
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "serve", lambda s, **kw: calls.append((s, kw)))
+    assert cli.main(argv) == 0
+    assert calls == [(settings, expected)]

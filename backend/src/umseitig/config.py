@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     max_file_mb: int = 300
     max_megapixels: int = 200
     trusted_proxies: Annotated[list[str], NoDecode] = []
+    static_dir: Path | None = None
 
     @classmethod
     def settings_customise_sources(

@@ -10,6 +10,7 @@ from umseitig.auth.setup import create_first_admin
 from umseitig.config import get_settings
 from umseitig.db import make_engine, migrate
 from umseitig.jobs.worker import run_worker
+from umseitig.serve import serve
 
 
 def fail(message: str) -> int:
@@ -44,10 +45,10 @@ def create_admin(username: str, display_name: str, language: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="umseitig")
     sub = parser.add_subparsers(dest="command", required=True)
-    serve = sub.add_parser("serve")
-    serve.add_argument("--no-worker", action="store_true")
-    serve.add_argument("--host", default="0.0.0.0")  # noqa: S104
-    serve.add_argument("--port", type=int, default=8000)
+    serve_parser = sub.add_parser("serve")
+    serve_parser.add_argument("--no-worker", action="store_true")
+    serve_parser.add_argument("--host", default="0.0.0.0")  # noqa: S104
+    serve_parser.add_argument("--port", type=int, default=8080)
     for name in ("worker", "migrate"):
         sub.add_parser(name)
     admin = sub.add_parser("create-admin")
@@ -63,5 +64,5 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "worker":
         run_worker(get_settings())
         return 0
-    print(f"{args.command}: not implemented")
-    return 2
+    serve(get_settings(), host=args.host, port=args.port, with_worker=not args.no_worker)
+    return 0

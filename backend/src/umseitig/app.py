@@ -6,6 +6,7 @@ from umseitig.auth.csrf import CSRFMiddleware
 from umseitig.auth.ratelimit import LoginLimiter
 from umseitig.config import Settings
 from umseitig.db import make_engine
+from umseitig.spa import default_static_dir, mount_spa
 from umseitig.users import routes as user_routes
 
 
@@ -18,4 +19,5 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth_routes.router)
     app.include_router(user_routes.router)
+    mount_spa(app, settings.static_dir or default_static_dir())
     return app
