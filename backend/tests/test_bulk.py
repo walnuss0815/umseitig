@@ -24,7 +24,7 @@ from tests.test_check import (
 )
 from umseitig.imports import check
 from umseitig.imports.sessions import update_session, update_unsessioned
-from umseitig.models import Album, ImportSession, Photo, SourceFile, User
+from umseitig.models import Album, ImportSession, Photo, PhotoSide, SourceFile, User
 
 BULK = "/api/v1/pairs/bulk"
 DISCARD_ALL = "/api/v1/loads/discard-all"
@@ -363,6 +363,41 @@ def test_discard_all_keeps_the_envelope(api: TestClient, db: Session, owner: Use
     assert db.get_one(Album, album.id).envelope_side_id == envelope.id
     assert [s["file_name"] for s in response.json()["envelope"]] == ["0env"]
     assert response.json()["state"] == "closed"
+
+
+def add_back(db: Session, session: ImportSession, name: str, photo: Photo | None) -> None:
+    """A file added as a back in load 1: the back of `photo`, or a waiting back."""
+    file = add_file(db, session, name, T0 + timedelta(seconds=1))
+    file.load_number, file.added_back = 1, True
+    db.flush()
+    (one,) = db.scalars(select(PhotoSide).where(PhotoSide.source_file_id == file.id)).all()
+    one.kind, one.photo_id = "back", photo.id if photo else None
+    db.commit()
+
+
+def with_added_backs(api: TestClient, db: Session, owner: User) -> ImportSession:
+    """a has the added back "extra" (b waits), "lone" waits too, c-d is a plain pair."""
+    session = seed(db, owner, list("abcd"))
+    assert api.post("/api/v1/pairs/no-back", json=body(db, "a")).status_code == 200
+    add_back(db, session, "extra", photo_of(db, "a"))
+    add_back(db, session, "lone", None)
+    return session
+
+
+def test_added_backs_go_with_their_pair(api: TestClient, db: Session, owner: User) -> None:
+    with_added_backs(api, db, owner)
+    response = bulk(api, "discard", body(db, "a"), waiting(db, "lone"))
+    assert (response.status_code, response.json()) == (200, {"changed": 2})
+    assert all(side(db, n).discarded_at is not None for n in ("a", "extra", "lone"))
+    assert all(side(db, n).discarded_at is None for n in "bcd")  # b still waits
+
+
+def test_discard_all_takes_added_backs(api: TestClient, db: Session, owner: User) -> None:
+    session = with_added_backs(api, db, owner)
+    response = api.post(DISCARD_ALL, json={"session_id": str(session.id), "number": 1})
+    assert response.status_code == 200
+    assert all(side(db, n).discarded_at is not None for n in ("a", "b", "c", "d", "extra", "lone"))
+    assert all(p.deleted_at is not None for p in db.scalars(select(Photo)))
 
 
 def test_identical_duplicates_count_once(api: TestClient, db: Session, owner: User) -> None:
