@@ -384,21 +384,43 @@ test('files without a session wait in the import check', async () => {
 		preview_400: null,
 		preview_2048: null
 	};
+	const FILE = '00000000-0000-4000-8000-0000000000f1';
+	const OTHER = '00000000-0000-4000-8000-0000000000f2';
+	let confirmed: unknown = null;
 	await page.route('**/api/v1/import/check', (route) =>
 		route.fulfill({
 			json: {
 				sessions: [],
-				unsessioned: {
-					waiting_backs: [side],
-					warnings: [{ code: 'odd_pages', side_id: side.id, file_id: null }]
-				}
+				unsessioned: confirmed
+					? { waiting_backs: [], warnings: [] }
+					: {
+							waiting_backs: [side],
+							warnings: [
+								{ code: 'odd_pages', side_id: side.id, file_id: OTHER },
+								{ code: 'blank_front', side_id: null, file_id: FILE }
+							]
+						}
 			}
 		})
 	);
+	await page.route('**/api/v1/loads/confirm', (route) => {
+		confirmed = route.request().postDataJSON();
+		return route.fulfill({
+			json: { sessions: [], unsessioned: { waiting_backs: [], warnings: [] } }
+		});
+	});
 	await page.goto('/import/check');
 	const loose = page.getByRole('region', { name: m.check_unsessioned, exact: true });
 	await expect(loose.getByText(m.warning_odd_pages)).toBeVisible();
 	await expect(loose.getByTestId('waiting-back')).toHaveCount(1);
+	// an odd page is not a false alarm, only the blank front can be confirmed
+	const looksRight = loose.getByRole('button', { name: m.check_looks_right });
+	await expect(looksRight).toHaveCount(1);
+	await looksRight.click();
+	await expect.poll(() => confirmed).toEqual({ file_id: FILE });
+	await expect(loose).toHaveCount(0);
+	await expect(page.getByText(m.check_empty)).toBeVisible();
+	await page.unroute('**/api/v1/loads/confirm');
 	await page.unroute('**/api/v1/import/check');
 });
 

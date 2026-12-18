@@ -51,6 +51,18 @@
 			unsessioned.warnings.length === 0
 	);
 
+	// Warnings of one file share a "Looks right". It only clears the blank and photo-like flags, and
+	// needs the file id (an older backend sends none).
+	const looseGroups = $derived.by(() => {
+		const groups: { fileId: string | null; codes: string[] }[] = [];
+		for (const { file_id, code } of unsessioned.warnings) {
+			const group = file_id ? groups.find((g) => g.fileId === file_id) : undefined;
+			if (group) group.codes.push(code);
+			else groups.push({ fileId: file_id, codes: [code] });
+		}
+		return groups;
+	});
+
 	const canSwap = (item: Item) => item.photo?.back != null;
 	const canAttach = (item: Item) =>
 		item.photo !== null && item.photo.back === null && (item.load?.waiting_backs.length ?? 0) > 0;
@@ -156,6 +168,10 @@
 		return run(anchor, () =>
 			api.POST('/loads/confirm', { body: { session_id: session.id, number: load.number } })
 		);
+	}
+
+	function confirmFile(fileId: string) {
+		return run('', () => api.POST('/loads/confirm', { body: { file_id: fileId } }));
 	}
 
 	function onKey(event: KeyboardEvent, item: Item) {
@@ -372,13 +388,23 @@
 		<section class="grid gap-3" aria-labelledby="unsessioned">
 			<h2 id="unsessioned" class="text-lg font-semibold">{m.check_unsessioned()}</h2>
 			<p class="text-sm text-muted-foreground">{m.check_unsessioned_hint()}</p>
-			{#if unsessioned.warnings.length > 0}
-				<ul class="list-inside list-disc rounded-lg border border-amber-500 p-3 text-sm">
-					{#each unsessioned.warnings as warning, index (index)}
-						<li>{warningText(warning.code)}</li>
-					{/each}
-				</ul>
-			{/if}
+			{#each looseGroups as group, index (group.fileId ?? `none-${index}`)}
+				<div
+					class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500 p-3 text-sm"
+				>
+					<ul class="list-inside list-disc">
+						{#each group.codes as code, position (position)}
+							<li>{warningText(code)}</li>
+						{/each}
+					</ul>
+					{#if group.fileId && group.codes.some((code) => code === 'blank_front' || code === 'photo_like_back')}
+						{@const fileId = group.fileId}
+						<Button class="h-11 px-3" disabled={busy} onclick={() => confirmFile(fileId)}>
+							{m.check_looks_right()}
+						</Button>
+					{/if}
+				</div>
+			{/each}
 			<ul class="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
 				{#each unsessioned.waiting_backs as side (side.id)}
 					<li>{@render backView({ id: side.id, side, photo: null, session: null, load: null })}</li>
