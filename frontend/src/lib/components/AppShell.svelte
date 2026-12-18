@@ -1,0 +1,120 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { setMode, userPrefersMode } from 'mode-watcher';
+	import CircleUserIcon from '@lucide/svelte/icons/circle-user';
+	import ImageIcon from '@lucide/svelte/icons/image';
+	import LogOutIcon from '@lucide/svelte/icons/log-out';
+	import MonitorIcon from '@lucide/svelte/icons/monitor';
+	import MoonIcon from '@lucide/svelte/icons/moon';
+	import SettingsIcon from '@lucide/svelte/icons/settings';
+	import SunIcon from '@lucide/svelte/icons/sun';
+	import { api, type UserOut } from '#lib/api/client.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { m } from '#lib/paraglide/messages.js';
+
+	let { user, children }: { user: UserOut; children: Snippet } = $props();
+
+	const nav = [
+		{ href: resolve('/'), label: () => m.nav_photos(), icon: ImageIcon },
+		{ href: resolve('/settings'), label: () => m.nav_settings(), icon: SettingsIcon }
+	];
+	const themes = [
+		{ value: 'light', label: () => m.theme_light(), icon: SunIcon },
+		{ value: 'dark', label: () => m.theme_dark(), icon: MoonIcon },
+		{ value: 'system', label: () => m.theme_system(), icon: MonitorIcon }
+	];
+
+	function isActive(href: string) {
+		const path = page.url.pathname;
+		return href === resolve('/') ? path === href : path.startsWith(href);
+	}
+
+	async function logout() {
+		await api.POST('/auth/logout');
+		// Full reload drops all client state; the root layout then sends the visitor to login.
+		window.location.assign(resolve('/'));
+	}
+</script>
+
+<div class="flex min-h-screen flex-col">
+	<header
+		class="sticky top-0 z-10 flex h-14 items-center justify-between border-b bg-background px-4"
+	>
+		<a
+			href={resolve('/')}
+			class="rounded-md text-lg font-semibold focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+		>
+			{m.app_name()}
+		</a>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Button {...props} variant="ghost" aria-label={m.user_menu()}>
+						<CircleUserIcon aria-hidden="true" />
+						<span class="max-w-40 truncate">{user.display_name}</span>
+					</Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end" class="w-48">
+				<DropdownMenu.Group>
+					<DropdownMenu.GroupHeading>{m.theme_label()}</DropdownMenu.GroupHeading>
+					<DropdownMenu.RadioGroup
+						value={userPrefersMode.current}
+						onValueChange={(value) => setMode(value as 'light' | 'dark' | 'system')}
+					>
+						{#each themes as theme (theme.value)}
+							<DropdownMenu.RadioItem value={theme.value}>
+								<theme.icon aria-hidden="true" />
+								{theme.label()}
+							</DropdownMenu.RadioItem>
+						{/each}
+					</DropdownMenu.RadioGroup>
+				</DropdownMenu.Group>
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item onSelect={logout}>
+					<LogOutIcon aria-hidden="true" />
+					{m.logout()}
+				</DropdownMenu.Item>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	</header>
+
+	<div class="flex flex-1">
+		<aside class="hidden w-56 shrink-0 border-r p-2 md:block">
+			<nav aria-label={m.nav_main()} class="flex flex-col gap-1">
+				{#each nav as item (item.href)}
+					<a
+						href={item.href}
+						aria-current={isActive(item.href) ? 'page' : undefined}
+						class="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
+					>
+						<item.icon class="size-4" aria-hidden="true" />
+						{item.label()}
+					</a>
+				{/each}
+			</nav>
+		</aside>
+		<main class="min-w-0 flex-1 pb-16 md:pb-0">
+			{@render children()}
+		</main>
+	</div>
+
+	<nav
+		aria-label={m.nav_main()}
+		class="fixed inset-x-0 bottom-0 z-10 flex border-t bg-background md:hidden"
+	>
+		{#each nav as item (item.href)}
+			<a
+				href={item.href}
+				aria-current={isActive(item.href) ? 'page' : undefined}
+				class="flex flex-1 flex-col items-center gap-1 py-2 text-xs font-medium hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
+			>
+				<item.icon class="size-5" aria-hidden="true" />
+				{item.label()}
+			</a>
+		{/each}
+	</nav>
+</div>

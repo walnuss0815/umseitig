@@ -1,0 +1,13 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"app_name": "Umseitig",
+	"nav_main": "Hauptnavigation",
+	"nav_photos": "Fotos",
+	"nav_settings": "Einstellungen",
+	"user_menu": "Benutzermenü",
+	"theme_label": "Design",
+	"theme_light": "Hell",
+	"theme_dark": "Dunkel",
+	"theme_system": "System",
+	"logout": "Abmelden"
+}
