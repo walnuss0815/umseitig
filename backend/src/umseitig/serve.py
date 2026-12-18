@@ -65,6 +65,8 @@ def serve(
             f"{settings.data_dir} is not writable for UID {os.getuid()}. "
             "With rootless Docker or Podman set UMSEITIG_UID=0 and UMSEITIG_GID=0 in .env."
         )
+    # uploads are spooled here (TMPDIR in the image), not into a RAM-backed /tmp
+    (settings.data_dir / "tmp").mkdir(exist_ok=True)
     migrate(settings.database_url)
     if warning := settings.plain_http_warning():
         log.warning(warning)

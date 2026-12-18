@@ -28,6 +28,7 @@ RUN apt-get update \
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    TMPDIR=/data/tmp \
     UMSEITIG_STATIC_DIR=/app/static
 WORKDIR /app
 COPY --from=py /app/.venv /app/.venv

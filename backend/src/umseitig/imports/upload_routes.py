@@ -14,7 +14,15 @@ from umseitig.db import DbSession
 from umseitig.imports.importer import import_path
 from umseitig.imports.schemas import AlbumName, PairingMode, SessionOut, SideOut
 from umseitig.imports.sessions import _side_out, session_out, update_session
-from umseitig.models import Album, ImportSession, Photo, PhotoSide, SourceFile, User
+from umseitig.models import (
+    Album,
+    ImportLoad,
+    ImportSession,
+    Photo,
+    PhotoSide,
+    SourceFile,
+    User,
+)
 from umseitig.storage.previews import preview_relpaths
 
 router = APIRouter(prefix="/api/v1")
@@ -148,9 +156,36 @@ def add_back(
         raise HTTPException(status_code=404, detail="not_found")
     if version is not None and version != photo.version:
         raise conflict
+    placed = db.execute(
+        select(
+            PhotoSide.kind,
+            SourceFile.session_id,
+            SourceFile.load_number,
+            SourceFile.first_seen_at,
+            ImportLoad.closed_at,
+        )
+        .join(SourceFile, SourceFile.id == PhotoSide.source_file_id)
+        .outerjoin(
+            ImportLoad,
+            (ImportLoad.session_id == SourceFile.session_id)
+            & (ImportLoad.number == SourceFile.load_number),
+        )
+        .where(PhotoSide.photo_id == photo_id)
+    ).all()
+    # the session rebuilds a load while it is open and would trip over a side it does not own
+    if any(p.session_id is not None and p.closed_at is None for p in placed):
+        raise HTTPException(status_code=409, detail="load_open")
+    front = next((p for p in placed if p.kind == "front"), None)
     path = _stream(file, settings)
     try:
-        row = _new_file(user, file, None, datetime.now(UTC))
+        # in the front's session and load, so the session view shows the back on its pair
+        row = _new_file(
+            user,
+            file,
+            front.session_id if front else None,
+            front.first_seen_at if front else datetime.now(UTC),
+        )
+        row.load_number = front.load_number if front else None
         db.add(row)
         db.commit()  # the importer works on its own connection
         import_path(

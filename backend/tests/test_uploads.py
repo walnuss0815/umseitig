@@ -1,3 +1,5 @@
+import asyncio
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -10,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from tests.photos.generate import generate_files
 from umseitig.config import Settings
-from umseitig.models import Album, ImportSession, Photo, PhotoSide, SourceFile
+from umseitig.models import Album, ImportLoad, ImportSession, Photo, PhotoSide, SourceFile
 from umseitig.storage.previews import preview_relpaths, render_previews
 
 HEADERS = {"X-Umseitig": "1"}
@@ -352,3 +354,121 @@ def test_add_back_roles(
         headers=HEADERS,
     )
     assert response.status_code == status
+
+
+def session_of(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = client.get(f"/api/v1/sessions/{body['id']}").json()
+    return result
+
+
+def test_added_back_shows_in_closed_session(
+    editor_client: TestClient, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    opened = upload(
+        editor_client,
+        [
+            ("s0.jpg", test_photos["front"][0].read_bytes()),
+            ("s1.jpg", test_photos["back"][0].read_bytes()),
+        ],
+    ).json()
+    assert opened["state"] == "closed"
+    (pair,) = opened["loads"][0]["pairs"]
+    added = add_back(
+        editor_client, UUID(pair["photo_id"]), test_photos["back"][1].read_bytes()
+    ).json()
+
+    body = session_of(editor_client, opened)
+    (load,) = body["loads"]
+    assert body["state"] == "closed"
+    assert load["pairs"][0]["back"]["id"] == added["back"]["id"]
+    # the freed old back is listed, but a closed session has nothing left to check
+    assert [s["id"] for s in load["waiting_backs"]] == [pair["back"]["id"]]
+    assert load["warnings"] == []
+    new = db.get_one(SourceFile, db.get_one(PhotoSide, UUID(added["back"]["id"])).source_file_id)
+    assert (new.session_id, new.load_number) == (UUID(opened["id"]), 1)
+    summary = editor_client.get("/api/v1/sessions").json()
+    assert [s["warning_count"] for s in summary] == [0]
+
+
+def test_add_back_to_open_load_is_refused(
+    editor_client: TestClient,
+    db: Session,
+    settings: Settings,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    opened = upload(
+        editor_client,
+        [
+            ("s0.jpg", test_photos["front"][0].read_bytes()),
+            ("s1.jpg", test_photos["back"][0].read_bytes()),
+        ],
+    ).json()
+    (pair,) = opened["loads"][0]["pairs"]
+    load = db.get_one(ImportLoad, (UUID(opened["id"]), 1))
+    load.closed_at = None
+    db.commit()
+    before = db.scalars(select(SourceFile.id)).all()
+    response = add_back(editor_client, UUID(pair["photo_id"]), test_photos["back"][1].read_bytes())
+    assert (response.status_code, response.json()) == (409, {"detail": "load_open"})
+    db.expire_all()
+    assert db.scalars(select(SourceFile.id)).all() == before
+    assert db.get_one(Photo, UUID(pair["photo_id"])).version == 1
+    assert not list((settings.data_dir / "tmp").iterdir())
+
+
+def call_asgi(client: TestClient, path: str, headers: dict[str, str]) -> tuple[int, bytes]:
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        raise AssertionError("the body was read")
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "scheme": "https",
+        "http_version": "1.1",
+        "server": ("testserver", 443),
+        "client": ("203.0.113.1", 1),
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+    }
+    asyncio.run(client.app(scope, receive, send))  # type: ignore[arg-type]
+    return sent[0]["status"], b"".join(m.get("body", b"") for m in sent[1:])
+
+
+@pytest.mark.parametrize("path", ["/api/v1/uploads", f"/api/v1/photos/{UUID(int=1)}/back"])
+def test_multipart_without_session_is_refused_unread(client: TestClient, path: str) -> None:
+    headers = {"X-Umseitig": "1", "Content-Length": "10", "Content-Type": "multipart/form-data"}
+    status, body = call_asgi(client, path, headers)
+    assert (status, json.loads(body)) == (401, {"detail": "not_authenticated"})
+
+
+@pytest.mark.parametrize("path", ["/api/v1/uploads", f"/api/v1/photos/{UUID(int=1)}/back"])
+@pytest.mark.parametrize("length", [None, str(1024 * 1024 * 50 + 1)])
+def test_multipart_size_is_capped_unread(
+    client: TestClient, settings: Settings, path: str, length: str | None
+) -> None:
+    settings.max_file_mb = 1
+    headers = {"X-Umseitig": "1", "Cookie": "umseitig_session=x"}
+    if length is not None:
+        headers["Content-Length"] = length
+    status, body = call_asgi(client, path, headers)
+    assert (status, json.loads(body)) == (413, {"detail": "too_large"})
+
+
+def test_add_back_to_loose_photo_stays_sessionless(
+    editor_client: TestClient,
+    db: Session,
+    make_user: Callable[..., Any],
+    test_photos: dict[str, list[Path]],
+) -> None:
+    _, photo = make_side(db, make_user("editor", username="owner").id)
+    added = add_back(editor_client, photo.id, test_photos["back"][0].read_bytes()).json()
+    new = db.get_one(SourceFile, db.get_one(PhotoSide, UUID(added["back"]["id"])).source_file_id)
+    assert (new.session_id, new.load_number) == (None, None)

@@ -6,9 +6,9 @@ from umseitig.auth.csrf import CSRFMiddleware
 from umseitig.auth.ratelimit import LoginLimiter
 from umseitig.config import Settings
 from umseitig.db import make_engine
-from umseitig.imports import check_routes
+from umseitig.imports import check_routes, upload_routes
 from umseitig.imports import routes as import_routes
-from umseitig.imports import upload_routes
+from umseitig.imports.upload_guard import UploadGuard
 from umseitig.spa import default_static_dir, mount_spa
 from umseitig.users import routes as user_routes
 
@@ -19,6 +19,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.engine = make_engine(settings.database_url)
     app.state.login_limiter = LoginLimiter()
     app.add_middleware(CSRFMiddleware)
+    app.add_middleware(UploadGuard)
     app.include_router(health.router)
     app.include_router(auth_routes.router)
     app.include_router(user_routes.router)

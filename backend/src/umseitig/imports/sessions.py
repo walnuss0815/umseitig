@@ -102,6 +102,11 @@ def _warnings(mode: str, rows: Rows, number: int) -> list[pairing.Warning]:
     return found
 
 
+def _open_warnings(session: ImportSession, rows: Rows, number: int) -> list[pairing.Warning]:
+    # a closed session passed its check; a back added or freed later is not a new problem
+    return [] if session.state == "closed" else _warnings(session.pairing_mode, rows, number)
+
+
 def load_warnings(db: Session, session_id: UUID, number: int) -> list[pairing.Warning]:
     session = db.get_one(ImportSession, session_id)
     return _warnings(session.pairing_mode, load_rows(db, session_id), number)
@@ -417,7 +422,7 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
                 confirmed=load.confirmed_at is not None,
                 warnings=[
                     WarningOut(code=w.code, side_id=w.side_id, file_id=w.file_id)
-                    for w in _warnings(session.pairing_mode, rows, number)
+                    for w in _open_warnings(session, rows, number)
                 ],
                 pairs=[
                     PairOut(
@@ -469,5 +474,5 @@ def session_summary(db: Session, session: ImportSession) -> SessionSummary:
         owner=_owner_ref(db.get_one(User, session.user_id)),
         started_at=session.started_at,
         photo_count=len({s.photo_id for s in rows.sides if s.photo_id is not None}),
-        warning_count=sum(len(_warnings(session.pairing_mode, rows, n)) for n in rows.loads),
+        warning_count=sum(len(_open_warnings(session, rows, n)) for n in rows.loads),
     )
