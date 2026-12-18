@@ -7,7 +7,8 @@ from uuid import UUID
 
 
 def natural_key(name: str) -> tuple[object, ...]:
-    return tuple(int(p) if p.isdigit() else p for p in re.split(r"(\d+)", name.casefold()))
+    parts = re.split(r"(\d+)", name.casefold())
+    return tuple(int(p) if i % 2 else p for i, p in enumerate(parts))
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,8 @@ def pair_load(
     single_page_ok: bool = False,
 ) -> LoadResult:
     ordered = sorted(
-        images, key=lambda i: (natural_key(i.file_name), i.first_seen_at, i.page_index)
+        images,
+        key=lambda i: (natural_key(i.file_name), i.first_seen_at, i.file_id, i.page_index),
     )
     envelope = [i.side_id for i in ordered if i.file_id == envelope_file]
     rest = [i for i in ordered if i.file_id != envelope_file]

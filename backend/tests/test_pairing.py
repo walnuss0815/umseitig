@@ -45,6 +45,28 @@ def test_natural_key_orders_numbers_and_ignores_case() -> None:
     assert sorted(names, key=natural_key) == ["scan1", "Scan9", "scan10"]
 
 
+def test_natural_key_does_not_crash_on_non_decimal_digits() -> None:
+    names = ["scan10.jpg", "scan².jpg", "①.jpg", "²", "a1²3.jpg", "scan9.jpg", "Scan1.jpg"]
+    assert sorted(names, key=natural_key) == [
+        "a1²3.jpg",
+        "Scan1.jpg",
+        "scan9.jpg",
+        "scan10.jpg",
+        "scan².jpg",
+        "²",
+        "①.jpg",
+    ]
+
+
+def test_same_name_and_time_files_do_not_interleave_pages() -> None:
+    a, b = pdf("x.pdf", 2), pdf("x.pdf", 2)
+    r = pair_load([a[0], b[0], a[1], b[1]], "two_page")
+    assert sorted((p.front, p.back) for p in r.pairs) == sorted(
+        [(a[0].side_id, a[1].side_id), (b[0].side_id, b[1].side_id)]
+    )
+    assert r.warnings == []
+
+
 def test_assign_loads_gap_equal_to_pause_stays_in_load() -> None:
     a, b, c = uuid4(), uuid4(), uuid4()
     pause = timedelta(seconds=60)
