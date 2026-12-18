@@ -3,6 +3,7 @@ import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -575,6 +576,31 @@ def test_two_first_sightings_of_one_path_make_one_row(
     assert len(watch.rows()) == 1
     watch.scan(2)
     assert [r.state for r in watch.rows()] == ["imported"]
+
+
+def test_file_seen_as_the_session_closes_follows_the_no_session_path(
+    watch: Watch, make_user: Callable[..., User], db: Session, photo: Path
+) -> None:
+    user = make_user("editor", username="alice")
+    session = start_session(db, user)
+    watch.scan()
+    source = drop(watch.folder("alice"), photo)
+    stat = source.stat()
+    with Session(watch.engine) as other:
+        read = other.scalar
+
+        def read_then_close(*args: Any, **kwargs: Any) -> Any:
+            result = read(*args, **kwargs)
+            with Session(watch.engine) as closer, closer.begin():
+                closer.get_one(ImportSession, session.id).state = "closed"
+            return result
+
+        other.scalar = read_then_close  # type: ignore[method-assign]
+        _first_sighting(other, watch.settings, T0, str(source), stat, user.id)
+    (row,) = watch.rows()
+    assert (row.session_id, row.imported_by) == (None, user.id)
+    db.refresh(session)
+    assert session.last_file_at is None
 
 
 def test_pass_stops_when_its_time_budget_is_used(

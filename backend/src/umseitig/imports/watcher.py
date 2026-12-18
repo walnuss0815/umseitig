@@ -140,20 +140,26 @@ def _first_sighting(
 ) -> None:
     if _is_leftover(db, settings, path, stat):
         return
-    session = None
+    session_id = None
     if user_id is not None:
-        session = db.scalar(
-            select(ImportSession).where(
-                ImportSession.user_id == user_id,
-                ImportSession.kind == "folder",
-                ImportSession.state.in_(("active", "stopping")),
-            )
+        open_session = (
+            ImportSession.user_id == user_id,
+            ImportSession.kind == "folder",
+            ImportSession.state.in_(("active", "stopping")),
         )
-        if session:
-            session.last_file_at = now
+        session_id = db.scalar(select(ImportSession.id).where(*open_session))
+        if session_id is not None:
+            # the state is checked again in the write: a session that closed meanwhile takes no file
+            taken = db.connection().execute(
+                update(ImportSession)
+                .where(ImportSession.id == session_id, *open_session)
+                .values(last_file_at=now)
+            )
+            if taken.rowcount != 1:
+                session_id = None
     db.add(
         SourceFile(
-            session_id=session.id if session else None,
+            session_id=session_id,
             imported_by=user_id,
             channel="folder",
             original_name=Path(path).name,
