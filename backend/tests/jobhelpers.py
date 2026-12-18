@@ -37,6 +37,10 @@ def marker(payload: dict[str, Any]) -> None:
     _create_exclusive(base.with_suffix(".done"))
 
 
+def die_child(*_: Any) -> None:
+    os._exit(3)
+
+
 def run_worker_process(settings: dict[str, Any], lease_seconds: float | None = None) -> None:
     if lease_seconds is not None:
         queue.LEASE = timedelta(seconds=lease_seconds)

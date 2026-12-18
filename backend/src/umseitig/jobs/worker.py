@@ -9,6 +9,7 @@ from sqlalchemy import Engine
 from umseitig.config import Settings
 from umseitig.db import make_engine
 from umseitig.jobs import queue, registry
+from umseitig.storage import previews as _previews  # noqa: F401  (registers previews.render)
 
 log = logging.getLogger(__name__)
 

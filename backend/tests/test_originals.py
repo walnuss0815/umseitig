@@ -1,0 +1,77 @@
+import hashlib
+import shutil
+from pathlib import Path
+
+import pytest
+
+from umseitig.storage.originals import FileTooLarge, UnsupportedFile, store_original
+
+MAX = 300 * 1024 * 1024
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    path = tmp_path / "data"
+    path.mkdir()
+    return path
+
+
+def first(test_photos: dict[str, list[Path]], suffix: str) -> Path:
+    return next(p for p in test_photos["front"] if p.suffix == suffix)
+
+
+def test_store_detects_type_from_content(
+    data_dir: Path, tmp_path: Path, test_photos: dict[str, list[Path]]
+) -> None:
+    source = tmp_path / "scan.jpg"
+    shutil.copy(first(test_photos, ".png"), source)
+    stored = store_original(data_dir, source, max_bytes=MAX)
+    assert stored.media_type == "image/png"
+    assert stored.relpath.endswith(".png")
+
+
+def test_store_layout_and_mode(data_dir: Path, test_photos: dict[str, list[Path]]) -> None:
+    source = test_photos["front"][0]
+    stored = store_original(data_dir, source, max_bytes=MAX)
+    sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/tiff": "tif", "image/webp": "webp"}[
+        stored.media_type
+    ]
+    assert stored.sha256 == sha
+    assert stored.size == source.stat().st_size
+    assert stored.relpath == f"originals/{sha[:2]}/{sha[2:4]}/{sha}.{ext}"
+    target = data_dir / stored.relpath
+    assert target.stat().st_mode & 0o777 == 0o444
+    assert target.read_bytes() == source.read_bytes()
+
+
+def test_store_identical_twice(data_dir: Path, test_photos: dict[str, list[Path]]) -> None:
+    source = test_photos["front"][0]
+    first_call = store_original(data_dir, source, max_bytes=MAX)
+    target = data_dir / first_call.relpath
+    mtime = target.stat().st_mtime_ns
+    assert store_original(data_dir, source, max_bytes=MAX) == first_call
+    assert target.stat().st_mtime_ns == mtime
+    assert list((data_dir / "tmp").iterdir()) == []
+
+
+def test_source_untouched(
+    data_dir: Path, tmp_path: Path, test_photos: dict[str, list[Path]]
+) -> None:
+    source = tmp_path / "scan.tif"
+    shutil.copy(first(test_photos, ".tif"), source)
+    before = (source.read_bytes(), source.stat().st_mtime_ns)
+    store_original(data_dir, source, max_bytes=MAX)
+    assert (source.read_bytes(), source.stat().st_mtime_ns) == before
+
+
+def test_unsupported_and_too_large(
+    data_dir: Path, tmp_path: Path, test_photos: dict[str, list[Path]]
+) -> None:
+    text = tmp_path / "notes.jpg"
+    text.write_text("not an image")
+    with pytest.raises(UnsupportedFile):
+        store_original(data_dir, text, max_bytes=MAX)
+    with pytest.raises(FileTooLarge):
+        store_original(data_dir, test_photos["front"][0], max_bytes=10)
+    assert not any(p.is_file() for p in data_dir.rglob("*"))
