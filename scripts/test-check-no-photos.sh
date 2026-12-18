@@ -43,4 +43,20 @@ run_case "uppercase JPG at root fails" 1 "holiday.JPG" setup_root_jpg
 run_case "png content in .txt fails" 1 "notes.txt" setup_png_as_txt
 run_case "pdf under docs fails" 1 "docs/scan.pdf" setup_pdf
 
+nofile_bin="$TMP/nofile-bin"
+nofile_repo="$TMP/nofile-repo"
+mkdir -p "$nofile_bin" "$nofile_repo/scripts"
+for tool in bash git; do ln -s "$(command -v "$tool")" "$nofile_bin/$tool"; done
+cp "$ROOT/scripts/check-no-photos.sh" "$nofile_repo/scripts/"
+(cd "$nofile_repo" && git init -q -b main && png > notes.txt && git add -A)
+out=$(cd "$nofile_repo" && PATH="$nofile_bin" bash scripts/check-no-photos.sh 2>&1)
+rc=$?
+if [ "$rc" -ne 2 ]; then
+  echo "FAIL: missing file(1) exits 2: exit $rc, want 2"
+  echo "$out"
+  fail=1
+else
+  echo "ok: missing file(1) exits 2"
+fi
+
 exit $fail
