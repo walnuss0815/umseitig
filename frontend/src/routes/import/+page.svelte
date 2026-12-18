@@ -154,10 +154,11 @@
 		{/if}
 	</section>
 
-	<!-- shortcut: string paths, because the check and upload routes do not exist yet; use resolve() with their route ids once they do -->
 	<div class="flex flex-wrap gap-2">
-		<Button variant="outline" href={`${resolve('/import')}/check`}>{m.import_check_link()}</Button>
-		<Button variant="outline" href={`${resolve('/import')}/upload`}>
+		<Button variant="outline" class="h-11" href={resolve('/import/check')}>
+			{m.import_check_link()}
+		</Button>
+		<Button variant="outline" class="h-11" href={resolve('/import/upload')}>
 			{m.import_upload_link()}
 		</Button>
 	</div>

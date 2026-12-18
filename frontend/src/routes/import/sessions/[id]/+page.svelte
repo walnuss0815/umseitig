@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { api, type SessionOut } from '#lib/api/client.js';
+	import AddBackButton from '#lib/components/import/AddBackButton.svelte';
 	import PairCard from '#lib/components/import/PairCard.svelte';
 	import SidePreview from '#lib/components/import/SidePreview.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -120,6 +121,14 @@
 		};
 	});
 
+	async function reload() {
+		if (!session) return;
+		const { data: next, response } = await api.GET('/sessions/{session_id}', {
+			params: { path: { session_id: session.id } }
+		});
+		if (next) update(next, response);
+	}
+
 	async function stop() {
 		if (!session) return;
 		busy = true;
@@ -160,6 +169,9 @@
 			</div>
 			{#if canStop}
 				<Button class="h-11 px-4" disabled={busy} onclick={stop}>{m.session_stop()}</Button>
+			{/if}
+			{#if session.state === 'checking'}
+				<Button class="h-11 px-4" href={resolve('/import/check')}>{m.check_title()}</Button>
 			{/if}
 		</div>
 
@@ -250,7 +262,19 @@
 				{#if load.pairs.length > 0}
 					<ul class="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
 						{#each load.pairs as pair (pair.photo_id)}
-							<li><PairCard {pair} /></li>
+							<li data-testid="pair">
+								<PairCard {pair}>
+									{#snippet actions()}
+										{#if load.closed}
+											<AddBackButton
+												photoId={pair.photo_id}
+												version={pair.version}
+												onDone={reload}
+											/>
+										{/if}
+									{/snippet}
+								</PairCard>
+							</li>
 						{/each}
 					</ul>
 				{/if}

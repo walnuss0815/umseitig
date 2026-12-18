@@ -11,3 +11,5 @@ export type UserOut = components['schemas']['UserOut'];
 export type SessionOut = components['schemas']['SessionOut'];
 export type SideOut = components['schemas']['SideOut'];
 export type PairOut = components['schemas']['PairOut'];
+export type LoadOut = components['schemas']['LoadOut'];
+export type CheckOut = components['schemas']['CheckOut'];

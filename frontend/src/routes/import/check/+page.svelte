@@ -1,0 +1,429 @@
+<script lang="ts">
+	import { invalidate } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import { tick } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import {
+		api,
+		type LoadOut,
+		type PairOut,
+		type SessionOut,
+		type SideOut
+	} from '#lib/api/client.js';
+	import AddBackButton from '#lib/components/import/AddBackButton.svelte';
+	import PairCard from '#lib/components/import/PairCard.svelte';
+	import SidePreview from '#lib/components/import/SidePreview.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { errorText } from '#lib/errors.js';
+	import { warningText } from '#lib/import/labels.js';
+	import { m } from '#lib/paraglide/messages.js';
+	import type { PageProps } from './$types';
+
+	// A pair (`photo` set, `side` is its front) or a waiting back, with the load it sits in.
+	type Item = {
+		id: string;
+		side: SideOut;
+		photo: PairOut | null;
+		session: SessionOut | null;
+		load: LoadOut | null;
+	};
+
+	let { data }: PageProps = $props();
+
+	let busy = $state(false);
+	let discarding = $state<Item | null>(null);
+	let attaching = $state<Item | null>(null);
+	let heading: HTMLElement | undefined;
+
+	const unsessioned = $derived(data.check.unsessioned);
+	const nothing = $derived(
+		data.check.sessions.length === 0 &&
+			unsessioned.waiting_backs.length === 0 &&
+			unsessioned.warnings.length === 0
+	);
+
+	const canSwap = (item: Item) => item.photo?.back != null;
+	const canAttach = (item: Item) =>
+		item.photo !== null && item.photo.back === null && (item.load?.waiting_backs.length ?? 0) > 0;
+	const canShift = (item: Item) => item.session?.pairing_mode === 'scan_order';
+	const canConfirm = (item: Item) => (item.load?.warnings.length ?? 0) > 0;
+
+	const shortcuts: {
+		key: string;
+		label: () => string;
+		can: (item: Item) => boolean;
+		run: (item: Item) => unknown;
+	}[] = [
+		{ key: 's', label: m.check_swap, can: canSwap, run: swap },
+		{ key: 'n', label: m.check_no_back, can: canSwap, run: noBack },
+		{ key: 'a', label: m.check_attach, can: canAttach, run: (item) => (attaching = item) },
+		{ key: 'h', label: m.check_shift, can: canShift, run: shift },
+		{ key: 'd', label: m.check_discard, can: () => true, run: (item) => (discarding = item) },
+		{
+			key: 'c',
+			label: m.check_looks_right,
+			can: canConfirm,
+			run: (item) => item.session && item.load && confirm(item.session, item.load)
+		}
+	];
+
+	function cards() {
+		return Array.from(document.querySelectorAll<HTMLElement>('[data-card]'));
+	}
+
+	// Runs one action, then reloads the check and puts focus back on the photo or its neighbour.
+	async function run(id: string, call: () => Promise<{ error?: unknown; response: Response }>) {
+		if (busy) return;
+		busy = true;
+		const index = cards().findIndex((card) => card.dataset.card === id);
+		const { error, response } = await call();
+		if (error) {
+			// a stale view also answers 404 once a shift replaced its photos
+			toast.error(
+				response.status === 404 ? m.error_version_conflict() : errorText(error, response)
+			);
+		}
+		await invalidate('app:import-check');
+		await tick();
+		busy = false;
+		const now = cards();
+		(
+			now.find((card) => card.dataset.card === id) ??
+			now[Math.min(index, now.length - 1)] ??
+			heading
+		)?.focus({
+			preventScroll: true
+		});
+	}
+
+	const photoBody = (item: Item) => ({
+		photo_id: item.photo?.photo_id ?? '',
+		version: item.photo?.version ?? 0
+	});
+
+	function swap(item: Item) {
+		return run(item.id, () => api.POST('/pairs/swap', { body: photoBody(item) }));
+	}
+
+	function noBack(item: Item) {
+		return run(item.id, () => api.POST('/pairs/no-back', { body: photoBody(item) }));
+	}
+
+	function attach(item: Item, side: SideOut) {
+		attaching = null;
+		return run(item.id, () =>
+			api.POST('/pairs/attach', { body: { ...photoBody(item), side_id: side.id } })
+		);
+	}
+
+	function sideBody(item: Item) {
+		return {
+			side_id: item.side.id,
+			photo_id: item.photo?.photo_id ?? null,
+			version: item.photo?.version ?? null
+		};
+	}
+
+	function shift(item: Item) {
+		return run(item.id, () => api.POST('/pairs/shift', { body: sideBody(item) }));
+	}
+
+	function discard(item: Item) {
+		discarding = null;
+		return run(item.id, () => api.POST('/pairs/discard', { body: sideBody(item) }));
+	}
+
+	function confirm(session: SessionOut, load: LoadOut) {
+		const anchor = load.pairs[0]?.photo_id ?? load.waiting_backs[0]?.id ?? '';
+		return run(anchor, () =>
+			api.POST('/loads/confirm', { body: { session_id: session.id, number: load.number } })
+		);
+	}
+
+	function onKey(event: KeyboardEvent, item: Item) {
+		if (event.ctrlKey || event.altKey || event.metaKey || busy) return;
+		if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return;
+		const key = event.key.toLowerCase();
+		const step = { arrowright: 1, j: 1, arrowleft: -1, k: -1 }[key];
+		if (step) {
+			const all = cards();
+			all[all.indexOf(event.currentTarget as HTMLElement) + step]?.focus();
+			event.preventDefault();
+			return;
+		}
+		const shortcut = shortcuts.find((entry) => entry.key === key);
+		if (shortcut?.can(item)) {
+			event.preventDefault();
+			shortcut.run(item);
+		}
+	}
+
+	const flagged = (load: LoadOut | null, item: Item) =>
+		load?.warnings.some((w) => w.side_id === item.side.id || w.side_id === item.photo?.back?.id) ??
+		false;
+</script>
+
+{#snippet buttons(item: Item)}
+	<div class="flex flex-wrap gap-2">
+		{#if item.photo}
+			<Button
+				variant="outline"
+				class="h-11 px-3"
+				disabled={busy || !canSwap(item)}
+				aria-keyshortcuts="S"
+				onclick={() => swap(item)}
+			>
+				{m.check_swap()}
+			</Button>
+			<Button
+				variant="outline"
+				class="h-11 px-3"
+				disabled={busy || !canSwap(item)}
+				aria-keyshortcuts="N"
+				onclick={() => noBack(item)}
+			>
+				{m.check_no_back()}
+			</Button>
+			<Button
+				variant="outline"
+				class="h-11 px-3"
+				disabled={busy || !canAttach(item)}
+				aria-keyshortcuts="A"
+				onclick={() => (attaching = item)}
+			>
+				{m.check_attach()}
+			</Button>
+		{/if}
+		{#if canShift(item)}
+			<Button
+				variant="outline"
+				class="h-11 px-3"
+				disabled={busy}
+				aria-keyshortcuts="H"
+				onclick={() => shift(item)}
+			>
+				{m.check_shift()}
+			</Button>
+		{/if}
+		<Button
+			variant="outline"
+			class="h-11 px-3"
+			disabled={busy}
+			aria-keyshortcuts="D"
+			onclick={() => (discarding = item)}
+		>
+			{m.check_discard()}
+		</Button>
+		{#if item.photo}
+			<AddBackButton
+				photoId={item.photo.photo_id}
+				version={item.photo.version}
+				onDone={() => invalidate('app:import-check')}
+			/>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet flag()}
+	<p class="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+		<TriangleAlertIcon class="size-3.5" aria-hidden="true" />
+		{m.check_flagged()}
+	</p>
+{/snippet}
+
+{#snippet pairView(item: Item, pair: PairOut)}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div
+		role="group"
+		tabindex="0"
+		data-card={item.id}
+		data-testid="pair"
+		aria-label={m.check_pair({ file: pair.front.file_name })}
+		class="rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+		onkeydown={(event) => onKey(event, item)}
+	>
+		<PairCard {pair}>
+			{#snippet actions()}
+				{#if flagged(item.load, item)}{@render flag()}{/if}
+				{@render buttons(item)}
+			{/snippet}
+		</PairCard>
+	</div>
+{/snippet}
+
+{#snippet backView(item: Item)}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div
+		role="group"
+		tabindex="0"
+		data-card={item.id}
+		data-testid="waiting-back"
+		aria-label={m.check_back_of({ file: item.side.file_name })}
+		class="grid gap-2 rounded-lg border p-2 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+		onkeydown={(event) => onKey(event, item)}
+	>
+		<SidePreview
+			side={item.side}
+			size="400"
+			alt={m.session_pair_back({ file: item.side.file_name })}
+		/>
+		<p class="truncate text-xs text-muted-foreground">{item.side.file_name}</p>
+		{#if flagged(item.load, item)}{@render flag()}{/if}
+		{@render buttons(item)}
+	</div>
+{/snippet}
+
+<div class="mx-auto grid max-w-4xl gap-6 p-4">
+	<div class="grid gap-1">
+		<p class="text-sm text-muted-foreground">
+			<a href={resolve('/import')} class="underline-offset-4 hover:underline">{m.import_title()}</a>
+		</p>
+		<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.check_title()}</h1>
+		<p class="text-sm text-muted-foreground">{m.check_intro()}</p>
+	</div>
+
+	{#if nothing}
+		<p class="text-sm text-muted-foreground">{m.check_empty()}</p>
+	{/if}
+
+	{#each data.check.sessions as session (session.id)}
+		<section class="grid gap-4" aria-labelledby="session-{session.id}">
+			<div class="grid gap-1">
+				<h2 id="session-{session.id}" class="text-lg font-semibold break-words">
+					{session.album?.name ?? m.upload_album_none()}
+				</h2>
+				<p class="text-sm text-muted-foreground">
+					<a
+						href={resolve('/import/sessions/[id]', { id: session.id })}
+						class="underline-offset-4 hover:underline"
+					>
+						{m.session_title()}
+					</a>
+					· {session.owner.display_name}
+				</p>
+			</div>
+			{#each session.loads as load (load.number)}
+				<section class="grid gap-3" aria-labelledby="load-{session.id}-{load.number}">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<h3 id="load-{session.id}-{load.number}" class="font-semibold">
+							{m.session_load({ number: load.number })}
+						</h3>
+						{#if load.warnings.length > 0}
+							<Button class="h-11 px-3" disabled={busy} onclick={() => confirm(session, load)}>
+								{m.check_looks_right()}
+							</Button>
+						{/if}
+					</div>
+					{#if load.warnings.length > 0}
+						<ul class="list-inside list-disc rounded-lg border border-amber-500 p-3 text-sm">
+							{#each load.warnings as warning, index (index)}
+								<li>{warningText(warning.code)}</li>
+							{/each}
+						</ul>
+					{/if}
+					{#if load.pairs.length > 0}
+						<ul class="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
+							{#each load.pairs as pair (pair.photo_id)}
+								<li>
+									{@render pairView(
+										{ id: pair.photo_id, side: pair.front, photo: pair, session, load },
+										pair
+									)}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+					{#if load.waiting_backs.length > 0}
+						<h4 class="font-medium">{m.session_waiting_backs()}</h4>
+						<ul class="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
+							{#each load.waiting_backs as side (side.id)}
+								<li>{@render backView({ id: side.id, side, photo: null, session, load })}</li>
+							{/each}
+						</ul>
+					{/if}
+				</section>
+			{/each}
+		</section>
+	{/each}
+
+	{#if unsessioned.waiting_backs.length > 0 || unsessioned.warnings.length > 0}
+		<section class="grid gap-3" aria-labelledby="unsessioned">
+			<h2 id="unsessioned" class="text-lg font-semibold">{m.check_unsessioned()}</h2>
+			<p class="text-sm text-muted-foreground">{m.check_unsessioned_hint()}</p>
+			{#if unsessioned.warnings.length > 0}
+				<ul class="list-inside list-disc rounded-lg border border-amber-500 p-3 text-sm">
+					{#each unsessioned.warnings as warning, index (index)}
+						<li>{warningText(warning.code)}</li>
+					{/each}
+				</ul>
+			{/if}
+			<ul class="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
+				{#each unsessioned.waiting_backs as side (side.id)}
+					<li>{@render backView({ id: side.id, side, photo: null, session: null, load: null })}</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
+	<section class="grid gap-2" aria-labelledby="shortcuts">
+		<h2 id="shortcuts" class="text-lg font-semibold">{m.check_shortcuts()}</h2>
+		<p class="text-sm text-muted-foreground">{m.check_shortcuts_hint()}</p>
+		<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+			<dt>
+				<kbd class="rounded border px-1.5 font-mono">← →</kbd>
+				<kbd class="rounded border px-1.5 font-mono">j k</kbd>
+			</dt>
+			<dd>{m.check_key_move()}</dd>
+			{#each shortcuts as shortcut (shortcut.key)}
+				<dt><kbd class="rounded border px-1.5 font-mono">{shortcut.key}</kbd></dt>
+				<dd>{shortcut.label()}</dd>
+			{/each}
+		</dl>
+	</section>
+</div>
+
+<Dialog.Root open={discarding !== null} onOpenChange={(open) => !open && (discarding = null)}>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>{m.check_discard_title()}</Dialog.Title>
+			<Dialog.Description>
+				{discarding?.photo ? m.check_discard_photo() : m.check_discard_back()}
+			</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer>
+			<Button variant="outline" class="h-11" onclick={() => (discarding = null)}>
+				{m.check_cancel()}
+			</Button>
+			<Button variant="destructive" class="h-11" onclick={() => discarding && discard(discarding)}>
+				{m.check_discard()}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root open={attaching !== null} onOpenChange={(open) => !open && (attaching = null)}>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>{m.check_attach_title()}</Dialog.Title>
+			<Dialog.Description>
+				{m.check_attach_text({ file: attaching?.side.file_name ?? '' })}
+			</Dialog.Description>
+		</Dialog.Header>
+		<ul class="grid grid-cols-2 gap-3">
+			{#each attaching?.load?.waiting_backs ?? [] as side (side.id)}
+				<li>
+					<button
+						type="button"
+						class="grid min-h-11 w-full gap-1 rounded-lg border p-2 text-left text-xs hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+						onclick={() => attaching && attach(attaching, side)}
+					>
+						<SidePreview {side} size="400" alt="" />
+						<span class="truncate">{side.file_name}</span>
+					</button>
+				</li>
+			{/each}
+		</ul>
+	</Dialog.Content>
+</Dialog.Root>

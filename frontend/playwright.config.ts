@@ -9,6 +9,7 @@ const locales = [
 export default defineConfig({
 	testDir: 'e2e',
 	testMatch: '**/*.spec.ts',
+	globalSetup: './e2e/global-setup.ts',
 	forbidOnly: !!process.env.CI,
 	// The specs of one project share one server and build on each other's data.
 	workers: 1,

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { extname, join } from 'node:path';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 type Messages = Record<string, string>;
 
@@ -9,6 +10,20 @@ const messages = { en: load('en'), de: load('de') };
 
 const PASSWORD = 'correct-horse-battery';
 const ALBUM = 'Summer 1987';
+const DESKTOP = { width: 1280, height: 800 };
+const PHONE = { width: 360, height: 740 };
+const MIME: Record<string, string> = {
+	'.jpg': 'image/jpeg',
+	'.png': 'image/png',
+	'.tif': 'image/tiff'
+};
+
+// A generated scan (see global-setup.ts), shown to the app under the file name `as`.
+const scan = (file: string, as: string) => ({
+	name: as,
+	mimeType: MIME[extname(file)],
+	buffer: readFileSync(join(process.env.SCANS_DIR ?? '', file))
+});
 
 test.describe.configure({ mode: 'serial' });
 
@@ -19,6 +34,30 @@ async function pick(p: Page, label: string, option: string) {
 	await p.getByLabel(label, { exact: true }).click();
 	await p.getByRole('option', { name: option, exact: true }).click();
 }
+
+async function upload(
+	p: Page,
+	album: string,
+	mode: string,
+	files: ReturnType<typeof scan>[],
+	existing = false
+) {
+	await p.goto('/import/upload');
+	await expect(p.getByRole('heading', { name: m.upload_title })).toBeVisible();
+	if (existing) await pick(p, m.upload_album, album);
+	else await p.getByLabel(m.import_album_name, { exact: true }).fill(album);
+	await pick(p, m.import_mode, mode);
+	await p.locator('input[type=file]').setInputFiles(files);
+	await p.getByRole('button', { name: m.upload_submit }).click();
+	await expect(p).toHaveURL(/\/import\/sessions\/[0-9a-f-]+$/);
+}
+
+// Three single-page scans in scan order: one pair and a leftover image, which raises a warning.
+const threeScans = () => [
+	scan('front-0.jpg', 'scan1.jpg'),
+	scan('back-0.jpg', 'scan2.jpg'),
+	scan('front-1.png', 'scan3.png')
+];
 
 test.beforeAll(async ({ browser }, testInfo) => {
 	const { baseURL, locale } = testInfo.project.use;
@@ -148,12 +187,208 @@ test('the first album is offered as an existing album', async () => {
 
 test('phone layout', async () => {
 	await page.setViewportSize({ width: 360, height: 740 });
-	for (const path of ['/import']) {
+	for (const [path, title] of [
+		['/import', m.import_title],
+		['/import/check', m.check_title],
+		['/import/upload', m.upload_title]
+	]) {
 		await page.goto(path);
-		await expect(page.getByRole('heading', { name: m.import_title })).toBeVisible();
+		await expect(page.getByRole('heading', { name: title })).toBeVisible();
 		const width = await page.evaluate(() => document.documentElement.scrollWidth);
 		expect(width, path).toBeLessThanOrEqual(360);
 	}
+});
+
+const files = (pair: Locator) => pair.locator('figcaption');
+
+test('keyboard only: fix a load until the session is closed', async () => {
+	await page.setViewportSize(DESKTOP);
+	await upload(page, 'Keys', m.import_mode_scan_order, threeScans());
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_checking);
+	const sessionUrl = page.url();
+
+	await page.goto('/import/check');
+	await expect(page.getByRole('heading', { name: m.check_title })).toBeVisible();
+	await expect(page.getByText(m.check_shortcuts, { exact: true })).toBeVisible();
+	const session = page.getByRole('region', { name: 'Keys', exact: true });
+	const pairs = session.getByTestId('pair');
+	const waiting = session.getByTestId('waiting-back');
+	await expect(session.getByText(m.warning_odd_count)).toBeVisible();
+	await expect(pairs).toHaveCount(1);
+	await expect(waiting).toHaveCount(1);
+	await expect(pairs.first()).toHaveAttribute('tabindex', '0');
+
+	// A discard can be called off with Escape, focus comes back to the photo.
+	await pairs.first().focus();
+	await page.keyboard.press('d');
+	const discard = page.getByRole('dialog', { name: m.check_discard_title });
+	await expect(discard).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(discard).toHaveCount(0);
+	await expect(pairs.first()).toBeFocused();
+	await expect(pairs).toHaveCount(1);
+
+	await page.keyboard.press('n');
+	await expect(waiting).toHaveCount(2);
+	await expect(files(pairs.first()).nth(1)).toHaveText('');
+	await expect(pairs.first()).toBeFocused();
+
+	await page.keyboard.press('a');
+	const attach = page.getByRole('dialog', { name: m.check_attach_title });
+	await expect(attach.getByRole('button').first()).toBeFocused(); // scan2, the second is scan3
+	await page.keyboard.press('Tab');
+	await page.keyboard.press('Enter');
+	await expect(waiting).toHaveCount(1);
+	await expect(files(pairs.first()).nth(1)).toHaveText('scan3.png');
+	await expect(pairs.first()).toBeFocused();
+
+	await page.keyboard.press('s');
+	await expect(files(pairs.first()).first()).toHaveText('scan3.png');
+	await expect(files(pairs.first()).nth(1)).toHaveText('scan1.jpg');
+
+	await page.keyboard.press('h');
+	await expect(files(pairs.first()).first()).not.toHaveText('scan3.png');
+	await expect(waiting).toHaveCount(1);
+
+	await waiting.first().focus();
+	await page.keyboard.press('d');
+	await expect(discard).toBeVisible();
+	await expect(discard.getByRole('button', { name: m.check_cancel })).toBeFocused();
+	await page.keyboard.press('Tab');
+	await page.keyboard.press('Enter');
+	await expect(waiting).toHaveCount(0);
+	// the warnings about the swapped photos are false alarms
+	await expect(pairs.first()).toBeFocused();
+	await page.keyboard.press('c');
+	await expect(session).toHaveCount(0);
+	await expect(page.getByText(m.check_empty)).toBeVisible();
+
+	await page.goto(sessionUrl);
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed);
+});
+
+test('keyboard only: looks right closes a session with a blank front', async () => {
+	await upload(page, 'Blank', m.import_mode_fronts_only, [
+		scan('front-0.jpg', 'scan1.jpg'),
+		scan('blank_back-0.jpg', 'blank.jpg')
+	]);
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Blank', exact: true });
+	await expect(session.getByText(m.warning_blank_front)).toBeVisible();
+	await expect(session.getByTestId('pair')).toHaveCount(2);
+
+	await session.getByTestId('pair').last().focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(session.getByTestId('pair').first()).toBeFocused();
+	await page.keyboard.press('j');
+	await expect(session.getByTestId('pair').last()).toBeFocused();
+	await page.keyboard.press('c');
+	await expect(session).toHaveCount(0);
+	await expect(page.getByText(m.check_empty)).toBeVisible();
+});
+
+test('phone: fix a load with taps', async () => {
+	await page.setViewportSize(PHONE);
+	await upload(page, 'Taps', m.import_mode_scan_order, threeScans());
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Taps', exact: true });
+	const pairs = session.getByTestId('pair');
+	const waiting = session.getByTestId('waiting-back');
+	await expect(pairs).toHaveCount(1);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+	for (const button of await session.getByRole('button').all()) {
+		const box = await button.boundingBox();
+		expect(box?.height).toBeGreaterThanOrEqual(44);
+	}
+
+	// a stale view is answered with a message and a reload
+	await page.route('**/api/v1/pairs/swap', (route) =>
+		route.fulfill({ status: 409, json: { detail: 'version_conflict' } })
+	);
+	await pairs.first().getByRole('button', { name: m.check_swap }).click();
+	await expect(page.getByText(m.error_version_conflict)).toBeVisible();
+	await page.unroute('**/api/v1/pairs/swap');
+	await expect(pairs).toHaveCount(1);
+
+	await pairs.first().getByRole('button', { name: m.check_no_back }).click();
+	await expect(waiting).toHaveCount(2);
+	await pairs.first().getByRole('button', { name: m.check_attach }).click();
+	await page
+		.getByRole('dialog', { name: m.check_attach_title })
+		.getByRole('button', { name: /scan3\.png/ })
+		.click();
+	await expect(files(pairs.first()).nth(1)).toHaveText('scan3.png');
+	await pairs.first().getByRole('button', { name: m.check_swap }).click();
+	await expect(files(pairs.first()).first()).toHaveText('scan3.png');
+	await pairs.first().getByRole('button', { name: m.check_shift }).click();
+	await expect(files(pairs.first()).first()).not.toHaveText('scan3.png');
+
+	await waiting.first().getByRole('button', { name: m.check_discard }).click();
+	await page
+		.getByRole('dialog', { name: m.check_discard_title })
+		.getByRole('button', { name: m.check_discard, exact: true })
+		.click();
+	await expect(waiting).toHaveCount(0);
+	await session.getByRole('button', { name: m.check_looks_right }).click();
+	await expect(session).toHaveCount(0);
+	await expect(page.getByText(m.check_empty)).toBeVisible();
+});
+
+test('files without a session wait in the import check', async () => {
+	await page.setViewportSize(DESKTOP);
+	const side = {
+		id: '00000000-0000-4000-8000-000000000009',
+		file_name: 'loose.jpg',
+		is_blank: false,
+		looks_like_photo: false,
+		page_index: 2,
+		preview_400: null,
+		preview_2048: null
+	};
+	await page.route('**/api/v1/import/check', (route) =>
+		route.fulfill({
+			json: {
+				sessions: [],
+				unsessioned: {
+					waiting_backs: [side],
+					warnings: [{ code: 'odd_pages', side_id: side.id, file_id: null }]
+				}
+			}
+		})
+	);
+	await page.goto('/import/check');
+	const loose = page.getByRole('region', { name: m.check_unsessioned, exact: true });
+	await expect(loose.getByText(m.warning_odd_pages)).toBeVisible();
+	await expect(loose.getByTestId('waiting-back')).toHaveCount(1);
+	await page.unroute('**/api/v1/import/check');
+});
+
+test('upload into an existing album and add a back', async () => {
+	await page.setViewportSize(DESKTOP);
+	await upload(
+		page,
+		ALBUM,
+		m.import_mode_fronts_only,
+		[scan('front-0.jpg', 'one.jpg'), scan('front-1.png', 'two.png')],
+		true
+	);
+	await expect(page.getByRole('heading', { name: ALBUM })).toBeVisible();
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed);
+	await expect(page.getByTestId('photo-count')).toHaveText('2');
+
+	const input = page.locator('input[type=file]').first();
+	await expect(input).toHaveAttribute('capture', 'environment');
+	await expect(input).toHaveAttribute('accept', 'image/*,application/pdf');
+	const pair = page.getByTestId('pair').first();
+	await input.setInputFiles(scan('back-0.jpg', 'back-a.jpg'));
+	await expect(files(pair).nth(1)).toHaveText('back-a.jpg');
+
+	await input.setInputFiles(scan('back-1.png', 'back-b.png'));
+	await expect(files(pair).nth(1)).toHaveText('back-b.png');
+	// the replaced back is not lost, it waits
+	await expect(page.getByText('back-a.jpg')).toHaveCount(1);
+	await expect(page.getByRole('heading', { name: m.session_waiting_backs })).toBeVisible();
 });
 
 test('viewers have no import entry', async ({ browser }, testInfo) => {
