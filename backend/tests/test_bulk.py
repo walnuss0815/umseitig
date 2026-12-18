@@ -236,6 +236,26 @@ def run_together(
     return [codes[n] for n in sorted(codes)]
 
 
+def record_locks(monkeypatch: pytest.MonkeyPatch) -> dict[int, list[UUID]]:
+    """Notes per request thread which rows it locks, and holds each lock for a moment."""
+    taken: dict[int, list[UUID]] = {}
+
+    def hook(name: str) -> None:
+        real = getattr(check, name)
+
+        def hooked(db: Session, row_id: UUID) -> Any:
+            found = real(db, row_id)
+            taken.setdefault(threading.get_ident(), []).append(row_id)
+            time.sleep(0.3)  # long enough for the other request to want the next row
+            return found
+
+        monkeypatch.setattr(check, name, hooked)
+
+    hook("_lock_session")
+    hook("_lock_file")
+    return taken
+
+
 def test_sessions_are_locked_in_id_order(
     api: TestClient,
     db: Session,
@@ -249,16 +269,7 @@ def test_sessions_are_locked_in_id_order(
         (BULK, {"action": "discard", "items": [body(db, "a0"), body(db, "b0")]}),
         (BULK, {"action": "discard", "items": [body(db, "b2"), body(db, "a2")]}),
     ]
-    taken: dict[int, list[UUID]] = {}
-    real = check._lock_session
-
-    def hooked(db: Session, session_id: UUID) -> ImportSession | None:
-        found = real(db, session_id)
-        taken.setdefault(threading.get_ident(), []).append(session_id)
-        time.sleep(0.3)  # long enough for the other request to want the second session
-        return found
-
-    monkeypatch.setattr(check, "_lock_session", hooked)
+    taken = record_locks(monkeypatch)
     codes = run_together(api, engine, calls, first.id)
     assert codes == [200, 200, 200]
     assert len(taken) == 2
@@ -267,6 +278,35 @@ def test_sessions_are_locked_in_id_order(
     db.expire_all()
     assert all(side(db, n).discarded_at is not None for n in ("a0", "a1", "b0", "b1", "a2", "b3"))
     assert side(db, "a4").discarded_at is None and side(db, "b4").discarded_at is None
+
+
+def test_sessions_and_loose_files_are_locked_in_one_order(
+    api: TestClient,
+    db: Session,
+    engine: Engine,
+    owner: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = seed(db, owner, [f"a{n}" for n in range(5)])
+    seed(db, owner, [f"b{n}" for n in range(5)])
+    for name in ("u1", "u2", "u3", "u4"):
+        add_file(db, None, name, T0)
+    db.commit()
+    for file in db.scalars(select(SourceFile).where(SourceFile.session_id.is_(None))).all():
+        update_unsessioned(db, file.id, LATER)
+    db.commit()
+    calls = [
+        (BULK, {"action": "discard", "items": [body(db, n) for n in ("a0", "u1", "b0", "u2")]}),
+        (BULK, {"action": "discard", "items": [body(db, n) for n in ("u4", "b2", "u3", "a2")]}),
+    ]
+    taken = record_locks(monkeypatch)
+    assert run_together(api, engine, calls, first.id) == [200, 200, 200]
+    assert len(taken) == 2
+    for order in taken.values():
+        assert len(order) == 4 and order == sorted(order)
+    db.expire_all()
+    names = ("a0", "a1", "b0", "b1", "a2", "b3", "u1", "u2", "u3", "u4")
+    assert all(side(db, n).discarded_at is not None for n in names)
 
 
 def test_discard_all_of_a_load(api: TestClient, db: Session, owner: User) -> None:
@@ -291,6 +331,74 @@ def test_discard_all_of_a_session(api: TestClient, db: Session, owner: User) -> 
         db.refresh(photo)
         assert photo.deleted_at is not None and photo.version == 2
     assert response.json()["state"] == "closed"
+
+
+def test_discard_all_keeps_the_envelope(api: TestClient, db: Session, owner: User) -> None:
+    album = Album(name="with envelope")
+    db.add(album)
+    db.flush()
+    session = ImportSession(
+        user_id=owner.id,
+        album_id=album.id,
+        kind="folder",
+        pairing_mode="scan_order",
+        expects_envelope=True,
+        state="stopping",
+    )
+    db.add(session)
+    db.flush()
+    for n, name in enumerate(["0env", "a", "b", "c"]):
+        add_file(db, session, name, T0 + timedelta(seconds=n))
+    db.commit()
+    update_session(db, session.id, LATER, PAUSE)
+    db.commit()
+    envelope = side(db, "0env")
+    assert envelope.kind == "envelope"
+    assert db.get_one(Album, album.id).envelope_side_id == envelope.id
+
+    response = api.post(DISCARD_ALL, json={"session_id": str(session.id)})
+    assert response.status_code == 200
+    assert all(side(db, n).discarded_at is not None for n in "abc")
+    assert envelope.discarded_at is None and side(db, "0env").kind == "envelope"
+    assert db.get_one(Album, album.id).envelope_side_id == envelope.id
+    assert [s["file_name"] for s in response.json()["envelope"]] == ["0env"]
+    assert response.json()["state"] == "closed"
+
+
+def test_identical_duplicates_count_once(api: TestClient, db: Session, owner: User) -> None:
+    seed(db, owner, NINE)
+    one = body(db, "a")
+    response = bulk(api, "discard", one, body(db, "c"), one)
+    assert (response.status_code, response.json()) == (200, {"changed": 2})
+    assert photo_of_deleted_versions(db) == [2, 2]
+
+
+def photo_of_deleted_versions(db: Session) -> list[int]:
+    db.expire_all()
+    return [p.version for p in db.scalars(select(Photo).where(Photo.deleted_at.is_not(None)))]
+
+
+def test_duplicates_with_different_versions_are_stale(
+    api: TestClient, db: Session, owner: User
+) -> None:
+    seed(db, owner, NINE)
+    one = body(db, "a")
+    stale = {**one, "version": one["version"] - 1}
+    for items in ([one, body(db, "c"), stale], [stale, one]):
+        response = bulk(api, "discard", *items)
+        assert (response.status_code, response.json()) == (409, {"detail": "version_conflict"})
+    assert all(side(db, n).discarded_at is None for n in NINE)
+    assert photo_of(db, "a").version == one["version"]
+
+
+def test_an_item_that_does_not_fit_is_decided_under_the_lock(
+    api: TestClient, db: Session, owner: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = seed(db, owner, list("abc"))
+    taken = record_locks(monkeypatch)
+    response = bulk(api, "discard", waiting(db, "b"))  # b is a paired back
+    assert (response.status_code, response.json()) == (409, {"detail": "not_applicable"})
+    assert list(taken.values()) == [[session.id]]
 
 
 def test_discard_all_refusals(api: TestClient, db: Session, owner: User) -> None:

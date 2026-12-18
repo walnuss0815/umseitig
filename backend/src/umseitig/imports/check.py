@@ -289,33 +289,47 @@ def discard(db: Session, user: User, body: SideAction, data_dir: Path) -> Sessio
 Resolved = tuple[BulkPhoto | BulkSide, PhotoSide, SourceFile]
 
 
-def _resolve(db: Session, items: Sequence[BulkPhoto | BulkSide]) -> list[Resolved]:
+def _find(db: Session, item: BulkPhoto | BulkSide) -> tuple[PhotoSide | None, HTTPException | None]:
+    """The side an item names, and what is wrong with it; a side is returned even when it is."""
+    if isinstance(item, BulkPhoto):
+        side = db.scalars(
+            select(PhotoSide)
+            .where(PhotoSide.photo_id == item.photo_id, PhotoSide.kind == "front")
+            .execution_options(populate_existing=True)
+        ).first()
+        if side is not None:
+            return side, None
+        if db.get(Photo, item.photo_id) is not None:  # gone since the client looked
+            return None, _refuse(409, "version_conflict")
+        return None, _refuse(404, "not_found")
+    side = db.get(PhotoSide, item.side_id, populate_existing=True)
+    if side is None:
+        return None, _refuse(404, "not_found")
+    if side.discarded_at is not None:
+        return side, _refuse(409, "version_conflict")
+    if side.kind != "back" or side.photo_id is not None:
+        return side, _refuse(409, "not_applicable")
+    return side, None
+
+
+def _resolve(db: Session, items: Sequence[BulkPhoto | BulkSide], final: bool) -> list[Resolved]:
+    """Without `final` this reads unlocked data: problems are skipped, not reported."""
     found: list[Resolved] = []
-    seen: set[UUID] = set()
+    seen: dict[UUID, int | None] = {}
     for item in items:
         key = item.photo_id if isinstance(item, BulkPhoto) else item.side_id
+        version = item.version if isinstance(item, BulkPhoto) else None
         if key in seen:
-            continue
-        seen.add(key)
-        if isinstance(item, BulkPhoto):
-            side = db.scalars(
-                select(PhotoSide)
-                .where(PhotoSide.photo_id == item.photo_id, PhotoSide.kind == "front")
-                .execution_options(populate_existing=True)
-            ).first()
-            if side is None:  # a photo that is gone changed since the client looked
-                gone = db.get(Photo, item.photo_id) is not None
-                raise _refuse(409, "version_conflict") if gone else _refuse(404, "not_found")
-        else:
-            side = db.get(PhotoSide, item.side_id, populate_existing=True)
-            if side is None:
-                raise _refuse(404, "not_found")
-            if side.discarded_at is not None:
+            if seen[key] != version:  # one photo has one version: one of the two is stale
                 raise _refuse(409, "version_conflict")
-            if side.kind != "back" or side.photo_id is not None:
-                raise _refuse(409, "not_applicable")
-        file = db.get_one(SourceFile, side.source_file_id, populate_existing=True)
-        found.append((item, side, file))
+            continue
+        seen[key] = version
+        side, error = _find(db, item)
+        if error is not None and final:
+            raise error
+        if side is not None:  # also with an error: its session is locked, the final pass decides
+            file = db.get_one(SourceFile, side.source_file_id, populate_existing=True)
+            found.append((item, side, file))
     return found
 
 
@@ -345,13 +359,13 @@ def _change(action: str, user: User, photo: Photo | None, sides: Sequence[PhotoS
 
 
 def bulk(db: Session, user: User, body: BulkIn) -> BulkOut:
-    targets = _lock_targets(_resolve(db, body.items))
+    targets = _lock_targets(_resolve(db, body.items, final=False))
     for target, loose in targets:
         if (_lock_file if loose else _lock_session)(db, target) is None:
             raise _refuse(404, "not_found")
-    found = _resolve(db, body.items)  # again: only what is read under the locks is current
-    if _lock_targets(found) != targets:
-        raise _refuse(409, "version_conflict")  # a file moved to another session meanwhile
+    found = _resolve(db, body.items, final=True)  # only what is read under the locks is current
+    if not set(_lock_targets(found)) <= set(targets):
+        raise _refuse(409, "version_conflict")  # an item moved to a session not locked meanwhile
     for session_id, number in {(f.session_id, f.load_number) for _, _, f in found if f.session_id}:
         load = db.get(ImportLoad, (session_id, number), populate_existing=True)
         if load is None or load.closed_at is None:
@@ -389,6 +403,8 @@ def discard_all(db: Session, user: User, body: DiscardAllIn, data_dir: Path) -> 
     photos = db.scalars(
         select(Photo)
         .where(Photo.id.in_({s.photo_id for s in sides if s.photo_id}), Photo.deleted_at.is_(None))
+        .order_by(Photo.id)
+        .with_for_update()
         .execution_options(populate_existing=True)
     )
     for photo in photos:
