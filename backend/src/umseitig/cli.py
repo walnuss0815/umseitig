@@ -1,5 +1,8 @@
 import argparse
 
+from umseitig.config import get_settings
+from umseitig.db import migrate
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="umseitig")
@@ -11,5 +14,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("worker", "migrate", "create-admin"):
         sub.add_parser(name)
     args = parser.parse_args(argv)
+    if args.command == "migrate":
+        migrate(get_settings().database_url)
+        return 0
     print(f"{args.command}: not implemented")
     return 2
