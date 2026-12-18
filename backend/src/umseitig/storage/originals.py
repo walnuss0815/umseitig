@@ -35,7 +35,7 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def _sha256(path: Path) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as file:
         while chunk := file.read(1 << 20):
@@ -67,7 +67,7 @@ def store_original(data_dir: Path, source: Path, *, max_bytes: int) -> StoredOri
             relpath = original_relpath(sha256, EXTENSIONS[media_type])
             stored = StoredOriginal(sha256, relpath, media_type, tmp.stat().st_size)
             target = data_dir / relpath
-            if target.exists() and _sha256(target) == sha256:
+            if target.exists() and sha256_file(target) == sha256:
                 target.chmod(0o444)
                 return stored
             # missing, or damaged: tmp is known good because its hash is the address
@@ -76,7 +76,7 @@ def store_original(data_dir: Path, source: Path, *, max_bytes: int) -> StoredOri
         finally:
             tmp.unlink(missing_ok=True)
     fsync_dir(target.parent)
-    if _sha256(target) != sha256:
+    if sha256_file(target) != sha256:
         target.unlink()
         raise OSError(f"stored copy of {source.name} does not match its checksum")
     target.chmod(0o444)

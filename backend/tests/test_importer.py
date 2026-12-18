@@ -1,3 +1,4 @@
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from umseitig.config import Settings
 from umseitig.imports import importer
 from umseitig.imports.importer import import_path, move_to_error, run_import_job
 from umseitig.models import ImportSession, Job, PhotoSide, SourceFile, User
+from umseitig.storage import formats
 
 
 @pytest.fixture(scope="module")
@@ -280,3 +282,77 @@ def test_job_finishes_move_of_failed_row(
     moved = settings.import_dir / "_error" / source.name
     assert moved.exists() and not source.exists()
     assert moved.with_name(moved.name + ".txt").read_text().strip() == "file type not supported"
+
+
+def test_source_that_grows_is_kept_and_looked_at_again(
+    settings: Settings,
+    engine: Engine,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    row.stable_passes = 2
+    db.commit()
+    real = formats.inspect_file
+
+    def grow(*args: Any, **kwargs: Any) -> Any:
+        with source.open("ab") as file:
+            file.write(b"more pages")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(importer, "inspect_file", grow)
+    import_path(engine, settings, row.id, source, delete_source=True)
+    db.refresh(row)
+    assert source.exists()
+    assert row.state == "seen"
+    assert row.stable_passes == 0
+    assert row.source_size == source.stat().st_size
+    assert row.source_mtime == source.stat().st_mtime
+    assert row.page_count is None
+    assert not list(db.scalars(select(PhotoSide)))
+    assert jobs(db) == []
+
+
+def test_recovery_keeps_a_different_file_with_the_same_stat(
+    settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    import_path(engine, settings, row.id, source, delete_source=False)
+    stat = source.stat()
+    source.write_bytes(b"x" * stat.st_size)
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert source.stat().st_mtime == row.source_mtime
+    run_import_job(engine, settings, {"source_file_id": str(row.id)})
+    assert source.exists()
+
+
+def test_vanished_source_fails_the_row(
+    settings: Settings, engine: Engine, db: Session, make_user: Any
+) -> None:
+    session_id = make_session(db, make_user("editor"))
+    source = settings.import_dir / "gone.jpg"
+    source.write_bytes(b"x")
+    row = add_row(db, source, session_id=session_id)
+    source.unlink()
+    run_import_job(engine, settings, {"source_file_id": str(row.id)})
+    db.refresh(row)
+    assert (row.state, row.error) == ("failed", "file disappeared before import")
+    assert not (settings.import_dir / "_error").exists()
+    assert [j.type for j in jobs(db)] == ["pairing.update"]
+
+
+def test_unreadable_source_fails_the_row(
+    settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root can read anything")
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    source.chmod(0)
+    run_import_job(engine, settings, {"source_file_id": str(row.id)})
+    db.refresh(row)
+    assert (row.state, row.error) == ("failed", "file could not be read")
+    assert (settings.import_dir / "_error" / source.name).exists()

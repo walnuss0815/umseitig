@@ -1,4 +1,7 @@
+import logging
+import os
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -17,13 +20,18 @@ from umseitig.storage.originals import (
     FileTooLarge,
     StoredOriginal,
     UnsupportedFile,
+    sha256_file,
     store_original,
 )
+
+log = logging.getLogger(__name__)
 
 ERROR_DIR = "_error"
 
 
 def move_to_error(import_dir: Path, source: Path, reason: str) -> Path:
+    if not source.exists():
+        raise FileNotFoundError(source)
     error_dir = import_dir / ERROR_DIR
     error_dir.mkdir(exist_ok=True)
     n = 0
@@ -44,10 +52,14 @@ def move_to_error(import_dir: Path, source: Path, reason: str) -> Path:
         return target
 
 
-def _read(settings: Settings, path: Path) -> tuple[StoredOriginal, list[PageInfo]]:
-    with path.open("rb") as file:
-        if detect_media_type(file.read(16)) == "image/heic":
-            raise UnreadableFile("HEIC is not supported yet")
+def _read(settings: Settings, path: Path) -> tuple[StoredOriginal, list[PageInfo], os.stat_result]:
+    try:
+        with path.open("rb") as file:
+            head = file.read(16)
+    except PermissionError as error:
+        raise UnreadableFile("file could not be read") from error
+    if detect_media_type(head) == "image/heic":
+        raise UnreadableFile("HEIC is not supported yet")
     stored = store_original(settings.data_dir, path, max_bytes=settings.max_file_mb * 1024 * 1024)
     try:
         pages = inspect_file(
@@ -57,7 +69,7 @@ def _read(settings: Settings, path: Path) -> tuple[StoredOriginal, list[PageInfo
         )
     except RuntimeError as error:  # the decoder child crashed
         raise UnreadableFile("damaged or unreadable file") from error
-    return stored, pages
+    return stored, pages, path.stat()
 
 
 def _enqueue_pairing(db: Session, row: SourceFile) -> None:
@@ -86,11 +98,14 @@ def _fail(
         channel = row.channel
         if enqueue_pairing and row.session_id:
             _enqueue_pairing(db, row)
-    if delete_source:
-        if channel == "folder":
-            move_to_error(settings.import_dir, path, reason)
-        else:
+    if delete_source and path.exists():
+        if channel != "folder":
             path.unlink(missing_ok=True)
+            return
+        try:
+            move_to_error(settings.import_dir, path, reason)
+        except OSError:
+            log.exception("could not move %s to %s", path, ERROR_DIR)
 
 
 def import_path(
@@ -103,7 +118,11 @@ def import_path(
     enqueue_pairing: bool = True,
 ) -> None:
     try:
-        stored, pages = _read(settings, path)
+        stored, pages, stat = _read(settings, path)
+    except FileNotFoundError:
+        if path.exists():
+            raise
+        reason = "file disappeared before import"
     except UnreadableFile as error:
         reason = str(error)
     except FileTooLarge:
@@ -115,6 +134,16 @@ def import_path(
         # commit cannot lose them; the source is deleted only after it
         with Session(engine) as db, db.begin():
             row = db.get_one(SourceFile, source_file_id)
+            if row.channel == "folder" and not (
+                stat.st_size == stored.size == row.source_size and stat.st_mtime == row.source_mtime
+            ):
+                # still being written: the stored copy may be short, so look again later
+                row.state = "seen"
+                row.source_size = stat.st_size
+                row.source_mtime = stat.st_mtime
+                row.stable_passes = 0
+                row.last_change_at = datetime.now(UTC)
+                return
             row.state = "imported"
             row.error = None
             row.sha256 = stored.sha256
@@ -154,7 +183,7 @@ def import_path(
             if enqueue_pairing:
                 _enqueue_pairing(db, row)
         if delete_source:
-            path.unlink(missing_ok=True)
+            _unlink_if_same(path, stored.sha256)
         return
     _fail(
         engine,
@@ -165,6 +194,17 @@ def import_path(
         delete_source=delete_source,
         enqueue_pairing=enqueue_pairing,
     )
+
+
+def _unlink_if_same(path: Path, sha256: str) -> None:
+    """Deletes the source only if it is byte for byte the file that was stored."""
+    try:
+        if sha256_file(path) == sha256:
+            path.unlink(missing_ok=True)
+        else:
+            log.warning("%s changed after it was stored, keeping it", path)
+    except FileNotFoundError:
+        pass
 
 
 def _unchanged(row: SourceFile) -> Path | None:
@@ -194,7 +234,7 @@ def run_import_job(engine: Engine, settings: Settings, payload: dict[str, Any]) 
     elif row.state in ("imported", "failed") and (path := _unchanged(row)):
         # a crash between the commit and the delete or move: finish it, never import again
         if row.state == "imported":
-            path.unlink(missing_ok=True)
+            _unlink_if_same(path, row.sha256 or "")
         else:
             move_to_error(settings.import_dir, path, row.error or "import failed")
 
