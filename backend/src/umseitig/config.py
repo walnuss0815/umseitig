@@ -1,0 +1,92 @@
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Any
+from urllib.parse import urlparse
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import (
+    BaseSettings,
+    NoDecode,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+ENV_PREFIX = "UMSEITIG_"
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+class FileSecretsSource(PydanticBaseSettingsSource):
+    """Reads `UMSEITIG_<FIELD>_FILE` env variables; the file content is the value."""
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        path = os.environ.get(f"{ENV_PREFIX}{field_name.upper()}_FILE")
+        value = Path(path).read_text().rstrip("\r\n") if path else None
+        return value, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        for name, field in self.settings_cls.model_fields.items():
+            value, key, _ = self.get_field_value(field, name)
+            if value is not None:
+                values[key] = value
+        return values
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix=ENV_PREFIX)
+
+    secret_key: SecretStr = Field(min_length=32)
+    data_dir: Path = Path("/data")
+    import_dir: Path = Path("/import")
+    export_dir: Path = Path("/export")
+    database_url: str = ""
+    base_url: str | None = None
+    poll_seconds: int = 3
+    max_file_mb: int = 300
+    max_megapixels: int = 200
+    trusted_proxies: Annotated[list[str], NoDecode] = []
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (init_settings, FileSecretsSource(settings_cls), env_settings)
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _split_proxies(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [p.strip() for p in value.split(",") if p.strip()]
+        return value
+
+    @model_validator(mode="after")
+    def _derive_database_url(self) -> Settings:
+        if not self.database_url:
+            self.database_url = f"sqlite:///{self.data_dir}/umseitig.db"
+        return self
+
+    @property
+    def secure_cookies(self) -> bool:
+        return not (self.base_url or "").lower().startswith("http://")
+
+    def plain_http_warning(self) -> str | None:
+        if self.secure_cookies:
+            return None
+        host = urlparse(self.base_url or "").hostname
+        if host in LOCAL_HOSTS:
+            return None
+        return (
+            f"UMSEITIG_BASE_URL {self.base_url} uses plain HTTP: cookies are sent without the "
+            "Secure flag and credentials travel unencrypted. Use HTTPS outside localhost."
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
