@@ -29,6 +29,21 @@
 	const photoCount = $derived(
 		session?.loads.reduce((sum, load) => sum + load.pairs.length, 0) ?? 0
 	);
+	const statusText = $derived(
+		session
+			? m.session_status({
+					count: photoCount,
+					state: sessionStateText(session.state),
+					pending: session.pending_files
+				})
+			: ''
+	);
+	const warningCount = $derived(
+		session?.loads.reduce((sum, load) => sum + load.warnings.length, 0) ?? 0
+	);
+	const warningsText = $derived(
+		warningCount > 0 ? m.session_warnings_status({ count: warningCount }) : ''
+	);
 
 	// Idle bookkeeping lives outside $state: it is only read inside poll responses.
 	let askedFor: string | null = null;
@@ -123,6 +138,9 @@
 </script>
 
 <div class="mx-auto grid max-w-4xl gap-6 p-4">
+	<!-- Both regions stay in the DOM so screen readers announce text changes; the text only changes with the values. -->
+	<p role="status" class="sr-only">{statusText}</p>
+	<p role="alert" class="sr-only">{warningsText}</p>
 	{#if session === null}
 		{#if error}
 			<p role="alert" class="text-sm text-destructive">{error}</p>
@@ -179,7 +197,7 @@
 		</dl>
 
 		{#if session.state === 'active'}
-			<p class="text-sm text-muted-foreground" aria-live="polite">{m.session_listening_hint()}</p>
+			<p class="text-sm text-muted-foreground">{m.session_listening_hint()}</p>
 		{/if}
 
 		{#if session.envelope.length > 0}

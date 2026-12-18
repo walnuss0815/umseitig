@@ -76,7 +76,55 @@ test('a second start is refused while one is open', async () => {
 	await expect(page).toHaveURL(/\/import$/);
 });
 
+test('changes are announced and placeholders keep their text', async () => {
+	const side = (n: number) => ({
+		id: `00000000-0000-4000-8000-00000000000${n}`,
+		file_name: `scan${n}.jpg`,
+		is_blank: false,
+		looks_like_photo: false,
+		page_index: 0,
+		preview_400: null,
+		preview_2048: null
+	});
+	// Previews do not exist in this test, so every side shows its placeholder.
+	await page.route(/\/api\/v1\/sessions\/[0-9a-f-]+$/, async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as Record<string, unknown>;
+		body.loads = [
+			{
+				number: 1,
+				closed: false,
+				confirmed: false,
+				pairs: [
+					{ photo_id: crypto.randomUUID(), version: 1, front: side(1), back: side(2) },
+					{ photo_id: crypto.randomUUID(), version: 1, front: side(3), back: null }
+				],
+				waiting_backs: [],
+				warnings: [{ code: 'blank_front', file_id: null, side_id: side(3).id }]
+			}
+		];
+		await route.fulfill({ response, json: body });
+	});
+	await page.goto('/import');
+	await page.getByRole('link', { name: new RegExp(ALBUM) }).click();
+
+	const status = m.session_status
+		.replace('{count}', '2')
+		.replace('{state}', m.session_state_active)
+		.replace('{pending}', '0');
+	await expect(page.getByRole('status').filter({ hasText: status })).toHaveCount(1);
+	await expect(
+		page.getByRole('alert').filter({ hasText: m.session_warnings_status.replace('{count}', '1') })
+	).toHaveCount(1);
+
+	await expect(page.getByRole('img')).toHaveCount(0);
+	await expect(page.getByText(m.preview_pending)).toHaveCount(3);
+	await expect(page.getByText(m.session_back_missing, { exact: true })).toBeVisible();
+	await page.unroute(/\/api\/v1\/sessions\/[0-9a-f-]+$/);
+});
+
 test('stop ends the session', async () => {
+	await page.goto('/import');
 	await page.getByRole('link', { name: new RegExp(ALBUM) }).click();
 	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
 	await expect(page.getByTestId('session-state')).not.toHaveText(m.session_state_active);

@@ -23,8 +23,6 @@
 		/>
 	{:else}
 		<div
-			role="img"
-			aria-label={alt}
 			class="grid size-full place-items-center gap-1 p-2 text-center text-xs text-muted-foreground"
 		>
 			<span class="grid place-items-center gap-1">

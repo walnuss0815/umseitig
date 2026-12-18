@@ -19,7 +19,7 @@ export default defineConfig({
 		use: { locale, baseURL: `http://localhost:${port}` }
 	})),
 	webServer: locales.map(({ port }) => ({
-		command: `export UMSEITIG_DATA_DIR=$(mktemp -d); exec uv run --project ../backend umseitig serve --port ${port}`,
+		command: `export UMSEITIG_DATA_DIR=$(mktemp -d) UMSEITIG_IMPORT_DIR=$(mktemp -d); exec uv run --project ../backend umseitig serve --port ${port}`,
 		url: `http://localhost:${port}/health/ready`,
 		env: {
 			UMSEITIG_SECRET_KEY: 'playwright-secret-key-0123456789abcdef',

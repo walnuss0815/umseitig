@@ -80,6 +80,8 @@
 	"session_state_checking": "Wartet auf die Importprüfung",
 	"session_state_closed": "Abgeschlossen",
 	"session_listening_hint": "Wartet auf Scans im Import-Ordner.",
+	"session_status": "Fotos: {count}. Zustand: {state}. Dateien in Bearbeitung: {pending}.",
+	"session_warnings_status": "Warnungen, die Beachtung brauchen: {count}",
 	"session_photos": "Fotos",
 	"session_pending": "Dateien in Bearbeitung",
 	"session_stop": "Stopp",
