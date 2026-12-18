@@ -1,5 +1,5 @@
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -8,8 +8,10 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from umseitig.app import create_app
+from umseitig.auth.passwords import hash_password
 from umseitig.config import Settings
 from umseitig.db import make_engine, migrate
+from umseitig.models import User
 
 TEST_DATABASE_URL = "UMSEITIG_TEST_DATABASE_URL"
 
@@ -49,7 +51,7 @@ def engine(settings: Settings) -> Iterator[Engine]:
 @pytest.fixture
 def client(settings: Settings, engine: Engine) -> Iterator[TestClient]:
     app = create_app(settings)
-    yield TestClient(app)
+    yield TestClient(app, base_url="https://testserver")
     app.state.engine.dispose()
 
 
@@ -57,3 +59,39 @@ def client(settings: Settings, engine: Engine) -> Iterator[TestClient]:
 def db(engine: Engine) -> Iterator[Session]:
     with Session(engine) as session:
         yield session
+
+
+@pytest.fixture
+def make_user(db: Session) -> Callable[..., User]:
+    def make(
+        role: str,
+        *,
+        username: str | None = None,
+        password: str = "password123",  # noqa: S107
+    ) -> User:
+        user = User(
+            username=username or role,
+            display_name=role.title(),
+            password_hash=hash_password(password),
+            role=role,
+            language="en",
+        )
+        db.add(user)
+        db.commit()
+        return user
+
+    return make
+
+
+@pytest.fixture
+def login_as(client: TestClient, make_user: Callable[..., User]) -> Callable[[str], TestClient]:
+    def login(role: str) -> TestClient:
+        user = make_user(role)
+        response = client.post(
+            "/api/v1/auth/login", json={"username": user.username, "password": "password123"}
+        )
+        assert response.status_code == 200
+        client.headers["X-Umseitig"] = "1"
+        return client
+
+    return login
