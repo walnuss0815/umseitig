@@ -11,7 +11,7 @@ from umseitig.users import routes as user_routes
 
 
 def create_app(settings: Settings) -> FastAPI:
-    app = FastAPI(title="Umseitig")
+    app = FastAPI(title="Umseitig", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.engine = make_engine(settings.database_url)
     app.state.login_limiter = LoginLimiter()

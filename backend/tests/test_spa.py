@@ -58,6 +58,12 @@ def test_api_routes_still_work(spa: TestClient) -> None:
     assert spa.get("/api/v1/setup").status_code == 200
 
 
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"])
+def test_api_docs_are_not_served(spa: TestClient, path: str) -> None:
+    text = spa.get(path).text.lower()
+    assert not any(word in text for word in ("swagger", "openapi", "redoc"))
+
+
 def test_path_traversal_gets_no_file(spa: TestClient) -> None:
     response = spa.get("/%2e%2e/secret.txt")
     assert "secret" not in response.text
