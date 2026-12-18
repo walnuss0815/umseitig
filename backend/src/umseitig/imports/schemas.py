@@ -101,3 +101,31 @@ class SessionIn(BaseModel):
 
 class ImportStatus(BaseModel):
     folder_errors: dict[str, str] = Field(default_factory=dict)
+
+
+class PhotoAction(BaseModel):
+    photo_id: uuid.UUID
+    version: int
+
+
+class AttachIn(PhotoAction):
+    side_id: uuid.UUID
+
+
+class SideAction(BaseModel):
+    side_id: uuid.UUID
+
+
+class ConfirmIn(BaseModel):
+    session_id: uuid.UUID
+    number: int
+
+
+class UnsessionedOut(BaseModel):
+    waiting_backs: list[SideOut]
+    warnings: list[WarningOut]
+
+
+class CheckOut(BaseModel):
+    sessions: list[SessionOut]
+    unsessioned: UnsessionedOut

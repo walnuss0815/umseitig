@@ -13,7 +13,7 @@ from umseitig.config import Settings
 from umseitig.models import ImportSession, User
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 19
+ROUTE_COUNT = 26
 START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
@@ -37,6 +37,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api/v1/sessions/{session}", None, "editor"),
     ("GET", "/api/v1/albums", None, "editor"),
     ("GET", "/api/v1/import/status", None, "editor"),
+    ("GET", "/api/v1/import/check", None, "editor"),
 ]
 
 
