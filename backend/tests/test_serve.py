@@ -11,7 +11,16 @@ from pathlib import Path
 import pytest
 
 from umseitig.config import Settings
-from umseitig.serve import uvicorn_kwargs
+from umseitig.serve import serve, uvicorn_kwargs
+
+
+def test_serve_stops_with_clear_message_when_data_dir_not_writable(settings: Settings) -> None:
+    settings.data_dir.chmod(0o555)
+    try:
+        with pytest.raises(SystemExit, match=f"{settings.data_dir} is not writable"):
+            serve(settings, with_worker=False)
+    finally:
+        settings.data_dir.chmod(0o755)
 
 
 def test_uvicorn_kwargs_without_trusted_proxies(settings: Settings) -> None:

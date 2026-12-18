@@ -1,5 +1,6 @@
 import logging
 import multiprocessing
+import os
 import signal
 import sys
 import threading
@@ -59,6 +60,11 @@ def serve(
     port: int = 8080,
     with_worker: bool = True,
 ) -> None:
+    if not os.access(settings.data_dir, os.W_OK):
+        sys.exit(
+            f"{settings.data_dir} is not writable for UID {os.getuid()}. "
+            "With rootless Docker or Podman set UMSEITIG_UID=0 and UMSEITIG_GID=0 in .env."
+        )
     migrate(settings.database_url)
     if warning := settings.plain_http_warning():
         log.warning(warning)
