@@ -34,7 +34,8 @@ class FileSecretsSource(PydanticBaseSettingsSource):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix=ENV_PREFIX)
+    # hide_input_in_errors keeps a too-short secret out of the error text (and docker logs)
+    model_config = SettingsConfigDict(env_prefix=ENV_PREFIX, hide_input_in_errors=True)
 
     secret_key: SecretStr = Field(min_length=32)
     data_dir: Path = Path("/data")

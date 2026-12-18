@@ -24,6 +24,13 @@ def test_secret_min_length() -> None:
     assert make(secret_key="a" * 32).secret_key.get_secret_value() == "a" * 32
 
 
+def test_short_secret_is_not_echoed() -> None:
+    short = "sEcReT-too-short"
+    with pytest.raises(ValidationError) as error:
+        make(secret_key=short)
+    assert short not in str(error.value)
+
+
 def test_file_variant_wins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     secret_file = tmp_path / "secret"
     secret_file.write_text("b" * 40 + "\n")
