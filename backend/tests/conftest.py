@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
+from tests.photos.generate import generate
 from umseitig.app import create_app
 from umseitig.auth.passwords import hash_password
 from umseitig.config import Settings
@@ -14,6 +15,11 @@ from umseitig.db import make_engine, migrate
 from umseitig.models import User
 
 TEST_DATABASE_URL = "UMSEITIG_TEST_DATABASE_URL"
+
+
+@pytest.fixture(scope="session")
+def test_photos(tmp_path_factory: pytest.TempPathFactory) -> dict[str, list[Path]]:
+    return generate(tmp_path_factory.mktemp("photos"))
 
 
 @pytest.fixture(autouse=True)
