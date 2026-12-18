@@ -1,3 +1,6 @@
+import sys
+import threading
+
 from umseitig.auth.ratelimit import LoginLimiter
 
 
@@ -43,6 +46,29 @@ def test_succeeded_resets() -> None:
     assert limiter.retry_after(["user:alice"]) is None
     limiter.failed(["user:alice"])
     assert limiter.retry_after(["user:alice"]) is None
+
+
+def test_concurrent_failures_past_prune_threshold() -> None:
+    limiter = LoginLimiter(clock=FakeClock())
+    errors: list[BaseException] = []
+
+    def hammer(worker: int) -> None:
+        try:
+            for i in range(3000):
+                limiter.failed([f"user:{worker}-{i}"])
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    sys.setswitchinterval(1e-6)
+    try:
+        threads = [threading.Thread(target=hammer, args=(n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        sys.setswitchinterval(0.005)
+    assert errors == []
 
 
 def test_keys_are_independent() -> None:
