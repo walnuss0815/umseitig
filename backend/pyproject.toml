@@ -14,6 +14,7 @@ dependencies = [
     "pillow",
     "opencv-python-headless",
     "numpy",
+    "pypdfium2",
 ]
 
 [project.scripts]
@@ -25,6 +26,7 @@ dev = [
     "httpx",
     "ruff",
     "mypy",
+    "pikepdf",
 ]
 
 [build-system]
@@ -47,6 +49,10 @@ select = ["E", "F", "I", "UP", "B", "S"]
 [tool.mypy]
 strict = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["pypdfium2", "pypdfium2.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

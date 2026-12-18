@@ -3,7 +3,9 @@ EXTENSIONS = {
     "image/png": "png",
     "image/tiff": "tif",
     "image/webp": "webp",
+    "application/pdf": "pdf",
 }
+HEIC_BRANDS = (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1")
 
 
 def detect_media_type(head: bytes) -> str | None:
@@ -15,4 +17,8 @@ def detect_media_type(head: bytes) -> str | None:
         return "image/tiff"
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
+    if head.startswith(b"%PDF-"):
+        return "application/pdf"
+    if head[4:8] == b"ftyp" and head[8:12] in HEIC_BRANDS:
+        return "image/heic"
     return None

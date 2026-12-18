@@ -7,10 +7,11 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 from tests import jobhelpers
+from tests.photos.generate import generate_files
 from tests.test_queue import load, run_until
 from umseitig.config import Settings
 from umseitig.jobs.queue import Priority, enqueue
-from umseitig.storage import previews
+from umseitig.storage import child, formats, previews
 from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths, render_previews
 
@@ -100,7 +101,7 @@ def test_16_bit_grayscale_is_not_clipped(settings: Settings, tmp_path: Path) -> 
 
 @pytest.mark.parametrize("mode", ["I;16", "I"])
 def test_to_srgb_scales_deep_grayscale(mode: str) -> None:
-    image = previews._to_srgb(Image.new(mode, (4, 4), 32768))
+    image = formats.to_srgb(Image.new(mode, (4, 4), 32768))
     assert image.mode == "RGB"
     assert abs(image.getpixel((0, 0))[0] - 128) <= 2  # type: ignore[index]
 
@@ -113,7 +114,7 @@ def test_child_error_is_reraised(settings: Settings) -> None:
 
 
 def test_child_death_is_reported(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(previews, "_render_child", jobhelpers.die_child)
+    monkeypatch.setattr(child, "_child", jobhelpers.die_child)
     with pytest.raises(RuntimeError, match="exit code 3"):
         render_previews(settings.data_dir, "x.jpg", uuid7(), 1, max_pixels=PIXELS)
 
@@ -135,4 +136,26 @@ def test_preview_job_via_worker(
     )
     db.commit()
     run_until(settings, lambda: load(db, job_id).state == "done")
+    assert all((settings.data_dir / p).is_file() for p in preview_relpaths(side_id, 1).values())
+
+
+@pytest.mark.parametrize(
+    ("kind", "media_type", "page_index"),
+    [("pdf_2page", "application/pdf", 1), ("tiff_3page", "image/tiff", 2)],
+)
+def test_page_aware_previews(
+    settings: Settings, tmp_path: Path, kind: str, media_type: str, page_index: int
+) -> None:
+    source = generate_files(tmp_path / "files")[kind]
+    stored = store_original(settings.data_dir, source, max_bytes=MAX)
+    side_id = uuid7()
+    render_previews(
+        settings.data_dir,
+        stored.relpath,
+        side_id,
+        1,
+        max_pixels=PIXELS,
+        media_type=media_type,
+        page_index=page_index,
+    )
     assert all((settings.data_dir / p).is_file() for p in preview_relpaths(side_id, 1).values())

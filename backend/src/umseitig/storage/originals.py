@@ -49,8 +49,8 @@ def store_original(data_dir: Path, source: Path, *, max_bytes: int) -> StoredOri
         raise FileTooLarge(f"{source.name} is {size} bytes, limit is {max_bytes}")
     with source.open("rb") as src:
         media_type = detect_media_type(src.read(16))
-        if media_type is None:
-            raise UnsupportedFile(f"{source.name} is not a JPEG, PNG, TIFF or WebP image")
+        if media_type is None or media_type not in EXTENSIONS:  # HEIC is detected but not stored
+            raise UnsupportedFile(f"{source.name} is not a JPEG, PNG, TIFF, WebP or PDF file")
         src.seek(0)
         tmp_dir = data_dir / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)

@@ -6,6 +6,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+import pikepdf
 from PIL import Image, ImageCms
 
 WIDTH, HEIGHT = 590, 885
@@ -142,6 +143,42 @@ def generate(out_dir: Path, seed: int = 0, count: int = 3) -> dict[str, list[Pat
         save("carrier", i, _carrier(rng, _front(rng, i)))
         save("oriented", i, _front(rng, i), exif=exif.tobytes(), icc_profile=_srgb_profile())
     return result
+
+
+def generate_files(out_dir: Path) -> dict[str, Path]:
+    """Multi-page and broken files, to test reading and failure reasons."""
+    rng = np.random.default_rng(0)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pages = [Image.fromarray(a) for a in (_front(rng, 1), _back(rng), _front(rng, 2))]
+    files = {
+        name: out_dir / name_ext
+        for name, name_ext in {
+            "tiff_2page": "two.tif",
+            "tiff_3page": "three.tif",
+            "pdf_2page": "two.pdf",
+            "pdf_drawn": "drawn.pdf",
+            "pdf_password": "locked.pdf",
+            "jpeg_truncated": "cut.jpg",
+            "heic_header": "photo.heic",
+            "not_an_image": "notes.txt",
+        }.items()
+    }
+    pages[0].save(files["tiff_2page"], save_all=True, append_images=pages[1:2])
+    pages[0].save(files["tiff_3page"], save_all=True, append_images=pages[1:])
+    pages[0].save(files["pdf_2page"], save_all=True, append_images=pages[1:2], resolution=150.0)
+    for name, encryption in (("pdf_drawn", False), ("pdf_password", True)):
+        pdf = pikepdf.Pdf.new()
+        page = pdf.add_blank_page(page_size=(200, 300))
+        page.Contents = pdf.make_stream(b"0 0 1 rg 20 20 160 260 re f")
+        pdf.save(
+            files[name], encryption=pikepdf.Encryption(user="u", owner="o") if encryption else False
+        )
+    pages[0].save(files["jpeg_truncated"], "JPEG", quality=90)
+    data = files["jpeg_truncated"].read_bytes()
+    files["jpeg_truncated"].write_bytes(data[: len(data) // 2])
+    files["heic_header"].write_bytes(b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic")
+    files["not_an_image"].write_text("just some notes\n")
+    return files
 
 
 def main() -> None:
