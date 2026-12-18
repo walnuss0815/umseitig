@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+npm-debug.log*
+pnpm-debug.log*
+
+# Secrets
+.env
+
+# Runtime data
+/data/
+/import/
+/export/
+
+# Frontend build output
+frontend/build/
+frontend/.svelte-kit/
+
+# Test output
+test-results/
+playwright-report/
