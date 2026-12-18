@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.db import make_engine
+from umseitig.imports.folders import FOLDER_ERRORS_KEY, MAIN_LABEL, user_label
 from umseitig.imports.importer import ERROR_DIR, _enqueue_pairing, move_to_error
 from umseitig.jobs.locks import acquire_lock, release_lock
 from umseitig.jobs.queue import Priority, enqueue
@@ -25,7 +26,6 @@ WATCHER_LOCK = "folder_watcher"
 LOCK_TTL = timedelta(seconds=30)
 NEVER_READY = timedelta(minutes=10)
 IGNORED_SUFFIXES = (".part", ".tmp")
-FOLDER_ERRORS_KEY = "import_folder_errors"
 STABLE_PASSES = 2
 
 type Listing = dict[str, os.stat_result]
@@ -257,9 +257,9 @@ def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
     started = time.monotonic()
     with Session(engine) as db:
         users = db.execute(select(User.id, User.username).where(User.disabled_at.is_(None))).all()
-    folders: list[tuple[Path, str, UUID | None]] = [(settings.import_dir, "import", None)]
+    folders: list[tuple[Path, str, UUID | None]] = [(settings.import_dir, MAIN_LABEL, None)]
     folders += [
-        (settings.import_dir / name, f"import/{name}", user_id)
+        (settings.import_dir / name, user_label(name), user_id)
         for user_id, name in users
         if name != ERROR_DIR
     ]

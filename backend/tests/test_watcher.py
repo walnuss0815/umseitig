@@ -5,14 +5,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event, select
 from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.imports import watcher
+from umseitig.imports.folders import FOLDER_ERRORS_KEY
 from umseitig.imports.importer import run_import_job
 from umseitig.imports.watcher import (
-    FOLDER_ERRORS_KEY,
     NEVER_READY,
     _first_sighting,
     _follow,
@@ -400,6 +401,25 @@ def test_unwritable_folder_is_skipped_and_reported(
     db.expire_all()
     assert db.get(AppSetting, FOLDER_ERRORS_KEY).value == {}  # type: ignore[union-attr]
     assert len(watch.rows()) == 1
+
+
+@needs_permissions
+def test_folder_error_reaches_the_session_screen(
+    watch: Watch, client: TestClient, login_as: Callable[[str], TestClient]
+) -> None:
+    login_as("editor")
+    session = client.post(
+        "/api/v1/sessions",
+        json={"album_name": "Holiday", "pairing_mode": "two_page", "expects_envelope": False},
+    ).json()
+    watch.scan()
+    folder = watch.folder("editor")
+    folder.chmod(0o500)
+    try:
+        watch.scan()
+        assert client.get(f"/api/v1/sessions/{session['id']}").json()["folder_error"] is not None
+    finally:
+        folder.chmod(0o700)
 
 
 def test_disappeared_file_fails(

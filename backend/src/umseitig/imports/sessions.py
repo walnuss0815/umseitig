@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
 from umseitig.imports import pairing
+from umseitig.imports.folders import FOLDER_ERRORS_KEY, user_label
 from umseitig.imports.pairing import LoadResult, ScanImage, assign_loads, natural_key, pair_load
 from umseitig.imports.schemas import (
     AlbumRef,
@@ -40,8 +41,6 @@ from umseitig.models import (
 from umseitig.models import now as utcnow
 from umseitig.storage.previews import preview_relpaths
 
-FOLDER_ERRORS_KEY = "import_folder_errors"
-MAIN_LABEL = "import"  # the watcher's name for the folder without a user
 PENDING = ("seen", "ready")
 RECHECK = timedelta(seconds=5)
 
@@ -457,10 +456,7 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
         ],
         envelope=[side(s) for s in rows.sides if s.kind == "envelope"],
         loads=loads,
-        folder_error=next(
-            (m for label, m in errors.items() if label == owner.username and label != MAIN_LABEL),
-            None,
-        ),
+        folder_error=errors.get(user_label(owner.username)),
     )
 
 

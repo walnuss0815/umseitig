@@ -240,11 +240,11 @@ def test_albums_sorted_and_import_status(
 ) -> None:
     login_as("editor")
     db.add_all([Album(name="b"), Album(name="a")])
-    db.add(AppSetting(key="import_folder_errors", value={"editor": "not writable"}))
+    db.add(AppSetting(key="import_folder_errors", value={"import/editor": "not writable"}))
     db.commit()
     assert [a["name"] for a in client.get("/api/v1/albums").json()] == ["a", "b"]
     assert client.get("/api/v1/import/status").json() == {
-        "folder_errors": {"editor": "not writable"}
+        "folder_errors": {"import/editor": "not writable"}
     }
     session = client.post("/api/v1/sessions", json=START).json()
     assert session["folder_error"] == "not writable"
@@ -589,6 +589,9 @@ def test_main_folder_error_is_nobody_s(scene: Scene, make_user: Callable[..., Us
     scene.db.add(AppSetting(key="import_folder_errors", value={"import": "main folder broken"}))
     scene.db.commit()
     assert session_out(scene.db, session, scene.settings.data_dir).folder_error is None
+    scene.db.get_one(AppSetting, "import_folder_errors").value = {"import/import": "own folder"}
+    scene.db.commit()
+    assert session_out(scene.db, session, scene.settings.data_dir).folder_error == "own folder"
 
 
 def test_pairing_job_for_a_single_file(scene: Scene) -> None:
