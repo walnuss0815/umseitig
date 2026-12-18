@@ -1,11 +1,11 @@
 import math
-from typing import Annotated, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from umseitig.auth.deps import current_user, public
+from umseitig.auth.deps import Role, public, require_role
 from umseitig.auth.passwords import (
     DUMMY_HASH,
     PASSWORD_MIN,
@@ -75,14 +75,9 @@ def login(body: LoginIn, request: Request, response: Response, db: DbSession) ->
     return UserOut.from_user(user)
 
 
-@router.post("/auth/logout", status_code=204, dependencies=[Depends(public)])
+@router.post("/auth/logout", status_code=204, dependencies=[Depends(require_role(Role.viewer))])
 def logout(request: Request, response: Response, db: DbSession) -> None:
     token = request.cookies.get(COOKIE_NAME)
     if token:
         end_session(db, token)
     clear_cookie(response)
-
-
-@router.get("/users/me")
-def me(user: Annotated[User, Depends(current_user)]) -> UserOut:
-    return UserOut.from_user(user)

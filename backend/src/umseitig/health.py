@@ -1,10 +1,11 @@
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from umseitig.auth.deps import public
 from umseitig.db import check_migrations
 
-router = APIRouter(prefix="/health")
+router = APIRouter(prefix="/health", dependencies=[Depends(public)])
 
 
 @router.get("/live")

@@ -1,10 +1,22 @@
+from collections.abc import Callable
 from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Annotated
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 
 from umseitig.auth.sessions import COOKIE_NAME, resolve_session
 from umseitig.db import DbSession
 from umseitig.models import User
+
+
+class Role(StrEnum):
+    viewer = "viewer"
+    editor = "editor"
+    admin = "admin"
+
+
+_ORDER = list(Role)
 
 
 def current_user(request: Request, db: DbSession) -> User:
@@ -13,6 +25,16 @@ def current_user(request: Request, db: DbSession) -> User:
     if user is None:
         raise HTTPException(status_code=401, detail="not_authenticated")
     return user
+
+
+def require_role(min_role: Role) -> Callable[..., User]:
+    def check(user: Annotated[User, Depends(current_user)]) -> User:
+        if _ORDER.index(Role(user.role)) < _ORDER.index(min_role):
+            raise HTTPException(status_code=403, detail="forbidden")
+        return user
+
+    check.__umseitig_role__ = min_role  # type: ignore[attr-defined]
+    return check
 
 
 def public() -> None:
