@@ -1,3 +1,5 @@
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -8,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from umseitig.imports import check
 from umseitig.imports.sessions import update_session, update_unsessioned
 from umseitig.models import (
     Album,
@@ -481,3 +484,81 @@ def test_action_roles(
         login_as(actor)
     response = client.post(path, json=payload, headers={"X-Umseitig": "1"})
     assert response.status_code == {"anonymous": 401, "viewer": 403, "editor": 404}[actor]
+
+
+def race(
+    api: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    first: tuple[str, dict[str, Any]],
+    second: tuple[str, dict[str, Any]],
+) -> list[tuple[int, Any]]:
+    """Two clients act on one load; the second starts once the first holds the lock."""
+    locked, started = threading.Event(), threading.Event()
+    arrived: list[int] = []
+    real = check._lock
+
+    def hooked(db: Session, side: PhotoSide) -> None:
+        mine = len(arrived)  # requests run in worker threads, so count arrivals instead
+        arrived.append(mine)
+        real(db, side)
+        if mine == 0:
+            locked.set()
+            started.wait(10)
+            time.sleep(0.5)  # the second request is now waiting for the lock, or reads late
+
+    monkeypatch.setattr(check, "_lock", hooked)
+    results: dict[str, tuple[int, Any]] = {}
+
+    def run(name: str, call: tuple[str, dict[str, Any]]) -> None:
+        client = TestClient(api.app, base_url="https://testserver", cookies=api.cookies)
+        response = client.post(call[0], json=call[1], headers={"X-Umseitig": "1"})
+        results[name] = (response.status_code, response.json())
+
+    one = threading.Thread(target=run, args=("first", first))
+    two = threading.Thread(target=run, args=("second", second))
+    one.start()
+    assert locked.wait(10)
+    two.start()
+    started.set()
+    one.join(30)
+    two.join(30)
+    return [results["first"], results["second"]]
+
+
+def test_swap_races_discard(
+    api: TestClient, db: Session, owner: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(db, owner, ["a", "b", "c"])
+    swap = ("/api/v1/pairs/swap", body(db, "a"))
+    discard = ("/api/v1/pairs/discard", act(db, "a"))
+    first, second = race(api, monkeypatch, swap, discard)
+    assert first[0] == 200
+    assert second == (409, {"detail": "version_conflict"})
+    assert photo_of(db, "a").deleted_at is None and photo_of(db, "a").version == 2
+
+
+def test_two_discards_race(
+    api: TestClient, db: Session, owner: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(db, owner, ["a", "b", "c"])
+    discard = ("/api/v1/pairs/discard", act(db, "a"))
+    first, second = race(api, monkeypatch, discard, discard)
+    assert first[0] == 200
+    assert second == (409, {"detail": "version_conflict"})
+    assert photo_of_deleted(db).version == 2
+
+
+def photo_of_deleted(db: Session) -> Photo:
+    db.expire_all()
+    return db.scalars(select(Photo).where(Photo.deleted_at.is_not(None))).one()
+
+
+def test_two_shifts_race(
+    api: TestClient, db: Session, owner: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(db, owner, ["s1", "s2", "s3", "s4", "s5"])
+    shift = ("/api/v1/pairs/shift", act(db, "s2"))
+    first, second = race(api, monkeypatch, shift, shift)
+    assert first[0] == 200
+    assert second == (409, {"detail": "version_conflict"})
+    assert len(db.scalars(select(AlbumPhoto)).all()) == len(db.scalars(select(Photo)).all()) == 3

@@ -33,18 +33,55 @@ def _refuse(status: int, code: str) -> HTTPException:
     return HTTPException(status_code=status, detail=code)
 
 
+def _lock_session(db: Session, session_id: UUID) -> ImportSession | None:
+    """Takes the write lock before anything is read.
+
+    A no-op UPDATE does it on both databases: SQLite only starts its transaction at the first
+    write (and `with_for_update` is ignored there), PostgreSQL locks the row. The session row
+    serialises every action on a session, so settling it never works on half the picture.
+    """
+    db.execute(
+        update(ImportSession)
+        .where(ImportSession.id == session_id)
+        .values(state=ImportSession.state, updated_at=ImportSession.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    return db.scalars(
+        select(ImportSession)
+        .where(ImportSession.id == session_id)
+        .execution_options(populate_existing=True)
+    ).first()
+
+
+def _lock_file(db: Session, file_id: UUID) -> SourceFile | None:
+    db.execute(
+        update(SourceFile)
+        .where(SourceFile.id == file_id)
+        .values(state=SourceFile.state, updated_at=SourceFile.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    return db.scalars(
+        select(SourceFile).where(SourceFile.id == file_id).execution_options(populate_existing=True)
+    ).first()
+
+
+def _lock_load(db: Session, session_id: UUID, number: int | None) -> ImportLoad | None:
+    if _lock_session(db, session_id) is None:
+        return None
+    return db.scalars(
+        select(ImportLoad)
+        .where(ImportLoad.session_id == session_id, ImportLoad.number == number)
+        .execution_options(populate_existing=True)
+    ).first()
+
+
 def _lock(db: Session, side: PhotoSide) -> None:
     """Serialises the actions on one load (one file without a session); refuses open loads."""
     file = db.get_one(SourceFile, side.source_file_id)
     if file.session_id is None:
-        db.execute(select(SourceFile.id).where(SourceFile.id == file.id).with_for_update())
+        _lock_file(db, file.id)
         return
-    load = db.scalars(
-        select(ImportLoad)
-        .where(ImportLoad.session_id == file.session_id, ImportLoad.number == file.load_number)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).first()
+    load = _lock_load(db, file.session_id, file.load_number)
     if load is None or load.closed_at is None:
         raise _refuse(409, "load_open")
 
@@ -92,7 +129,7 @@ def _open_side(db: Session, body: SideAction) -> PhotoSide:
     _lock(db, side)
     db.refresh(side)
     if side.discarded_at is not None:
-        raise _refuse(404, "not_found")
+        raise _refuse(409, "version_conflict")  # someone discarded it since the client looked
     if side.photo_id != body.photo_id:
         raise _refuse(409, "version_conflict")
     if side.photo_id is not None:
@@ -339,13 +376,8 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
 def confirm(db: Session, user: User, body: ConfirmIn, data_dir: Path) -> SessionOut | CheckOut:
     if body.file_id is not None:
         return _confirm_file(db, body.file_id, data_dir)
+    load = _lock_load(db, body.session_id, body.number) if body.session_id else None
     session = db.get(ImportSession, body.session_id) if body.session_id else None
-    load = db.scalars(
-        select(ImportLoad)
-        .where(ImportLoad.session_id == body.session_id, ImportLoad.number == body.number)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).first()
     if session is None or load is None:
         raise _refuse(404, "not_found")
     if load.closed_at is None:
@@ -357,7 +389,7 @@ def confirm(db: Session, user: User, body: ConfirmIn, data_dir: Path) -> Session
 
 
 def _confirm_file(db: Session, file_id: UUID, data_dir: Path) -> CheckOut:
-    file = db.scalars(select(SourceFile).where(SourceFile.id == file_id).with_for_update()).first()
+    file = _lock_file(db, file_id)
     if file is None or file.state != "imported":
         raise _refuse(404, "not_found")
     if file.session_id is not None:
