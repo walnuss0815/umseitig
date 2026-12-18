@@ -9,6 +9,7 @@ from umseitig.auth.passwords import PASSWORD_MIN, normalise_username, valid_user
 from umseitig.auth.setup import create_first_admin
 from umseitig.config import get_settings
 from umseitig.db import make_engine, migrate
+from umseitig.jobs.worker import run_worker
 
 
 def fail(message: str) -> int:
@@ -59,5 +60,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "create-admin":
         return create_admin(args.username, args.display_name, args.language)
+    if args.command == "worker":
+        run_worker(get_settings())
+        return 0
     print(f"{args.command}: not implemented")
     return 2

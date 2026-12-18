@@ -1,0 +1,214 @@
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from tests import jobhelpers
+from umseitig.config import Settings
+from umseitig.jobs import queue, registry
+from umseitig.jobs.locks import acquire_lock, release_lock
+from umseitig.jobs.queue import (
+    BACKOFF,
+    KEEP_FINISHED,
+    LEASE,
+    MAX_ATTEMPTS,
+    Priority,
+    claim,
+    complete,
+    enqueue,
+    fail,
+    purge_finished,
+    retry_later,
+)
+from umseitig.jobs.worker import run_worker
+from umseitig.models import Job
+
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+MINUTE = timedelta(minutes=1)
+
+
+def add(
+    db: Session,
+    priority: int = Priority.IMPORT,
+    *,
+    dedupe_key: str | None = None,
+    run_after: datetime = NOW,
+) -> UUID:
+    job_id = enqueue(
+        db, "test.echo", {}, priority=priority, dedupe_key=dedupe_key, run_after=run_after
+    )
+    db.commit()
+    return job_id
+
+
+def load(db: Session, job_id: UUID) -> Job:
+    db.expire_all()
+    job = db.get(Job, job_id)
+    assert job is not None
+    return job
+
+
+def test_claim_order(db: Session, engine: Engine) -> None:
+    export = add(db, Priority.EXPORT)
+    imp = add(db, Priority.IMPORT)
+    preview = add(db, Priority.PREVIEW)
+    add(db, Priority.IMPORT, run_after=NOW + MINUTE)
+    claimed = [claim(engine, "w", NOW) for _ in range(4)]
+    assert [c.id for c in claimed if c] == [imp, preview, export]
+    assert claimed[3] is None
+
+
+def test_dedupe_returns_existing_id(db: Session) -> None:
+    first = add(db, dedupe_key="same")
+    assert add(db, dedupe_key="same") == first
+    assert add(db, dedupe_key="other") != first
+
+
+def test_fail_backoff_and_final_state(db: Session, engine: Engine) -> None:
+    job_id = add(db, run_after=NOW)
+    now = NOW
+    for delay in BACKOFF:
+        job = claim(engine, "w", now)
+        assert job is not None
+        assert fail(engine, job_id, "w", "boom", now)
+        row = load(db, job_id)
+        assert (row.state, row.run_after, row.error) == ("queued", now + delay, "boom")
+        assert claim(engine, "w", now + delay - timedelta(seconds=1)) is None
+        now += delay
+    assert claim(engine, "w", now) is not None
+    assert fail(engine, job_id, "w", "boom", now)
+    row = load(db, job_id)
+    assert (row.state, row.attempts) == ("failed", MAX_ATTEMPTS)
+    assert claim(engine, "w", now + timedelta(days=1)) is None
+
+
+def test_retry_later_does_not_use_attempt(db: Session, engine: Engine) -> None:
+    job_id = add(db, run_after=NOW)
+    job = claim(engine, "w", NOW)
+    assert job is not None
+    assert job.attempts == 1
+    assert retry_later(engine, job_id, "w", 5 * MINUTE, NOW)
+    row = load(db, job_id)
+    assert (row.state, row.attempts, row.run_after) == ("queued", 0, NOW + 5 * MINUTE)
+
+
+def test_expired_lease_taken_over(db: Session, engine: Engine) -> None:
+    add(db, run_after=NOW)
+    assert claim(engine, "A", NOW) is not None
+    assert claim(engine, "B", NOW + LEASE - timedelta(seconds=1)) is None
+    taken = claim(engine, "B", NOW + timedelta(seconds=61))
+    assert taken is not None
+    assert taken.attempts == 2
+
+
+def test_stale_worker_cannot_complete(db: Session, engine: Engine) -> None:
+    job_id = add(db, run_after=NOW)
+    assert claim(engine, "A", NOW) is not None
+    assert claim(engine, "B", NOW + timedelta(seconds=61)) is not None
+    assert not complete(engine, job_id, "A")
+    row = load(db, job_id)
+    assert (row.state, row.worker) == ("running", "B")
+    assert complete(engine, job_id, "B")
+    assert load(db, job_id).state == "done"
+
+
+def test_poison_job_stops_after_max_attempts(db: Session, engine: Engine) -> None:
+    job_id = add(db, run_after=NOW)
+    now = NOW
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        job = claim(engine, f"w{attempt}", now)
+        assert job is not None
+        assert job.attempts == attempt
+        now += timedelta(seconds=61)
+    assert claim(engine, "w5", now) is None
+    row = load(db, job_id)
+    assert (row.state, row.error, row.attempts) == ("failed", "lease expired", MAX_ATTEMPTS)
+
+
+def test_purge_finished(db: Session, engine: Engine) -> None:
+    old_done, old_failed, recent, queued = (add(db, run_after=NOW) for _ in range(4))
+    for job_id, state, age in [
+        (old_done, "done", KEEP_FINISHED + MINUTE),
+        (old_failed, "failed", KEEP_FINISHED + MINUTE),
+        (recent, "done", KEEP_FINISHED - MINUTE),
+        (queued, "queued", KEEP_FINISHED * 2),
+    ]:
+        row = load(db, job_id)
+        row.state = state
+        row.updated_at = NOW - age
+        db.commit()
+    assert purge_finished(engine, NOW) == 2
+    assert {j.id for j in db.query(Job)} == {recent, queued}
+
+
+def test_lock_exclusive_and_takeover(engine: Engine) -> None:
+    ttl = 30 * timedelta(seconds=1)
+    assert acquire_lock(engine, "scan", "A", ttl, NOW)
+    assert acquire_lock(engine, "scan", "A", ttl, NOW + timedelta(seconds=10))
+    assert not acquire_lock(engine, "scan", "B", ttl, NOW + timedelta(seconds=20))
+    assert acquire_lock(engine, "scan", "B", ttl, NOW + timedelta(seconds=41))
+    assert not acquire_lock(engine, "scan", "A", ttl, NOW + timedelta(seconds=42))
+    release_lock(engine, "scan", "A")
+    assert not acquire_lock(engine, "scan", "A", ttl, NOW + timedelta(seconds=43))
+    release_lock(engine, "scan", "B")
+    assert acquire_lock(engine, "scan", "A", ttl, NOW + timedelta(seconds=43))
+
+
+def run_until(settings: Settings, done: Callable[[], bool]) -> None:
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=run_worker, args=(settings,), kwargs={"stop": stop, "idle_sleep": 0.05}
+    )
+    thread.start()
+    try:
+        deadline = time.monotonic() + 15
+        while not done() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert done(), "worker did not finish the job within 15 s"
+    finally:
+        stop.set()
+        thread.join(10)
+        assert not thread.is_alive()
+
+
+def test_run_worker_completes_job(settings: Settings, db: Session) -> None:
+    jobhelpers.echoed.clear()
+    job_id = enqueue(db, "test.echo", {"n": 1}, priority=Priority.IMPORT)
+    db.commit()
+    run_until(settings, lambda: load(db, job_id).state == "done")
+    assert jobhelpers.echoed == [{"n": 1}]
+
+
+def test_unknown_type_fails(settings: Settings, db: Session) -> None:
+    job_id = enqueue(db, "no.such.type", {}, priority=Priority.IMPORT)
+    db.commit()
+    run_until(settings, lambda: load(db, job_id).error == "unknown job type")
+    row = load(db, job_id)
+    assert (row.state, row.attempts) == ("queued", 1)
+
+
+def test_handler_retry_later_and_error(settings: Settings, db: Session) -> None:
+    @registry.register("test.retry")
+    def _retry(_: dict[str, object]) -> None:
+        raise queue.RetryLater(timedelta(hours=1))
+
+    @registry.register("test.error")
+    def _error(_: dict[str, object]) -> None:
+        raise ValueError("bad input")
+
+    retry = enqueue(db, "test.retry", {}, priority=Priority.IMPORT)
+    error = enqueue(db, "test.error", {}, priority=Priority.PREVIEW)
+    db.commit()
+    run_until(
+        settings,
+        lambda: (
+            load(db, error).error == "ValueError: bad input"
+            and load(db, retry).state == "queued"
+            and load(db, retry).attempts == 0
+        ),
+    )
+    assert load(db, error).state == "queued"

@@ -50,3 +50,4 @@ plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: starts worker processes and waits for lease expiry"]
