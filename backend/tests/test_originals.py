@@ -55,6 +55,32 @@ def test_store_identical_twice(data_dir: Path, test_photos: dict[str, list[Path]
     assert list((data_dir / "tmp").iterdir()) == []
 
 
+def test_existing_corrupt_target_is_replaced(
+    data_dir: Path, test_photos: dict[str, list[Path]]
+) -> None:
+    source = test_photos["front"][0]
+    stored = store_original(data_dir, source, max_bytes=MAX)
+    target = data_dir / stored.relpath
+    target.chmod(0o644)
+    target.write_bytes(b"corrupt")
+    assert store_original(data_dir, source, max_bytes=MAX) == stored
+    assert target.read_bytes() == source.read_bytes()
+    assert target.stat().st_mode & 0o777 == 0o444
+    assert list((data_dir / "tmp").iterdir()) == []
+
+
+def test_existing_writable_target_becomes_read_only(
+    data_dir: Path, test_photos: dict[str, list[Path]]
+) -> None:
+    source = test_photos["front"][0]
+    stored = store_original(data_dir, source, max_bytes=MAX)
+    target = data_dir / stored.relpath
+    target.chmod(0o644)
+    assert store_original(data_dir, source, max_bytes=MAX) == stored
+    assert target.read_bytes() == source.read_bytes()
+    assert target.stat().st_mode & 0o777 == 0o444
+
+
 def test_source_untouched(
     data_dir: Path, tmp_path: Path, test_photos: dict[str, list[Path]]
 ) -> None:

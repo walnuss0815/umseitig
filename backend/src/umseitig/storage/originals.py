@@ -67,8 +67,10 @@ def store_original(data_dir: Path, source: Path, *, max_bytes: int) -> StoredOri
             relpath = original_relpath(sha256, EXTENSIONS[media_type])
             stored = StoredOriginal(sha256, relpath, media_type, tmp.stat().st_size)
             target = data_dir / relpath
-            if target.exists():
+            if target.exists() and _sha256(target) == sha256:
+                target.chmod(0o444)
                 return stored
+            # missing, or damaged: tmp is known good because its hash is the address
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(tmp, target)
         finally:

@@ -4,7 +4,7 @@ import os
 import uuid
 from multiprocessing.connection import Connection
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from PIL import Image, ImageCms, ImageOps
@@ -25,6 +25,11 @@ def preview_relpaths(side_id: UUID, edit_version: int) -> dict[str, str]:
 
 
 def _to_srgb(image: Image.Image) -> Image.Image:
+    if image.mode == "I" or image.mode.startswith("I;16"):
+        # convert("RGB") would clip to white; values above 16 bit are scaled by their maximum
+        image = image.convert("I")
+        top = max(cast(tuple[int, int], image.getextrema())[1], 65535)
+        image = image.point(lambda v: v * (255 / top), "L")
     icc = image.info.get("icc_profile")
     if icc:
         try:

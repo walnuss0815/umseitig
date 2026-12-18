@@ -86,6 +86,25 @@ def test_originals_unchanged_byte_for_byte(
     assert [s.sha256 for s in stored] == [h for h, _ in before]
 
 
+def test_16_bit_grayscale_is_not_clipped(settings: Settings, tmp_path: Path) -> None:
+    source = tmp_path / "deep.tif"
+    Image.new("I;16", (64, 48), 32768).save(source)
+    stored = store_original(settings.data_dir, source, max_bytes=MAX)
+    side_id = uuid7()
+    render_previews(settings.data_dir, stored.relpath, side_id, 1, max_pixels=PIXELS)
+    for relpath in preview_relpaths(side_id, 1).values():
+        with Image.open(settings.data_dir / relpath) as preview:
+            red, green, blue = preview.convert("RGB").getpixel((10, 10))  # type: ignore[misc]
+        assert abs(red - 128) <= 2 and abs(green - 128) <= 2 and abs(blue - 128) <= 2
+
+
+@pytest.mark.parametrize("mode", ["I;16", "I"])
+def test_to_srgb_scales_deep_grayscale(mode: str) -> None:
+    image = previews._to_srgb(Image.new(mode, (4, 4), 32768))
+    assert image.mode == "RGB"
+    assert abs(image.getpixel((0, 0))[0] - 128) <= 2  # type: ignore[index]
+
+
 def test_child_error_is_reraised(settings: Settings) -> None:
     broken = settings.data_dir / "broken.jpg"
     broken.write_bytes(b"\xff\xd8\xff garbage")
