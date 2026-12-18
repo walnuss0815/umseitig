@@ -73,6 +73,11 @@ class SessionOut(BaseModel):
     envelope: list[SideOut]
     loads: list[LoadOut]
     folder_error: str | None
+    mode_hint: Literal["single_page_files"] | None
+
+
+class ModeIn(BaseModel):
+    pairing_mode: PairingMode
 
 
 class SessionSummary(BaseModel):

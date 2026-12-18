@@ -277,6 +277,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set Session Mode */
+        post: operations["set_session_mode_api_v1_sessions__session_id__mode_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/stop": {
         parameters: {
             query?: never;
@@ -558,6 +575,14 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** ModeIn */
+        ModeIn: {
+            /**
+             * Pairing Mode
+             * @enum {string}
+             */
+            pairing_mode: "two_page" | "scan_order" | "fronts_only";
+        };
         /** OwnPasswordIn */
         OwnPasswordIn: {
             /** Current Password */
@@ -652,6 +677,8 @@ export interface components {
             last_file_at: string | null;
             /** Loads */
             loads: components["schemas"]["LoadOut"][];
+            /** Mode Hint */
+            mode_hint: "single_page_files" | null;
             owner: components["schemas"]["OwnerRef"];
             /**
              * Pairing Mode
@@ -1294,6 +1321,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_session_mode_api_v1_sessions__session_id__mode_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModeIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

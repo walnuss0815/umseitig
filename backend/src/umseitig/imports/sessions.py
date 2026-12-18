@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import Session
 
+from umseitig.auth.deps import Role
 from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
 from umseitig.imports import pairing
@@ -190,6 +192,84 @@ def _reset(db: Session, file_ids: Any) -> None:
     db.execute(delete(Photo).where(Photo.id.in_(photo_ids)))
 
 
+def _pair_load_rows(
+    db: Session, session: ImportSession, number: int, in_load: list[SourceFile]
+) -> None:
+    """Pairs the pending sides of one load with the session's mode; the photos start hidden."""
+    ready = [f for f in in_load if f.state == "imported"]
+    by_id = {f.id: f for f in in_load}
+    sides = {
+        s.id: s
+        for s in db.scalars(
+            select(PhotoSide)
+            .where(
+                PhotoSide.source_file_id.in_([f.id for f in ready]),
+                PhotoSide.discarded_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+    }
+    envelope_file = None
+    if session.expects_envelope and number == 1 and ready:
+        envelope_file = min(
+            ready, key=lambda f: (natural_key(f.original_name), f.first_seen_at, f.id)
+        ).id
+    result = pair_load(
+        _scan_images(list(sides.values()), by_id),
+        session.pairing_mode,
+        envelope_file=envelope_file,
+        failed_files=[f.id for f in in_load if f.state == "failed"],
+    )
+    _write(db, result, sides, by_id, session.album_id, visible=False)
+    if result.envelope and session.album_id is not None:
+        db.get_one(Album, session.album_id).envelope_side_id = result.envelope[0]
+
+
+def switch_mode(db: Session, session_id: UUID, mode: str, user: User, now: datetime) -> None:
+    """Re-pairs a session in the import check with another mode; manual fixes are dropped.
+
+    The photos of a checking session are all hidden and unedited, so they are deleted and made
+    anew. The envelope is found again by the same rule, so it keeps its sides.
+    """
+    # the same session-row lock as update_session, so a pairing job and a switch never interleave
+    db.execute(
+        update(ImportSession)
+        .where(ImportSession.id == session_id)
+        .values(state=ImportSession.state)
+        .execution_options(synchronize_session=False)
+    )
+    session = db.scalars(
+        select(ImportSession)
+        .where(ImportSession.id == session_id)
+        .execution_options(populate_existing=True)
+    ).first()
+    if session is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    if session.user_id != user.id and user.role != Role.admin:
+        raise HTTPException(status_code=403, detail="not_owner")
+    if session.state != "checking":
+        raise HTTPException(status_code=409, detail="not_applicable")
+    session.pairing_mode = mode
+    files = list(
+        db.scalars(
+            select(SourceFile)
+            .where(SourceFile.session_id == session_id)
+            .execution_options(populate_existing=True)
+        )
+    )
+    _reset(db, [f.id for f in files if f.state in ("imported", "failed")])
+    db.execute(
+        update(ImportLoad)
+        .where(ImportLoad.session_id == session_id)
+        .values(confirmed_by=None, confirmed_at=None)
+        .execution_options(synchronize_session=False)
+    )
+    for number in sorted({f.load_number for f in files if f.load_number is not None}):
+        _pair_load_rows(db, session, number, [f for f in files if f.load_number == number])
+    db.flush()
+    _settle(db, session)
+
+
 def update_session(
     db: Session, session_id: UUID, now: datetime, pause: timedelta
 ) -> datetime | None:
@@ -242,33 +322,7 @@ def update_session(
     rerun: list[datetime] = []
     for number in open_numbers:
         in_load = [f for f in free if f.load_number == number]
-        ready = [f for f in in_load if f.state == "imported"]
-        by_id = {f.id: f for f in in_load}
-        sides = {
-            s.id: s
-            for s in db.scalars(
-                select(PhotoSide)
-                .where(
-                    PhotoSide.source_file_id.in_([f.id for f in ready]),
-                    PhotoSide.discarded_at.is_(None),
-                )
-                .execution_options(populate_existing=True)
-            )
-        }
-        envelope_file = None
-        if session.expects_envelope and number == 1 and ready:
-            envelope_file = min(
-                ready, key=lambda f: (natural_key(f.original_name), f.first_seen_at, f.id)
-            ).id
-        result = pair_load(
-            _scan_images(list(sides.values()), by_id),
-            session.pairing_mode,
-            envelope_file=envelope_file,
-            failed_files=[f.id for f in in_load if f.state == "failed"],
-        )
-        _write(db, result, sides, by_id, session.album_id, visible=False)
-        if result.envelope and session.album_id is not None:
-            db.get_one(Album, session.album_id).envelope_side_id = result.envelope[0]
+        _pair_load_rows(db, session, number, in_load)
 
         last = max(f.first_seen_at for f in in_load)
         waiting = any(f.state in PENDING for f in in_load)
@@ -452,6 +506,15 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
                 waiting_backs=[side(s) for s in sides if s.kind == "back" and s.photo_id is None],
             )
         )
+    envelope_files = {s.source_file_id for s in rows.sides if s.kind == "envelope"}
+    scanned = [
+        f for f in rows.files.values() if f.state == "imported" and f.id not in envelope_files
+    ]
+    single_pages = (
+        session.pairing_mode == "two_page"
+        and bool(scanned)
+        and all(f.page_count == 1 for f in scanned)
+    )
     errors = folder_errors(db)
     return SessionOut(
         id=session.id,
@@ -473,6 +536,7 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
         envelope=[side(s) for s in rows.sides if s.kind == "envelope"],
         loads=loads,
         folder_error=errors.get(user_label(owner.username)),
+        mode_hint="single_page_files" if single_pages else None,
     )
 
 

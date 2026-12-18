@@ -13,7 +13,7 @@ from umseitig.config import Settings
 from umseitig.models import ImportSession, User
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 29
+ROUTE_COUNT = 30
 START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
@@ -122,5 +122,34 @@ def test_stop_session_roles(
         login_as(actor)
     response = client.post(f"/api/v1/sessions/{session.id}/stop", headers={"X-Umseitig": "1"})
     # editors who do not own the session are refused, admins may stop any
+    expected = {"anonymous": 401, "viewer": 403, "editor": 403, "admin": 200}[actor]
+    assert response.status_code == expected
+
+
+@pytest.mark.parametrize("actor", ["anonymous", *ROLES])
+def test_switch_mode_roles(
+    client: TestClient,
+    login_as: Callable[[str], TestClient],
+    make_user: Callable[..., User],
+    db: Session,
+    actor: str,
+) -> None:
+    owner = make_user("editor", username="owner")
+    session = ImportSession(
+        user_id=owner.id,
+        kind="folder",
+        pairing_mode="two_page",
+        expects_envelope=False,
+        state="checking",
+    )
+    db.add(session)
+    db.commit()
+    if actor != "anonymous":
+        login_as(actor)
+    body = {"pairing_mode": "scan_order"}
+    response = client.post(
+        f"/api/v1/sessions/{session.id}/mode", json=body, headers={"X-Umseitig": "1"}
+    )
+    # like stop: viewers and editors who do not own the session are refused, admins may switch any
     expected = {"anonymous": 401, "viewer": 403, "editor": 403, "admin": 200}[actor]
     assert response.status_code == expected

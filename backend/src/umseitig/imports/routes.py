@@ -11,6 +11,7 @@ from umseitig.db import DbSession
 from umseitig.imports.schemas import (
     AlbumRef,
     ImportStatus,
+    ModeIn,
     SessionIn,
     SessionOut,
     SessionState,
@@ -21,6 +22,7 @@ from umseitig.imports.sessions import (
     folder_errors,
     session_out,
     session_summary,
+    switch_mode,
 )
 from umseitig.models import Album, ImportSession, User
 
@@ -82,6 +84,14 @@ def stop_session(
         session.stopped_at = datetime.now(UTC)
         enqueue_session_pairing(db, session.id)
     return session_out(db, session, request.app.state.settings.data_dir)
+
+
+@router.post("/sessions/{session_id}/mode")
+def set_session_mode(
+    session_id: uuid.UUID, body: ModeIn, user: Editor, db: DbSession, request: Request
+) -> SessionOut:
+    switch_mode(db, session_id, body.pairing_mode, user, datetime.now(UTC))
+    return session_out(db, _get(db, session_id), request.app.state.settings.data_dir)
 
 
 @router.get("/sessions/{session_id}")
