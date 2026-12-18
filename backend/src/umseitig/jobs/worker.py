@@ -8,6 +8,7 @@ from sqlalchemy import Engine
 
 from umseitig.config import Settings
 from umseitig.db import make_engine
+from umseitig.imports import importer as _importer  # noqa: F401  (registers import.file)
 from umseitig.jobs import queue, registry
 from umseitig.storage import previews as _previews  # noqa: F401  (registers previews.render)
 
