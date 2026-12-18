@@ -67,8 +67,9 @@ def _read(settings: Settings, path: Path) -> tuple[StoredOriginal, list[PageInfo
             settings.data_dir / stored.relpath,
             stored.media_type,
             max_pixels=settings.max_megapixels * 1_000_000,
+            timeout=settings.decode_timeout_seconds,
         )
-    except RuntimeError as error:  # the decoder child crashed
+    except RuntimeError as error:  # the decoder child crashed or ran out of time
         raise UnreadableFile("damaged or unreadable file") from error
     return stored, pages, path.stat()
 

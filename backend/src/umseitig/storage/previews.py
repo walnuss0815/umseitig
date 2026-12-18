@@ -65,9 +65,18 @@ def render_previews(
     max_pixels: int,
     media_type: str = "image/jpeg",
     page_index: int = 0,
+    timeout: float = 300,
 ) -> None:
     run_in_child(
-        _render, data_dir, relpath, side_id, edit_version, max_pixels, media_type, page_index
+        _render,
+        data_dir,
+        relpath,
+        side_id,
+        edit_version,
+        max_pixels,
+        media_type,
+        page_index,
+        timeout=timeout,
     )
 
 
@@ -82,4 +91,5 @@ def render_job(payload: dict[str, Any]) -> None:
         max_pixels=settings.max_megapixels * 1_000_000,
         media_type=payload.get("media_type", "image/jpeg"),
         page_index=payload.get("page_index", 0),
+        timeout=settings.decode_timeout_seconds,
     )

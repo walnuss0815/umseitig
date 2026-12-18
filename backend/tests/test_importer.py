@@ -211,6 +211,17 @@ def test_crashed_decoder_is_unreadable(
     assert (row.state, row.error) == ("failed", "damaged or unreadable file")
 
 
+def test_decoder_that_takes_too_long_is_unreadable(
+    settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    settings.decode_timeout_seconds = 0  # no time at all
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    import_path(engine, settings, row.id, source, delete_source=True)
+    db.refresh(row)
+    assert (row.state, row.error) == ("failed", "damaged or unreadable file")
+
+
 def test_upload_failure_deletes_temp_file(
     settings: Settings, engine: Engine, db: Session, files: dict[str, Path]
 ) -> None:

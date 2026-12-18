@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     poll_seconds: int = 3
     load_pause_seconds: int = 60
     stable_seconds: int = 30
+    decode_timeout_seconds: int = 300
     max_file_mb: int = 300
     max_megapixels: int = 200
     trusted_proxies: Annotated[list[str], NoDecode] = []

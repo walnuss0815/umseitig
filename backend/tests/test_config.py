@@ -48,7 +48,7 @@ def test_env_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         Path("/export"),
     )
     assert (s.poll_seconds, s.max_file_mb, s.max_megapixels) == (3, 300, 200)
-    assert s.stable_seconds == 30
+    assert (s.stable_seconds, s.decode_timeout_seconds) == (30, 300)
     assert s.base_url is None
     assert s.trusted_proxies == []
 

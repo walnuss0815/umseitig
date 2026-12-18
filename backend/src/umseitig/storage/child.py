@@ -20,7 +20,7 @@ def _child(conn: Connection, func: Callable[..., Any], *args: Any) -> None:
         conn.close()
 
 
-def run_in_child[T](func: Callable[..., T], *args: Any) -> T:
+def run_in_child[T](func: Callable[..., T], *args: Any, timeout: float = 300) -> T:
     # A fresh process per call returns decoder memory to the OS. A plain Process and Pipe
     # need no semaphore, so no /dev/shm. func, args and the result must be picklable.
     ctx = multiprocessing.get_context("spawn")
@@ -28,14 +28,22 @@ def run_in_child[T](func: Callable[..., T], *args: Any) -> T:
     process = ctx.Process(target=_child, args=(sender, func, *args))
     process.start()
     sender.close()
+    timed_out = False
     try:
         try:
-            result = receiver.recv()
+            if receiver.poll(timeout):
+                result = receiver.recv()
+            else:
+                timed_out, result = True, None
         except EOFError:
             result = None
     finally:
         receiver.close()
+        if timed_out:
+            process.kill()
         process.join()
+    if timed_out:
+        raise RuntimeError("decoding timed out")
     if result is None:
         raise RuntimeError(f"child process died without a result (exit code {process.exitcode})")
     if result[0] == "error":

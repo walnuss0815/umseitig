@@ -138,5 +138,7 @@ def _inspect(path: Path, media_type: str, max_pixels: int) -> list[PageInfo]:
     return pages
 
 
-def inspect_file(path: Path, media_type: str, *, max_pixels: int) -> list[PageInfo]:
-    return run_in_child(_inspect, path, media_type, max_pixels)
+def inspect_file(
+    path: Path, media_type: str, *, max_pixels: int, timeout: float = 300
+) -> list[PageInfo]:
+    return run_in_child(_inspect, path, media_type, max_pixels, timeout=timeout)
