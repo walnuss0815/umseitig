@@ -94,7 +94,7 @@ def open_side_image(
         return _pdf_page(path, page_index, max_pixels)
     Image.MAX_IMAGE_PIXELS = max_pixels
     with Image.open(path) as opened:
-        opened.seek(page_index)
+        opened.seek(page_index if media_type == "image/tiff" else 0)
         _check_size(opened.width, opened.height, max_pixels)
         return ImageOps.exif_transpose(opened)
 
@@ -103,6 +103,8 @@ def _page_count(path: Path, media_type: str) -> int:
     if media_type == PDF:
         with pdfium.PdfDocument(path) as pdf:
             return len(pdf)
+    if media_type != "image/tiff":
+        return 1  # MPO JPEGs and animated WebP/PNG carry extra frames that are not pages
     with Image.open(path) as opened:
         return getattr(opened, "n_frames", 1)
 

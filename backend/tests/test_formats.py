@@ -109,3 +109,16 @@ def test_open_side_image_renders_drawn_pdf(files: dict[str, Path]) -> None:
     image = open_side_image(files["pdf_drawn"], "application/pdf", 0, max_pixels=PIXELS)
     assert image.size == (round(200 * 600 / 72), round(300 * 600 / 72))
     assert image.convert("RGB").getpixel((image.width // 2, image.height // 2)) == (0, 0, 255)
+
+
+@pytest.mark.parametrize(
+    ("fmt", "media_type", "name"),
+    [("MPO", "image/jpeg", "a.jpg"), ("WEBP", "image/webp", "a.webp")],
+)
+def test_extra_frames_are_not_pages(tmp_path: Path, fmt: str, media_type: str, name: str) -> None:
+    path = tmp_path / name
+    first, second = Image.new("RGB", (64, 48), "white"), Image.new("RGB", (64, 48), "black")
+    first.save(path, fmt, save_all=True, append_images=[second])
+    with Image.open(path) as saved:
+        assert getattr(saved, "n_frames", 1) == 2
+    assert len(inspect_file(path, media_type, max_pixels=PIXELS)) == 1
