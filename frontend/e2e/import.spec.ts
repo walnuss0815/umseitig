@@ -162,6 +162,17 @@ test('changes are announced and placeholders keep their text', async () => {
 	await page.unroute(/\/api\/v1\/sessions\/[0-9a-f-]+$/);
 });
 
+test('a failed stop leaves the session usable', async () => {
+	await page.goto('/import');
+	await page.getByRole('link', { name: new RegExp(ALBUM) }).click();
+	const stop = page.getByRole('button', { name: m.session_stop, exact: true });
+	await page.route('**/api/v1/sessions/*/stop', (route) => route.abort());
+	await stop.click();
+	await expect(page.getByText(m.error_unknown)).toBeVisible();
+	await expect(stop).toBeEnabled();
+	await page.unroute('**/api/v1/sessions/*/stop');
+});
+
 test('stop ends the session', async () => {
 	await page.goto('/import');
 	await page.getByRole('link', { name: new RegExp(ALBUM) }).click();

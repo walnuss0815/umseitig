@@ -52,13 +52,18 @@
 	function update(next: SessionOut, response: Response) {
 		session = next;
 		error = '';
-		if (next.last_file_at !== askedFor) askedFor = null;
+		const activity = next.last_file_at ?? next.started_at;
+		if (activity !== askedFor) askedFor = null;
 		const header = response.headers.get('Date');
 		const now = header ? new Date(header) : new Date();
 		const last = next.last_file_at ? new Date(next.last_file_at) : null;
 		const owner = data.user?.role === 'admin' || data.user?.id === next.owner.id;
-		if (owner && next.state === 'active' && shouldAskToStop(last, now, askedFor !== null)) {
-			askedFor = next.last_file_at;
+		if (
+			owner &&
+			next.state === 'active' &&
+			shouldAskToStop(last, new Date(next.started_at), now, askedFor !== null)
+		) {
+			askedFor = activity;
 			askToStop = true;
 		}
 	}
@@ -133,16 +138,21 @@
 		if (!session) return;
 		busy = true;
 		askToStop = false;
-		const {
-			data: next,
-			error: err,
-			response
-		} = await api.POST('/sessions/{session_id}/stop', {
-			params: { path: { session_id: session.id } }
-		});
-		busy = false;
-		if (next) update(next, response);
-		else error = errorText(err, response);
+		try {
+			const {
+				data: next,
+				error: err,
+				response
+			} = await api.POST('/sessions/{session_id}/stop', {
+				params: { path: { session_id: session.id } }
+			});
+			if (next) update(next, response);
+			else error = errorText(err, response);
+		} catch {
+			error = m.error_unknown();
+		} finally {
+			busy = false;
+		}
 	}
 </script>
 
