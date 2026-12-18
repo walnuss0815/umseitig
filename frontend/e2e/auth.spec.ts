@@ -81,7 +81,11 @@ test('admin creates an editor', async ({ browser }, testInfo) => {
 	await page.getByRole('button', { name: m.users_create }).click();
 
 	const dialog = page.getByRole('dialog');
-	await dialog.getByLabel(m.field_username, { exact: true }).fill('editor1');
+	const username = dialog.getByLabel(m.field_username, { exact: true });
+	await expect(username).toHaveAccessibleDescription(m.field_username_hint);
+	await username.fill('Editor1');
+	expect(await username.evaluate((el: HTMLInputElement) => el.validity.patternMismatch)).toBe(true);
+	await username.fill('editor1');
 	await dialog.getByLabel(m.field_display_name, { exact: true }).fill('Editor One');
 	await pick(page, m.field_role, m.role_editor);
 	await dialog.getByLabel(m.field_password, { exact: true }).fill(PASSWORD);

@@ -6,7 +6,7 @@
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { errorText } from '#lib/errors.js';
+	import { errorText, USERNAME_PATTERN } from '#lib/errors.js';
 	import { languageOptions } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
@@ -51,6 +51,8 @@
 					label={m.field_username()}
 					bind:value={username}
 					required
+					hint={m.field_username_hint()}
+					pattern={USERNAME_PATTERN}
 					maxlength={32}
 					autocomplete="username"
 					autocapitalize="none"

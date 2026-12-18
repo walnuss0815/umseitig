@@ -12,6 +12,7 @@
 	"theme_system": "System",
 	"logout": "Abmelden",
 	"field_username": "Benutzername",
+	"field_username_hint": "Kleinbuchstaben, Ziffern, - und _ (bis zu 32 Zeichen)",
 	"field_display_name": "Anzeigename",
 	"field_email": "E-Mail (optional)",
 	"field_password": "Passwort",

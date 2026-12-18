@@ -12,6 +12,7 @@
 	"theme_system": "System",
 	"logout": "Log out",
 	"field_username": "Username",
+	"field_username_hint": "Lower-case letters, digits, - and _ (up to 32 characters)",
 	"field_display_name": "Display name",
 	"field_email": "Email (optional)",
 	"field_password": "Password",
