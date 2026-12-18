@@ -193,6 +193,14 @@ def _reset(db: Session, file_ids: Any) -> None:
 def update_session(
     db: Session, session_id: UUID, now: datetime, pause: timedelta
 ) -> datetime | None:
+    # A no-op write first: it takes the SQLite write lock or the PostgreSQL row lock, so the
+    # watcher's conditional attach either waits and finds the session closed, or lands before
+    # the files below are read. Released by the caller's commit; nothing slow runs in between.
+    db.execute(
+        update(ImportSession)
+        .where(ImportSession.id == session_id)
+        .values(state=ImportSession.state)
+    )
     session = db.get_one(ImportSession, session_id)
     if session.state in ("checking", "closed"):
         return None

@@ -1,4 +1,5 @@
 import shutil
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,7 @@ from umseitig.imports.sessions import (
     update_session,
     update_unsessioned,
 )
+from umseitig.imports.watcher import _first_sighting
 from umseitig.jobs.queue import RetryLater
 from umseitig.models import (
     Album,
@@ -470,6 +472,50 @@ def test_failed_file_warns(scene: Scene, editor: User) -> None:
     assert (warning.code, warning.file_id) == ("failed_file", bad.id)
     out = session_out(scene.db, session, scene.settings.data_dir)
     assert [(f.id, f.error) for f in out.failed_files] == [(bad.id, bad.error)]
+
+
+def test_file_seen_while_the_session_closes_is_not_left_on_a_closed_session(
+    scene: Scene, editor: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = scene.session(editor, "fronts_only", state="stopping")
+    scene.file(session, scene.photos["front"][0], "a.jpg", T0, user=editor)
+    session.last_file_at = T0  # so the job has no reason to write the session row early
+    scene.db.commit()
+    folder = scene.settings.import_dir / "anna"
+    folder.mkdir()
+    newcomer = folder / "b.jpg"
+    shutil.copy(scene.photos["front"][1], newcomer)
+    errors: list[BaseException] = []
+
+    def watcher_sees_it() -> None:
+        try:
+            with Session(scene.engine) as other:
+                _first_sighting(
+                    other, scene.settings, SOON, str(newcomer), newcomer.stat(), editor.id
+                )
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    thread = threading.Thread(target=watcher_sees_it)
+    real_load_rows = sessions.load_rows
+    started = False
+
+    def read_then_race(*args: Any, **kwargs: Any) -> Any:
+        nonlocal started
+        rows = real_load_rows(*args, **kwargs)
+        if not started:  # the files _settle just read: the watcher's pass lands right here
+            started = True
+            thread.start()
+            thread.join(1)  # it either finishes at once or waits for the session lock
+        return rows
+
+    monkeypatch.setattr(sessions, "load_rows", read_then_race)
+    scene.update(session, LATER)
+    thread.join(30)
+    assert not errors
+    (row,) = scene.db.scalars(select(SourceFile).where(SourceFile.original_name == "b.jpg"))
+    scene.db.refresh(session)
+    assert row.session_id is None or session.state != "closed"
 
 
 @pytest.mark.parametrize("error", ["file disappeared", "file disappeared before import"])
