@@ -10,6 +10,8 @@ export default defineConfig({
 	testDir: 'e2e',
 	testMatch: '**/*.spec.ts',
 	forbidOnly: !!process.env.CI,
+	// The specs of one project share one server and build on each other's data.
+	workers: 1,
 	reporter: process.env.CI ? 'github' : 'list',
 	use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
 	projects: locales.map(({ name, locale, port }) => ({

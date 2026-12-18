@@ -8,6 +8,7 @@
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import MonitorIcon from '@lucide/svelte/icons/monitor';
 	import MoonIcon from '@lucide/svelte/icons/moon';
+	import ScanIcon from '@lucide/svelte/icons/scan-line';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import SunIcon from '@lucide/svelte/icons/sun';
 	import { api, type UserOut } from '#lib/api/client.js';
@@ -17,10 +18,13 @@
 
 	let { user, children }: { user: UserOut; children: Snippet } = $props();
 
-	const nav = [
+	const nav = $derived([
 		{ href: resolve('/'), label: () => m.nav_photos(), icon: ImageIcon },
+		...(user.role === 'admin' || user.role === 'editor'
+			? [{ href: resolve('/import'), label: () => m.nav_import(), icon: ScanIcon }]
+			: []),
 		{ href: resolve('/settings'), label: () => m.nav_settings(), icon: SettingsIcon }
-	];
+	]);
 	const themes = [
 		{ value: 'light', label: () => m.theme_light(), icon: SunIcon },
 		{ value: 'dark', label: () => m.theme_dark(), icon: MoonIcon },
