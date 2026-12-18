@@ -2,7 +2,7 @@
 
 Usage: check-licenses.py PIP_JSON PNPM_JSON
   PIP_JSON   output of `pip-licenses --format=json`
-  PNPM_JSON  output of `pnpm licenses list --prod --json`
+  PNPM_JSON  output of `pnpm licenses list --json` (all packages: the SPA bundles devDependencies)
 """
 
 import json
@@ -19,7 +19,7 @@ ALLOW_PACKAGES: dict[str, str] = {
 ALLOWED_PREFIXES = (
     "mit", "bsd", "apache", "isc", "0bsd", "unlicense", "the unlicense", "cc0", "hpnd",
     "historical permission", "python-2.0", "psf", "python software foundation",
-    "lgpl", "gnu lesser", "gnu library", "mpl", "mozilla public",
+    "lgpl", "gnu lesser", "gnu library", "mpl", "mozilla public", "blueoak",
 )  # fmt: skip
 
 

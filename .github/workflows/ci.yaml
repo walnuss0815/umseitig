@@ -125,7 +125,7 @@ jobs:
       - run: uv run --project backend pytest scripts/test_check_licenses.py
       - run: UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/licenses-venv" uv sync --project backend --frozen --no-dev
       - run: uvx pip-licenses@6.0.2 --python "$RUNNER_TEMP/licenses-venv/bin/python" --format=json --ignore-packages umseitig > "$RUNNER_TEMP/pip.json"
-      - run: pnpm install --frozen-lockfile && pnpm licenses list --prod --json > "$RUNNER_TEMP/pnpm.json"
+      - run: pnpm install --frozen-lockfile && pnpm licenses list --json > "$RUNNER_TEMP/pnpm.json"
         working-directory: frontend
       - run: python3 scripts/check-licenses.py "$RUNNER_TEMP/pip.json" "$RUNNER_TEMP/pnpm.json"
 

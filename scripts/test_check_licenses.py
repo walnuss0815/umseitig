@@ -18,6 +18,7 @@ _spec.loader.exec_module(check_licenses)
         ("MIT", True),
         ("LGPL-3.0-only", True),
         ("MPL-2.0", True),
+        ("BlueOak-1.0.0", True),
         ("GPL-3.0-only", False),
         ("AGPL-3.0", False),
         ("MIT OR GPL-3.0", True),
