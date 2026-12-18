@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import pytest
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
@@ -212,3 +213,38 @@ def test_handler_retry_later_and_error(settings: Settings, db: Session) -> None:
         ),
     )
     assert load(db, error).state == "queued"
+
+
+def test_heartbeat_stops_when_handler_raises_system_exit(
+    settings: Settings, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(queue, "HEARTBEAT_SECONDS", 0.05)
+    started = threading.Event()
+
+    @registry.register("test.exit")
+    def _exit(_: dict[str, object]) -> None:
+        started.set()
+        time.sleep(0.3)
+        raise SystemExit(1)
+
+    job_id = enqueue(db, "test.exit", {}, priority=Priority.IMPORT)
+    db.commit()
+    raised: list[BaseException] = []
+
+    def target() -> None:
+        try:
+            run_worker(settings, idle_sleep=0.05)
+        except BaseException as error:  # noqa: BLE001
+            raised.append(error)
+
+    before = set(threading.enumerate())
+    worker = threading.Thread(target=target)
+    worker.start()
+    worker.join(15)
+    assert not worker.is_alive()
+    assert started.is_set()
+    assert [type(e) for e in raised] == [SystemExit]
+    assert set(threading.enumerate()) <= before
+    lease = load(db, job_id).lease_until
+    time.sleep(0.5)
+    assert load(db, job_id).lease_until == lease

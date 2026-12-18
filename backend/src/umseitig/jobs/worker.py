@@ -40,19 +40,18 @@ def _run(engine: Engine, name: str, job: queue.ClaimedJob) -> None:
     beat = threading.Thread(target=_heartbeat, args=(engine, job, name, done), daemon=True)
     beat.start()
     try:
-        handler(job.payload)
+        try:
+            handler(job.payload)
+        finally:
+            # also runs for SystemExit/KeyboardInterrupt, so the lease is never renewed after
+            done.set()
+            beat.join()
     except queue.RetryLater as retry:
-        done.set()
-        beat.join()
         queue.retry_later(engine, job.id, name, retry.delay, _now())
     except Exception as error:
         log.exception("job %s (%s) failed", job.id, job.type)
-        done.set()
-        beat.join()
         queue.fail(engine, job.id, name, f"{type(error).__name__}: {error}"[:2000], _now())
     else:
-        done.set()
-        beat.join()
         queue.complete(engine, job.id, name)
 
 
