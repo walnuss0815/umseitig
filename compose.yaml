@@ -14,3 +14,18 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+
+  webdav:
+    image: ghcr.io/hacdias/webdav:v6.0.0
+    profiles: [webdav]
+    ports:
+      - "6065:6065"
+    env_file: .env
+    user: "${UMSEITIG_UID:-1000}:${UMSEITIG_GID:-1000}"
+    volumes:
+      - ./import:/data
+      - ./webdav.yml:/etc/webdav/config.yml:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
