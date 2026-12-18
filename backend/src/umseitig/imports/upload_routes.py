@@ -143,6 +143,8 @@ def _reject(
     detail: str,
     settle: uuid.UUID | None = None,
 ) -> NoReturn:
+    if settle is not None:
+        _lock_session(db, settle)
     now = datetime.now(UTC)
     for side in sides:
         side.discarded_at, side.discarded_by = now, user.id
@@ -218,7 +220,7 @@ def add_back(
         raise HTTPException(status_code=422, detail=row.error or "import failed")
     sides = list(db.scalars(select(PhotoSide).where(PhotoSide.source_file_id == row.id)))
     if len(sides) != 1:
-        _reject(db, sides, user, 422, "one_page_only")
+        _reject(db, sides, user, 422, "one_page_only", row.session_id)
     side = sides[0]
     if row.session_id is not None:
         # the lock of the import check, so a mode switch finishes before this attaches or after

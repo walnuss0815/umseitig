@@ -543,7 +543,9 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
         )
     envelope_files = {s.source_file_id for s in rows.sides if s.kind == "envelope"}
     scanned = [
-        f for f in rows.files.values() if f.state == "imported" and f.id not in envelope_files
+        f
+        for f in rows.files.values()
+        if f.state == "imported" and f.id not in envelope_files and not f.added_back
     ]
     single_pages = (
         session.pairing_mode == "two_page"

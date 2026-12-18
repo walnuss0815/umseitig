@@ -1,7 +1,10 @@
+import datetime as dt
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from alembic import command
 from sqlalchemy import Engine, inspect
 from sqlalchemy.exc import IntegrityError
@@ -110,3 +113,101 @@ def test_downgrade_and_upgrade_again(settings: Settings, engine: Engine) -> None
     assert "album" not in inspect(engine).get_table_names()
     migrate(settings.database_url)
     assert "photo_side" in inspect(engine).get_table_names()
+
+
+def test_added_back_is_backfilled(
+    settings: Settings, engine: Engine, make_user: Callable[..., User]
+) -> None:
+    user = make_user("editor")
+    config = _config(settings.database_url)
+    command.downgrade(config, "0002")
+    assert "added_back" not in {c["name"] for c in inspect(engine).get_columns("source_file")}
+
+    when = sa.DateTime(timezone=True)
+    session = sa.table(
+        "import_session",
+        *(sa.column(n, sa.Uuid()) for n in ("id", "user_id")),
+        *(sa.column(n) for n in ("kind", "pairing_mode", "state")),
+        sa.column("expects_envelope", sa.Boolean()),
+        *(sa.column(n, when) for n in ("started_at", "created_at", "updated_at")),
+    )
+    load = sa.table(
+        "import_load",
+        sa.column("session_id", sa.Uuid()),
+        sa.column("number", sa.Integer()),
+        *(sa.column(n, when) for n in ("closed_at", "created_at")),
+    )
+    file = sa.table(
+        "source_file",
+        *(sa.column(n, sa.Uuid()) for n in ("id", "session_id")),
+        sa.column("load_number", sa.Integer()),
+        sa.column("stable_passes", sa.Integer()),
+        *(sa.column(n) for n in ("channel", "original_name", "state")),
+        *(sa.column(n, when) for n in ("first_seen_at", "last_change_at", "created_at")),
+        sa.column("updated_at", when),
+    )
+    t0 = dt.datetime(2026, 1, 1, 12, tzinfo=dt.UTC)
+    closed = t0 + dt.timedelta(minutes=5)
+    after = closed + dt.timedelta(minutes=5)
+    sid = uuid.uuid4()
+
+    def row(name: str, number: int | None, created: dt.datetime, in_session: bool = True) -> Any:
+        return {
+            "id": uuid.uuid4(),
+            "session_id": sid if in_session else None,
+            "load_number": number,
+            "stable_passes": 0,
+            "channel": "folder",
+            "original_name": name,
+            "state": "imported",
+            "first_seen_at": created,
+            "last_change_at": created,
+            "created_at": created,
+            "updated_at": created,
+        }
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.insert(session),
+            {
+                "id": sid,
+                "user_id": user.id,
+                "kind": "folder",
+                "pairing_mode": "two_page",
+                "state": "checking",
+                "expects_envelope": False,
+                "started_at": t0,
+                "created_at": t0,
+                "updated_at": t0,
+            },
+        )
+        conn.execute(
+            sa.insert(load),
+            [
+                {"session_id": sid, "number": 1, "closed_at": closed, "created_at": t0},
+                {"session_id": sid, "number": 2, "closed_at": None, "created_at": t0},
+            ],
+        )
+        conn.execute(
+            sa.insert(file),
+            [
+                row("scan", 1, t0),
+                row("added", 1, after),
+                row("open-load", 2, after),
+                row("loose", None, after, in_session=False),
+            ],
+        )
+
+    def marked() -> dict[str, bool]:
+        with engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT original_name, added_back FROM source_file"))
+            return {name: bool(flag) for name, flag in rows}
+
+    migrate(settings.database_url)
+    expected = {"scan": False, "added": True, "open-load": False, "loose": False}
+    assert marked() == expected
+
+    command.downgrade(config, "0002")
+    assert "added_back" not in {c["name"] for c in inspect(engine).get_columns("source_file")}
+    migrate(settings.database_url)
+    assert marked() == expected

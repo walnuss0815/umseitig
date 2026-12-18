@@ -11,8 +11,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tests.photos.generate import generate_files
 from tests.test_check import LATER, PAUSE, T0, act, add_file, seed, side
-from umseitig.imports import sessions, upload_routes
+from umseitig.imports import importer, sessions, upload_routes
 from umseitig.imports.sessions import update_session
 from umseitig.models import (
     Album,
@@ -21,6 +22,7 @@ from umseitig.models import (
     ImportSession,
     Photo,
     PhotoSide,
+    SourceFile,
     User,
 )
 
@@ -31,6 +33,11 @@ NAMES = [f"f{n}" for n in range(1, 9)]
 def api(client: TestClient, login_as: Callable[[str], TestClient]) -> TestClient:
     login_as("editor")
     return client
+
+
+@pytest.fixture(scope="session")
+def files(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    return generate_files(tmp_path_factory.mktemp("files"))
 
 
 @pytest.fixture
@@ -400,3 +407,46 @@ def test_switch_after_a_racing_add_back_frees_the_new_back(
     assert len(photos(db)) == len(fronts) == 4
     assert {p.id for p in photos(db)} == {s.photo_id for s in fronts}
     assert db.get_one(ImportSession, session.id).state == "checking"
+
+
+def test_mode_hint_ignores_added_backs(api: TestClient, db: Session, me: User) -> None:
+    session = seed(db, me, ["only"], mode="two_page")
+    hint = api.get(f"/api/v1/sessions/{session.id}").json()["mode_hint"]
+    assert hint == "single_page_files"
+    db.scalars(select(SourceFile)).one().added_back = True
+    db.commit()
+    assert api.get(f"/api/v1/sessions/{session.id}").json()["mode_hint"] is None
+
+
+def test_rejected_add_back_settles_the_session(
+    api: TestClient,
+    db: Session,
+    me: User,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, Path],
+) -> None:
+    session = stuck(db, me)
+    photo = side(db, "f1").photo_id
+    real = importer.import_path
+
+    def import_then_switch(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        # the switch finds the two-page file as waiting backs and keeps the session in checking
+        client = TestClient(api.app, base_url="https://testserver", cookies=api.cookies)
+        client.headers["X-Umseitig"] = "1"
+        mode = client.post(
+            f"/api/v1/sessions/{session.id}/mode", json={"pairing_mode": "scan_order"}
+        )
+        assert mode.json()["state"] == "checking"
+        return result
+
+    monkeypatch.setattr(upload_routes, "import_path", import_then_switch)
+    response = api.post(
+        f"/api/v1/photos/{photo}/back",
+        files={"file": ("two.tif", files["tiff_2page"].read_bytes())},
+    )
+
+    assert (response.status_code, response.json()) == (422, {"detail": "one_page_only"})
+    db.expire_all()
+    assert db.get_one(ImportSession, session.id).state == "closed"
+    assert all(p.visible for p in photos(db))
