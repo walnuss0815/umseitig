@@ -41,6 +41,7 @@ from umseitig.models import now as utcnow
 from umseitig.storage.previews import preview_relpaths
 
 FOLDER_ERRORS_KEY = "import_folder_errors"
+MAIN_LABEL = "import"  # the watcher's name for the folder without a user
 PENDING = ("seen", "ready")
 RECHECK = timedelta(seconds=5)
 
@@ -339,10 +340,15 @@ def run_pairing_job(engine: Engine, settings: Settings, payload: dict[str, Any])
         # a file imported or a stop while this ran found the job still running and was
         # deduplicated into it, so look again until nothing changed under our feet
         with Session(engine) as db:
-            if _fingerprint(db, session_id) == before:
-                break
+            after = _fingerprint(db, session_id)
+        if after == before:
+            break
     if again is not None:
         raise RetryLater(max(again - utcnow(), timedelta(seconds=1)))
+    if after[0] in ("active", "stopping"):
+        # a stop landing after the last look is deduplicated into this running job, so an open
+        # session always keeps one job waiting
+        raise RetryLater(pause)
 
 
 @register("pairing.update")
@@ -447,7 +453,8 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
         envelope=[side(s) for s in rows.sides if s.kind == "envelope"],
         loads=loads,
         folder_error=next(
-            (m for folder, m in errors.items() if Path(folder).name == owner.username), None
+            (m for label, m in errors.items() if label == owner.username and label != MAIN_LABEL),
+            None,
         ),
     )
 

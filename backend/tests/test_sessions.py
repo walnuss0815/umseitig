@@ -240,11 +240,11 @@ def test_albums_sorted_and_import_status(
 ) -> None:
     login_as("editor")
     db.add_all([Album(name="b"), Album(name="a")])
-    db.add(AppSetting(key="import_folder_errors", value={"/import/editor": "not writable"}))
+    db.add(AppSetting(key="import_folder_errors", value={"editor": "not writable"}))
     db.commit()
     assert [a["name"] for a in client.get("/api/v1/albums").json()] == ["a", "b"]
     assert client.get("/api/v1/import/status").json() == {
-        "folder_errors": {"/import/editor": "not writable"}
+        "folder_errors": {"editor": "not writable"}
     }
     session = client.post("/api/v1/sessions", json=START).json()
     assert session["folder_error"] == "not writable"
@@ -548,6 +548,47 @@ def test_pairing_job_reschedules_and_catches_late_imports(
     assert timedelta(seconds=30) < retry.value.delay <= PAUSE + timedelta(seconds=2)
     assert len(scene.photos_of(session)) == 2
     assert scene.db.get_one(SourceFile, late["row"].id).load_number == 1
+
+
+def test_stop_during_the_last_look_keeps_a_job(
+    scene: Scene, editor: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = scene.session(editor, "fronts_only")
+    old = datetime.now(UTC) - timedelta(minutes=10)
+    scene.file(session, scene.photos["front"][0], "a.jpg", old, user=editor)
+    real = sessions._fingerprint
+    calls = 0
+
+    def fingerprint(db: Session, session_id: UUID) -> Any:
+        nonlocal calls
+        calls += 1
+        seen = real(db, session_id)
+        if calls == 2:  # the stop commits after the job's last look and is deduplicated into it
+            with Session(scene.engine) as other, other.begin():
+                stopping = other.get_one(ImportSession, session_id)
+                stopping.state = "stopping"
+        return seen
+
+    payload = {"session_id": str(session.id)}
+    monkeypatch.setattr(sessions, "_fingerprint", fingerprint)
+    with pytest.raises(RetryLater) as retry:
+        run_pairing_job(scene.engine, scene.settings, payload)
+    assert retry.value.delay == PAUSE
+    monkeypatch.undo()
+
+    run_pairing_job(scene.engine, scene.settings, payload)  # the job that stayed queued
+    scene.db.commit()
+    scene.db.refresh(session)
+    assert session.state == "closed"
+    assert all(p.visible for p in scene.photos_of(session))
+
+
+def test_main_folder_error_is_nobody_s(scene: Scene, make_user: Callable[..., User]) -> None:
+    named_import = make_user("editor", username="import")
+    session = scene.session(named_import)
+    scene.db.add(AppSetting(key="import_folder_errors", value={"import": "main folder broken"}))
+    scene.db.commit()
+    assert session_out(scene.db, session, scene.settings.data_dir).folder_error is None
 
 
 def test_pairing_job_for_a_single_file(scene: Scene) -> None:
