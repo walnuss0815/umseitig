@@ -37,7 +37,8 @@ def _supervise(settings: Settings, stopping: threading.Event) -> None:
     process = None
     try:
         while not stopping.is_set():
-            process = ctx.Process(target=_worker_main, args=(settings.model_dump(),), daemon=True)
+            # not a daemon: the worker starts a child per image, and daemons may not have children
+            process = ctx.Process(target=_worker_main, args=(settings.model_dump(),))
             process.start()
             while process.is_alive() and not stopping.is_set():
                 process.join(0.5)
@@ -75,9 +76,9 @@ def serve(
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     stopping = threading.Event()
     supervisor = threading.Thread(target=_supervise, args=(settings, stopping))
+    app = create_app(settings)  # before the worker starts: a failure here must leave no process
     if with_worker:
         supervisor.start()
-    app = create_app(settings)
     try:
         uvicorn.Server(uvicorn.Config(app, **uvicorn_kwargs(settings, host, port))).run()
     finally:

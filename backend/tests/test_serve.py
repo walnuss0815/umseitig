@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -8,6 +9,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
 import pytest
 
 from umseitig.config import Settings
@@ -78,20 +80,81 @@ def ready(port: int) -> bool:
         return False
 
 
-@pytest.mark.slow
-def test_serve_restarts_worker_and_stops_cleanly(tmp_path: Path) -> None:
+def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+        return int(s.getsockname()[1])
+
+
+def start_serve(port: int, **settings: str) -> subprocess.Popen[bytes]:
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith("UMSEITIG_")},
         "UMSEITIG_SECRET_KEY": "t" * 32,
-        "UMSEITIG_DATA_DIR": str(tmp_path),
+        **{f"UMSEITIG_{k.upper()}": v for k, v in settings.items()},
     }
     exe = Path(sys.executable).parent / "umseitig"
-    serve = subprocess.Popen(  # noqa: S603
+    return subprocess.Popen(  # noqa: S603
         [str(exe), "serve", "--host", "127.0.0.1", "--port", str(port)], env=env
     )
+
+
+@pytest.mark.slow
+def test_serve_imports_a_dropped_file_and_renders_its_preview(
+    tmp_path: Path, test_photos: dict[str, list[Path]]
+) -> None:
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    import_dir = tmp_path / "import"
+    import_dir.mkdir()
+    serve = start_serve(
+        port,
+        data_dir=str(tmp_path),
+        import_dir=str(import_dir),
+        base_url=base,
+        poll_seconds="1",
+        load_pause_seconds="1",
+    )
+    pids: set[int] = set()
+    try:
+        wait_for("/health/ready", lambda: ready(port), 20)
+        with httpx.Client(base_url=base, headers={"X-Umseitig": "1"}, timeout=10) as api:
+            setup = {"username": "anna", "display_name": "Anna", "password": "password123"}
+            api.post("/api/v1/setup", json={**setup, "language": "en"}).raise_for_status()
+            body = {"album_name": "Test", "pairing_mode": "fronts_only", "expects_envelope": False}
+            session = api.post("/api/v1/sessions", json=body)
+            session.raise_for_status()
+            wait_for("worker process", lambda: bool(spawned_workers(serve.pid)), 10)
+            pids.update(spawned_workers(serve.pid))
+            # the watcher creates the user's folder; the file goes in once it is there
+            wait_for("user folder", (import_dir / "anna").is_dir, 10)
+            shutil.copy(test_photos["front"][0], import_dir / "anna" / "photo.jpg")
+
+            def previewed() -> bool:
+                view = api.get(f"/api/v1/sessions/{session.json()['id']}").json()
+                pairs = [p for load in view["loads"] for p in load["pairs"]]
+                return bool(pairs) and (
+                    api.get(f"/api/v1/sides/{pairs[0]['front']['id']}/preview/400").status_code
+                    == 200
+                )
+
+            wait_for("imported file with a preview", previewed, 60)
+        serve.send_signal(signal.SIGTERM)
+        serve.wait(15)
+        assert not any(alive(pid) for pid in pids)
+    finally:
+        if serve.poll() is None:
+            pids.update(spawned_workers(serve.pid))
+            serve.kill()
+            serve.wait(10)
+        for pid in pids:
+            if alive(pid):
+                os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.slow
+def test_serve_restarts_worker_and_stops_cleanly(tmp_path: Path) -> None:
+    port = free_port()
+    serve = start_serve(port, data_dir=str(tmp_path))
     pids: set[int] = set()
     try:
         wait_for("/health/ready", lambda: ready(port), 20)
