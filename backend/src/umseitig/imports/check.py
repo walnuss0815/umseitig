@@ -198,8 +198,8 @@ def check_out(db: Session, data_dir: Path) -> CheckOut:
                 if s.kind == "back" and s.photo_id is None
             ],
             warnings=[
-                WarningOut(code=w.code, side_id=w.side_id, file_id=None)
-                for _, w in _loose_warnings(sides)
+                WarningOut(code=w.code, side_id=w.side_id, file_id=s.source_file_id)
+                for s, w in _loose_warnings(sides)
             ],
         ),
     )

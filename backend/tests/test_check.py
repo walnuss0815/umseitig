@@ -426,7 +426,10 @@ def test_looks_right_for_a_file_without_session(api: TestClient, db: Session, ow
     db.commit()
     assert [p.visible for p in db.scalars(select(Photo))] == [False]
 
-    response = api.post("/api/v1/loads/confirm", json={"file_id": str(file.id)})
+    (warning,) = api.get("/api/v1/import/check").json()["unsessioned"]["warnings"]
+    assert (warning["code"], warning["file_id"]) == ("blank_front", str(file.id))
+
+    response = api.post("/api/v1/loads/confirm", json={"file_id": warning["file_id"]})
     assert response.status_code == 200
     assert response.json()["unsessioned"] == {"waiting_backs": [], "warnings": []}
     assert [p.visible for p in db.scalars(select(Photo))] == [True]
