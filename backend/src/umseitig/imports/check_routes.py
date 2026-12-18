@@ -7,8 +7,11 @@ from umseitig.db import DbSession
 from umseitig.imports import check
 from umseitig.imports.schemas import (
     AttachIn,
+    BulkIn,
+    BulkOut,
     CheckOut,
     ConfirmIn,
+    DiscardAllIn,
     PhotoAction,
     SessionOut,
     SideAction,
@@ -51,6 +54,16 @@ def discard(
     body: SideAction, user: Editor, db: DbSession, request: Request
 ) -> SessionOut | CheckOut:
     return check.discard(db, user, body, request.app.state.settings.data_dir)
+
+
+@router.post("/pairs/bulk")
+def bulk(body: BulkIn, user: Editor, db: DbSession) -> BulkOut:
+    return check.bulk(db, user, body)
+
+
+@router.post("/loads/discard-all")
+def discard_all(body: DiscardAllIn, user: Editor, db: DbSession, request: Request) -> SessionOut:
+    return check.discard_all(db, user, body, request.app.state.settings.data_dir)
 
 
 @router.post("/loads/confirm")

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 PairingMode = Literal["two_page", "scan_order", "fronts_only"]
 SessionState = Literal["active", "stopping", "checking", "closed"]
@@ -122,6 +122,33 @@ class SideAction(BaseModel):
     # the photo as the client saw it; both null for a waiting back
     photo_id: uuid.UUID | None
     version: int | None
+
+
+class BulkPhoto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    photo_id: uuid.UUID
+    version: int
+
+
+class BulkSide(BaseModel):
+    """A waiting back."""
+
+    model_config = ConfigDict(extra="forbid")
+    side_id: uuid.UUID
+
+
+class BulkIn(BaseModel):
+    action: Literal["discard", "no_back", "looks_right"]
+    items: Annotated[list[BulkPhoto | BulkSide], Field(min_length=1, max_length=1000)]
+
+
+class BulkOut(BaseModel):
+    changed: int
+
+
+class DiscardAllIn(BaseModel):
+    session_id: uuid.UUID
+    number: int | None = None
 
 
 class ConfirmIn(BaseModel):

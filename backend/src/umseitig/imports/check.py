@@ -9,8 +9,13 @@ from sqlalchemy.orm import Session
 
 from umseitig.imports import pairing
 from umseitig.imports.schemas import (
+    BulkIn,
+    BulkOut,
+    BulkPhoto,
+    BulkSide,
     CheckOut,
     ConfirmIn,
+    DiscardAllIn,
     SessionOut,
     SideAction,
     UnsessionedOut,
@@ -185,7 +190,7 @@ def check_out(db: Session, data_dir: Path) -> CheckOut:
     )
 
 
-def _finish(db: Session, sides: Sequence[PhotoSide], data_dir: Path) -> SessionOut | CheckOut:
+def _resettle(db: Session, sides: Sequence[PhotoSide]) -> None:
     db.flush()
     files = list(
         db.scalars(select(SourceFile).where(SourceFile.id.in_({s.source_file_id for s in sides})))
@@ -195,6 +200,10 @@ def _finish(db: Session, sides: Sequence[PhotoSide], data_dir: Path) -> SessionO
     loose = [f.id for f in files if f.session_id is None]
     if loose:
         _show_clean(db, loose)
+
+
+def _finish(db: Session, sides: Sequence[PhotoSide], data_dir: Path) -> SessionOut | CheckOut:
+    _resettle(db, sides)
     first = db.get_one(SourceFile, sides[0].source_file_id)
     if first.session_id is not None:
         return session_out(db, db.get_one(ImportSession, first.session_id), data_dir)
@@ -275,6 +284,122 @@ def discard(db: Session, user: User, body: SideAction, data_dir: Path) -> Sessio
     for s in others:
         s.photo_id = None  # the back of a trashed front waits for a new front
     return _finish(db, [side, *others], data_dir)
+
+
+Resolved = tuple[BulkPhoto | BulkSide, PhotoSide, SourceFile]
+
+
+def _resolve(db: Session, items: Sequence[BulkPhoto | BulkSide]) -> list[Resolved]:
+    found: list[Resolved] = []
+    seen: set[UUID] = set()
+    for item in items:
+        key = item.photo_id if isinstance(item, BulkPhoto) else item.side_id
+        if key in seen:
+            continue
+        seen.add(key)
+        if isinstance(item, BulkPhoto):
+            side = db.scalars(
+                select(PhotoSide)
+                .where(PhotoSide.photo_id == item.photo_id, PhotoSide.kind == "front")
+                .execution_options(populate_existing=True)
+            ).first()
+            if side is None:  # a photo that is gone changed since the client looked
+                gone = db.get(Photo, item.photo_id) is not None
+                raise _refuse(409, "version_conflict") if gone else _refuse(404, "not_found")
+        else:
+            side = db.get(PhotoSide, item.side_id, populate_existing=True)
+            if side is None:
+                raise _refuse(404, "not_found")
+            if side.discarded_at is not None:
+                raise _refuse(409, "version_conflict")
+            if side.kind != "back" or side.photo_id is not None:
+                raise _refuse(409, "not_applicable")
+        file = db.get_one(SourceFile, side.source_file_id, populate_existing=True)
+        found.append((item, side, file))
+    return found
+
+
+def _lock_targets(found: Sequence[Resolved]) -> list[tuple[UUID, bool]]:
+    """What to lock, in one global order: a session row, or the row of a file without session."""
+    return sorted({(f.session_id or f.id, f.session_id is None) for _, _, f in found})
+
+
+def _change(action: str, user: User, photo: Photo | None, sides: Sequence[PhotoSide]) -> bool:
+    if action == "discard":
+        for s in sides:
+            s.kind, s.photo_id = "pending", None
+            s.discarded_at, s.discarded_by = utcnow(), user.id
+        if photo is not None:
+            photo.deleted_at, photo.deleted_by = utcnow(), user.id
+        return True
+    if action == "no_back":
+        back = next((s for s in sides if s.kind == "back" and photo is not None), None)
+        if back is None:
+            return False
+        back.photo_id = None
+        return True
+    flagged = [s for s in sides if s.is_blank or s.looks_like_photo]
+    for s in flagged:
+        s.is_blank, s.looks_like_photo = False, False
+    return bool(flagged)
+
+
+def bulk(db: Session, user: User, body: BulkIn) -> BulkOut:
+    targets = _lock_targets(_resolve(db, body.items))
+    for target, loose in targets:
+        if (_lock_file if loose else _lock_session)(db, target) is None:
+            raise _refuse(404, "not_found")
+    found = _resolve(db, body.items)  # again: only what is read under the locks is current
+    if _lock_targets(found) != targets:
+        raise _refuse(409, "version_conflict")  # a file moved to another session meanwhile
+    for session_id, number in {(f.session_id, f.load_number) for _, _, f in found if f.session_id}:
+        load = db.get(ImportLoad, (session_id, number), populate_existing=True)
+        if load is None or load.closed_at is None:
+            raise _refuse(409, "load_open")
+    photos = {
+        item.photo_id: _locked_photo(db, item.photo_id, item.version)
+        for item in sorted(
+            (i for i, _, _ in found if isinstance(i, BulkPhoto)), key=lambda i: i.photo_id
+        )
+    }
+    changed = 0
+    for item, side, _ in found:
+        photo = photos[item.photo_id] if isinstance(item, BulkPhoto) else None
+        sides = list(_sides_of(db, photo).values()) if photo else [side]
+        if _change(body.action, user, photo, sides):
+            changed += 1
+            if photo is not None:
+                photo.version += 1
+    _resettle(db, [side for _, side, _ in found])
+    return BulkOut(changed=changed)
+
+
+def discard_all(db: Session, user: User, body: DiscardAllIn, data_dir: Path) -> SessionOut:
+    session = _lock_session(db, body.session_id)
+    if session is None:
+        raise _refuse(404, "not_found")
+    rows = load_rows(db, session.id)
+    numbers = list(rows.loads) if body.number is None else [body.number]
+    if any(n not in rows.loads for n in numbers):
+        raise _refuse(404, "not_found")
+    if any(rows.loads[n].closed_at is None for n in numbers):
+        raise _refuse(409, "load_open")
+    files = {f.id for f in rows.files.values() if f.load_number in numbers}
+    sides = [s for s in rows.sides if s.source_file_id in files and s.kind != "envelope"]
+    photos = db.scalars(
+        select(Photo)
+        .where(Photo.id.in_({s.photo_id for s in sides if s.photo_id}), Photo.deleted_at.is_(None))
+        .execution_options(populate_existing=True)
+    )
+    for photo in photos:
+        photo.deleted_at, photo.deleted_by = utcnow(), user.id
+        photo.version += 1
+    for s in sides:
+        s.kind, s.photo_id = "pending", None
+        s.discarded_at, s.discarded_by = utcnow(), user.id
+    db.flush()
+    _settle(db, session)
+    return session_out(db, session, data_dir)
 
 
 def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOut:

@@ -140,6 +140,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/loads/discard-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard All */
+        post: operations["discard_all_api_v1_loads_discard_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pairs/attach": {
         parameters: {
             query?: never;
@@ -151,6 +168,23 @@ export interface paths {
         put?: never;
         /** Attach */
         post: operations["attach_api_v1_pairs_attach_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pairs/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk */
+        post: operations["bulk_api_v1_pairs_bulk_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -514,6 +548,42 @@ export interface components {
              */
             pairing_mode: "two_page" | "scan_order" | "fronts_only";
         };
+        /** BulkIn */
+        BulkIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "discard" | "no_back" | "looks_right";
+            /** Items */
+            items: (components["schemas"]["BulkPhoto"] | components["schemas"]["BulkSide"])[];
+        };
+        /** BulkOut */
+        BulkOut: {
+            /** Changed */
+            changed: number;
+        };
+        /** BulkPhoto */
+        BulkPhoto: {
+            /**
+             * Photo Id
+             * Format: uuid
+             */
+            photo_id: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * BulkSide
+         * @description A waiting back.
+         */
+        BulkSide: {
+            /**
+             * Side Id
+             * Format: uuid
+             */
+            side_id: string;
+        };
         /** CheckOut */
         CheckOut: {
             /** Sessions */
@@ -528,6 +598,16 @@ export interface components {
             number?: number | null;
             /** Session Id */
             session_id?: string | null;
+        };
+        /** DiscardAllIn */
+        DiscardAllIn: {
+            /** Number */
+            number?: number | null;
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
         };
         /** FailedFileOut */
         FailedFileOut: {
@@ -1047,6 +1127,39 @@ export interface operations {
             };
         };
     };
+    discard_all_api_v1_loads_discard_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscardAllIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     attach_api_v1_pairs_attach_post: {
         parameters: {
             query?: never;
@@ -1067,6 +1180,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionOut"] | components["schemas"]["CheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_api_v1_pairs_bulk_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkOut"];
                 };
             };
             /** @description Validation Error */
