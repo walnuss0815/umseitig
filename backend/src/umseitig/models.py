@@ -4,8 +4,11 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -118,5 +121,168 @@ class AppSetting(Base):
     key: Mapped[str] = mapped_column(String, primary_key=True)
     value: Mapped[Any] = mapped_column(JSON)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+
+def enum_check(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
+    quoted = ",".join(f"'{v}'" for v in values)
+    return CheckConstraint(f"{column} IN ({quoted})", name=name)
+
+
+class Album(Base):
+    __tablename__ = "album"
+
+    id: Mapped[uuid.UUID] = id_column()
+    name: Mapped[str] = mapped_column(String)
+    envelope_side_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("photo_side.id", use_alter=True, name="fk_album_envelope_side_id")
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+
+class Photo(Base):
+    __tablename__ = "photo"
+
+    id: Mapped[uuid.UUID] = id_column()
+    origin_album_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("album.id"))
+    scanned_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    visible: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+
+class AlbumPhoto(Base):
+    __tablename__ = "album_photo"
+
+    album_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("album.id"), primary_key=True)
+    photo_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo.id"), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer)
+
+
+class ImportSession(Base):
+    __tablename__ = "import_session"
+    __table_args__ = (
+        enum_check("kind", ("folder", "upload"), "ck_import_session_kind"),
+        enum_check(
+            "pairing_mode",
+            ("two_page", "scan_order", "fronts_only"),
+            "ck_import_session_pairing_mode",
+        ),
+        enum_check(
+            "state", ("active", "stopping", "checking", "closed"), "ck_import_session_state"
+        ),
+        Index(
+            "one_open_session",
+            "user_id",
+            unique=True,
+            sqlite_where=text("state IN ('active','stopping') AND kind = 'folder'"),
+            postgresql_where=text("state IN ('active','stopping') AND kind = 'folder'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = id_column()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user.id"))
+    album_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("album.id"))
+    kind: Mapped[str] = mapped_column(String)
+    pairing_mode: Mapped[str] = mapped_column(String)
+    expects_envelope: Mapped[bool] = mapped_column(Boolean)
+    state: Mapped[str] = mapped_column(String, default="active")
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    stopped_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_file_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+
+class ImportLoad(Base):
+    __tablename__ = "import_load"
+
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("import_session.id"), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    closed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    confirmed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class SourceFile(Base):
+    __tablename__ = "source_file"
+    __table_args__ = (
+        enum_check("channel", ("folder", "upload"), "ck_source_file_channel"),
+        enum_check("state", ("seen", "ready", "imported", "failed"), "ck_source_file_state"),
+        Index("ix_source_file_state", "state"),
+        Index("ix_source_file_session_id", "session_id"),
+        Index("ix_source_file_sha256", "sha256"),
+    )
+
+    id: Mapped[uuid.UUID] = id_column()
+    session_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("import_session.id"))
+    imported_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    channel: Mapped[str] = mapped_column(String)
+    original_name: Mapped[str] = mapped_column(String(255))
+    source_path: Mapped[str | None] = mapped_column(String)
+    source_size: Mapped[int | None] = mapped_column(BigInteger)
+    source_mtime: Mapped[float | None] = mapped_column(Float)
+    first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    last_change_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    stable_passes: Mapped[int] = mapped_column(Integer, default=0)
+    load_number: Mapped[int | None] = mapped_column(Integer)
+    sha256: Mapped[str | None] = mapped_column(String)
+    stored_relpath: Mapped[str | None] = mapped_column(String)
+    media_type: Mapped[str | None] = mapped_column(String)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String, default="seen")
+    error: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+
+class PhotoSide(Base):
+    __tablename__ = "photo_side"
+    __table_args__ = (
+        enum_check("kind", ("pending", "front", "back", "envelope"), "ck_photo_side_kind"),
+        CheckConstraint("rotation IN (0,90,180,270)", name="ck_photo_side_rotation"),
+        enum_check(
+            "crop_origin", ("none", "auto", "unsure", "manual"), "ck_photo_side_crop_origin"
+        ),
+        CheckConstraint("kind <> 'front' OR photo_id IS NOT NULL", name="ck_photo_side_front"),
+        CheckConstraint(
+            "kind NOT IN ('envelope','pending') OR photo_id IS NULL", name="ck_photo_side_loose"
+        ),
+        UniqueConstraint("source_file_id", "page_index", name="uq_photo_side_page"),
+        Index(
+            "one_side_per_photo",
+            "photo_id",
+            "kind",
+            unique=True,
+            sqlite_where=text("photo_id IS NOT NULL"),
+            postgresql_where=text("photo_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = id_column()
+    source_file_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("source_file.id"))
+    page_index: Mapped[int] = mapped_column(Integer)
+    photo_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photo.id"))
+    kind: Mapped[str] = mapped_column(String)
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    dpi: Mapped[int | None] = mapped_column(Integer)
+    is_blank: Mapped[bool | None] = mapped_column(Boolean)
+    looks_like_photo: Mapped[bool | None] = mapped_column(Boolean)
+    rotation: Mapped[int] = mapped_column(Integer, default=0)
+    crop: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
+    crop_origin: Mapped[str] = mapped_column(String, default="none")
+    edit_version: Mapped[int] = mapped_column(Integer, default=0)
+    position: Mapped[int | None] = mapped_column(Integer)
+    discarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    discarded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)

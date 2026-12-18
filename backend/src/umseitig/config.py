@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     database_url: str = ""
     base_url: str | None = None
     poll_seconds: int = 3
+    load_pause_seconds: int = 60
     max_file_mb: int = 300
     max_megapixels: int = 200
     trusted_proxies: Annotated[list[str], NoDecode] = []
