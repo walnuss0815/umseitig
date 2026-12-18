@@ -163,6 +163,7 @@ class AlbumPhoto(Base):
     album_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("album.id"), primary_key=True)
     photo_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo.id"), primary_key=True)
     position: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
 
 
 class ImportSession(Base):

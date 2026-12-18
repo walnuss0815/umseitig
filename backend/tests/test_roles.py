@@ -5,14 +5,16 @@ import pytest
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from umseitig.app import create_app
 from umseitig.auth.deps import public
 from umseitig.config import Settings
-from umseitig.models import User
+from umseitig.models import ImportSession, User
 
 ROLES = ["viewer", "editor", "admin"]
-M1_ROUTE_COUNT = 13
+ROUTE_COUNT = 19
+START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
 ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
@@ -30,6 +32,11 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ),
     ("PATCH", "/api/v1/users/{id}", {"display_name": "Changed"}, "admin"),
     ("POST", "/api/v1/users/{id}/password", {"new_password": "new-password123"}, "admin"),
+    ("POST", "/api/v1/sessions", START_BODY, "editor"),
+    ("GET", "/api/v1/sessions", None, "editor"),
+    ("GET", "/api/v1/sessions/{session}", None, "editor"),
+    ("GET", "/api/v1/albums", None, "editor"),
+    ("GET", "/api/v1/import/status", None, "editor"),
 ]
 
 
@@ -53,7 +60,7 @@ def test_every_route_declares_access(settings: Settings) -> None:
             offending.append(route.path)
     assert offending == []
     # guards against the walk finding no routes and passing vacuously
-    assert len(checked) >= M1_ROUTE_COUNT
+    assert len(checked) >= ROUTE_COUNT
 
 
 def test_public_routes(client: TestClient) -> None:
@@ -67,6 +74,7 @@ def test_role_matrix(
     client: TestClient,
     login_as: Callable[[str], TestClient],
     make_user: Callable[..., User],
+    db: Session,
     method: str,
     path: str,
     body: dict[str, Any] | None,
@@ -74,10 +82,18 @@ def test_role_matrix(
     actor: str,
 ) -> None:
     target = make_user("viewer", username="target")
+    session = ImportSession(
+        user_id=target.id, kind="folder", pairing_mode="two_page", expects_envelope=False
+    )
+    db.add(session)
+    db.commit()
     if actor != "anonymous":
         login_as(actor)
     response = client.request(
-        method, path.format(id=target.id), json=body, headers={"X-Umseitig": "1"}
+        method,
+        path.format(id=target.id, session=session.id),
+        json=body,
+        headers={"X-Umseitig": "1"},
     )
     if actor == "anonymous":
         assert response.status_code == 401
@@ -85,3 +101,25 @@ def test_role_matrix(
         assert response.status_code == 403
     else:
         assert response.status_code < 400
+
+
+@pytest.mark.parametrize("actor", ["anonymous", *ROLES])
+def test_stop_session_roles(
+    client: TestClient,
+    login_as: Callable[[str], TestClient],
+    make_user: Callable[..., User],
+    db: Session,
+    actor: str,
+) -> None:
+    owner = make_user("editor", username="owner")
+    session = ImportSession(
+        user_id=owner.id, kind="folder", pairing_mode="two_page", expects_envelope=False
+    )
+    db.add(session)
+    db.commit()
+    if actor != "anonymous":
+        login_as(actor)
+    response = client.post(f"/api/v1/sessions/{session.id}/stop", headers={"X-Umseitig": "1"})
+    # editors who do not own the session are refused, admins may stop any
+    expected = {"anonymous": 401, "viewer": 403, "editor": 403, "admin": 200}[actor]
+    assert response.status_code == expected

@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Albums */
+        get: operations["list_albums_api_v1_albums_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -66,6 +83,75 @@ export interface paths {
         get: operations["ready_health_ready_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/import/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Import Status */
+        get: operations["import_status_api_v1_import_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sessions */
+        get: operations["list_sessions_api_v1_sessions_get"];
+        put?: never;
+        /** Start Session */
+        post: operations["start_session_api_v1_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session */
+        get: operations["get_session_api_v1_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Session */
+        post: operations["stop_session_api_v1_sessions__session_id__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -181,10 +267,54 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlbumRef */
+        AlbumRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** FailedFileOut */
+        FailedFileOut: {
+            /** Error */
+            error: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** ImportStatus */
+        ImportStatus: {
+            /** Folder Errors */
+            folder_errors?: {
+                [key: string]: string;
+            };
+        };
+        /** LoadOut */
+        LoadOut: {
+            /** Closed */
+            closed: boolean;
+            /** Confirmed */
+            confirmed: boolean;
+            /** Number */
+            number: number;
+            /** Pairs */
+            pairs: components["schemas"]["PairOut"][];
+            /** Waiting Backs */
+            waiting_backs: components["schemas"]["SideOut"][];
+            /** Warnings */
+            warnings: components["schemas"]["WarningOut"][];
         };
         /** LoginIn */
         LoginIn: {
@@ -199,6 +329,28 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /** OwnerRef */
+        OwnerRef: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
+        /** PairOut */
+        PairOut: {
+            back: components["schemas"]["SideOut"] | null;
+            front: components["schemas"]["SideOut"];
+            /**
+             * Photo Id
+             * Format: uuid
+             */
+            photo_id: string;
+            /** Version */
+            version: number;
         };
         /** PasswordIn */
         PasswordIn: {
@@ -219,6 +371,89 @@ export interface components {
          * @enum {string}
          */
         Role: "viewer" | "editor" | "admin";
+        /** SessionIn */
+        SessionIn: {
+            /** Album Id */
+            album_id?: string | null;
+            /** Album Name */
+            album_name?: string | null;
+            /** Expects Envelope */
+            expects_envelope: boolean;
+            /**
+             * Pairing Mode
+             * @enum {string}
+             */
+            pairing_mode: "two_page" | "scan_order" | "fronts_only";
+        };
+        /** SessionOut */
+        SessionOut: {
+            album: components["schemas"]["AlbumRef"] | null;
+            /** Envelope */
+            envelope: components["schemas"]["SideOut"][];
+            /** Expects Envelope */
+            expects_envelope: boolean;
+            /** Failed Files */
+            failed_files: components["schemas"]["FailedFileOut"][];
+            /** Folder Error */
+            folder_error: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Last File At */
+            last_file_at: string | null;
+            /** Loads */
+            loads: components["schemas"]["LoadOut"][];
+            owner: components["schemas"]["OwnerRef"];
+            /**
+             * Pairing Mode
+             * @enum {string}
+             */
+            pairing_mode: "two_page" | "scan_order" | "fronts_only";
+            /** Pending Files */
+            pending_files: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "stopping" | "checking" | "closed";
+            /** Stopped At */
+            stopped_at: string | null;
+        };
+        /** SessionSummary */
+        SessionSummary: {
+            album: components["schemas"]["AlbumRef"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            owner: components["schemas"]["OwnerRef"];
+            /** Photo Count */
+            photo_count: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "stopping" | "checking" | "closed";
+            /** Warning Count */
+            warning_count: number;
+        };
         /** SetupIn */
         SetupIn: {
             /** Display Name */
@@ -232,6 +467,26 @@ export interface components {
             password: string;
             /** Username */
             username: string;
+        };
+        /** SideOut */
+        SideOut: {
+            /** File Name */
+            file_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Blank */
+            is_blank: boolean;
+            /** Looks Like Photo */
+            looks_like_photo: boolean;
+            /** Page Index */
+            page_index: number;
+            /** Preview 2048 */
+            preview_2048: string | null;
+            /** Preview 400 */
+            preview_400: string | null;
         };
         /** UserIn */
         UserIn: {
@@ -295,6 +550,15 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** WarningOut */
+        WarningOut: {
+            /** Code */
+            code: string;
+            /** File Id */
+            file_id: string | null;
+            /** Side Id */
+            side_id: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -304,6 +568,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_albums_api_v1_albums_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumRef"][];
+                };
+            };
+        };
+    };
     login_api_v1_auth_login_post: {
         parameters: {
             query?: never;
@@ -395,6 +679,152 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    import_status_api_v1_import_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportStatus"];
+                };
+            };
+        };
+    };
+    list_sessions_api_v1_sessions_get: {
+        parameters: {
+            query?: {
+                state?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_session_api_v1_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_api_v1_sessions__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_session_api_v1_sessions__session_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

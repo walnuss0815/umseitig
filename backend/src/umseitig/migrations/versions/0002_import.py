@@ -55,6 +55,7 @@ def upgrade() -> None:
         sa.Column("album_id", sa.Uuid(), nullable=False),
         sa.Column("photo_id", sa.Uuid(), nullable=False),
         sa.Column("position", sa.Integer(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["album_id"], ["album.id"], name="fk_album_photo_album_id"),
         sa.ForeignKeyConstraint(["photo_id"], ["photo.id"], name="fk_album_photo_photo_id"),
         sa.PrimaryKeyConstraint("album_id", "photo_id", name="pk_album_photo"),

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
+from umseitig.imports.sessions import enqueue_session_pairing
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
 from umseitig.models import PhotoSide, SourceFile
@@ -73,11 +74,16 @@ def _read(settings: Settings, path: Path) -> tuple[StoredOriginal, list[PageInfo
 
 
 def _enqueue_pairing(db: Session, row: SourceFile) -> None:
-    key = f"session:{row.session_id}" if row.session_id else f"file:{row.id}"
-    payload = (
-        {"session_id": str(row.session_id)} if row.session_id else {"source_file_id": str(row.id)}
+    if row.session_id:
+        enqueue_session_pairing(db, row.session_id)
+        return
+    enqueue(
+        db,
+        "pairing.update",
+        {"source_file_id": str(row.id)},
+        priority=Priority.IMPORT,
+        dedupe_key=f"pairing:file:{row.id}",
     )
-    enqueue(db, "pairing.update", payload, priority=Priority.IMPORT, dedupe_key=f"pairing:{key}")
 
 
 def _fail(

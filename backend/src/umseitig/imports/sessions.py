@@ -1,0 +1,466 @@
+import uuid
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, NamedTuple
+from uuid import UUID
+
+from sqlalchemy import Engine, delete, func, select, update
+from sqlalchemy.orm import Session
+
+from umseitig.config import Settings, get_settings
+from umseitig.db import make_engine
+from umseitig.imports import pairing
+from umseitig.imports.pairing import LoadResult, ScanImage, assign_loads, natural_key, pair_load
+from umseitig.imports.schemas import (
+    AlbumRef,
+    FailedFileOut,
+    LoadOut,
+    OwnerRef,
+    PairOut,
+    SessionOut,
+    SessionSummary,
+    SideOut,
+    WarningOut,
+)
+from umseitig.jobs.queue import Priority, RetryLater, enqueue
+from umseitig.jobs.registry import register
+from umseitig.models import (
+    Album,
+    AlbumPhoto,
+    AppSetting,
+    ImportLoad,
+    ImportSession,
+    Job,
+    Photo,
+    PhotoSide,
+    SourceFile,
+    User,
+)
+from umseitig.models import now as utcnow
+from umseitig.storage.previews import preview_relpaths
+
+FOLDER_ERRORS_KEY = "import_folder_errors"
+PENDING = ("seen", "ready")
+RECHECK = timedelta(seconds=5)
+
+
+class Rows(NamedTuple):
+    files: dict[UUID, SourceFile]
+    sides: list[PhotoSide]
+    loads: dict[int, ImportLoad]
+
+
+def load_rows(db: Session, session_id: UUID) -> Rows:
+    files = {
+        f.id: f
+        for f in db.scalars(
+            select(SourceFile)
+            .where(SourceFile.session_id == session_id)
+            .execution_options(populate_existing=True)
+        )
+    }
+    sides = list(
+        db.scalars(
+            select(PhotoSide)
+            .where(PhotoSide.source_file_id.in_(list(files)), PhotoSide.discarded_at.is_(None))
+            .execution_options(populate_existing=True)
+        )
+    )
+    sides.sort(key=lambda s: (s.position is None, s.position or 0, s.page_index))
+    loads = {
+        n.number: n
+        for n in db.scalars(select(ImportLoad).where(ImportLoad.session_id == session_id))
+    }
+    return Rows(files, sides, loads)
+
+
+def _warnings(mode: str, rows: Rows, number: int) -> list[pairing.Warning]:
+    load = rows.loads.get(number)
+    if load is None or load.confirmed_at is not None:
+        return []
+    files = {f.id: f for f in rows.files.values() if f.load_number == number}
+    sides = [s for s in rows.sides if s.source_file_id in files]
+    backs = {s.photo_id for s in sides if s.kind == "back" and s.photo_id is not None}
+    found: list[pairing.Warning] = []
+    for side in sides:
+        if side.kind == "front":
+            if side.is_blank:
+                found.append(pairing.Warning("blank_front", side_id=side.id))
+            if side.photo_id not in backs and mode == "two_page":
+                found.append(pairing.Warning("odd_pages", side_id=side.id))
+        elif side.kind == "back":
+            if side.photo_id is None:
+                code = "odd_count" if mode == "scan_order" else "odd_pages"
+                found.append(pairing.Warning(code, side_id=side.id))
+            if side.looks_like_photo:
+                found.append(pairing.Warning("photo_like_back", side_id=side.id))
+    found += [
+        pairing.Warning("failed_file", file_id=f.id) for f in files.values() if f.state == "failed"
+    ]
+    return found
+
+
+def load_warnings(db: Session, session_id: UUID, number: int) -> list[pairing.Warning]:
+    session = db.get_one(ImportSession, session_id)
+    return _warnings(session.pairing_mode, load_rows(db, session_id), number)
+
+
+def _scan_images(sides: Sequence[PhotoSide], files: dict[UUID, SourceFile]) -> list[ScanImage]:
+    return [
+        ScanImage(
+            side_id=s.id,
+            file_id=s.source_file_id,
+            file_name=files[s.source_file_id].original_name,
+            first_seen_at=files[s.source_file_id].first_seen_at,
+            page_index=s.page_index,
+            page_count=files[s.source_file_id].page_count or 1,
+            is_blank=bool(s.is_blank),
+            looks_like_photo=bool(s.looks_like_photo),
+        )
+        for s in sides
+    ]
+
+
+def _write(
+    db: Session,
+    result: LoadResult,
+    sides: dict[UUID, PhotoSide],
+    files: dict[UUID, SourceFile],
+    album_id: UUID | None,
+    visible: bool,
+) -> None:
+    for n, side_id in enumerate(result.envelope):
+        sides[side_id].kind = "envelope"
+        sides[side_id].position = n
+    position = {side_id: n for n, side_id in enumerate(result.order)}
+    next_position = 0
+    if album_id is not None:
+        top = db.scalar(
+            select(func.max(AlbumPhoto.position)).where(AlbumPhoto.album_id == album_id)
+        )
+        next_position = 0 if top is None else top + 1
+    photos = [
+        Photo(
+            id=uuid.uuid7(),
+            origin_album_id=album_id,
+            scanned_at=files[sides[pair.front].source_file_id].first_seen_at,
+            visible=visible,
+        )
+        for pair in result.pairs
+    ]
+    db.add_all(photos)
+    db.flush()  # the mapper does not know the foreign keys, so the photos go in first
+    for n, (pair, photo) in enumerate(zip(result.pairs, photos, strict=True)):
+        front = sides[pair.front]
+        front.kind, front.photo_id, front.position = "front", photo.id, position[pair.front]
+        if pair.back is not None:
+            back = sides[pair.back]
+            back.kind, back.photo_id, back.position = "back", photo.id, position[pair.back]
+        if album_id is not None:
+            db.add(AlbumPhoto(album_id=album_id, photo_id=photo.id, position=next_position + n))
+    for side_id in result.waiting_backs:
+        sides[side_id].kind, sides[side_id].position = "back", position[side_id]
+    db.flush()
+
+
+def _reset(db: Session, file_ids: Any) -> None:
+    """Hard-deletes the provisional photos of these files; their sides become pending again."""
+    side_filter = PhotoSide.source_file_id.in_(file_ids)
+    photo_ids = list(
+        db.scalars(select(PhotoSide.photo_id).where(side_filter, PhotoSide.photo_id.is_not(None)))
+    )
+    db.execute(
+        update(PhotoSide).where(side_filter).values(kind="pending", photo_id=None, position=None)
+    )
+    db.execute(delete(AlbumPhoto).where(AlbumPhoto.photo_id.in_(photo_ids)))
+    db.execute(delete(Photo).where(Photo.id.in_(photo_ids)))
+
+
+def update_session(
+    db: Session, session_id: UUID, now: datetime, pause: timedelta
+) -> datetime | None:
+    session = db.get_one(ImportSession, session_id)
+    if session.state in ("checking", "closed"):
+        return None
+    files = list(
+        db.scalars(
+            select(SourceFile)
+            .where(SourceFile.session_id == session_id)
+            .order_by(SourceFile.first_seen_at, SourceFile.id)
+        )
+    )
+    loads = {
+        n.number: n
+        for n in db.scalars(select(ImportLoad).where(ImportLoad.session_id == session_id))
+    }
+    closed = {n for n, load in loads.items() if load.closed_at is not None}
+    # a file that turns up inside a closed load's time span starts a load of its own
+    free = [f for f in files if f.load_number not in closed]
+    offset = max(closed, default=0)
+    numbers = assign_loads([(f.id, f.first_seen_at) for f in free], pause)
+    for f in free:
+        f.load_number = numbers[f.id] + offset
+    open_numbers = sorted({f.load_number for f in free if f.load_number is not None})
+    for number in open_numbers:
+        if number not in loads:
+            loads[number] = ImportLoad(session_id=session_id, number=number)
+            db.add(loads[number])
+    for number, load in list(loads.items()):
+        if load.closed_at is None and number not in open_numbers:
+            db.delete(load)
+            del loads[number]
+    last_seen = max((f.first_seen_at for f in files), default=None)
+    if last_seen is not None and (session.last_file_at is None or last_seen > session.last_file_at):
+        session.last_file_at = last_seen
+    db.flush()
+
+    imported = [f.id for f in free if f.state in ("imported", "failed")]
+    _reset(db, imported)
+    no_pending = not any(f.state in PENDING for f in files)
+    rerun: list[datetime] = []
+    for number in open_numbers:
+        in_load = [f for f in free if f.load_number == number]
+        ready = [f for f in in_load if f.state == "imported"]
+        by_id = {f.id: f for f in in_load}
+        sides = {
+            s.id: s
+            for s in db.scalars(
+                select(PhotoSide)
+                .where(
+                    PhotoSide.source_file_id.in_([f.id for f in ready]),
+                    PhotoSide.discarded_at.is_(None),
+                )
+                .execution_options(populate_existing=True)
+            )
+        }
+        envelope_file = None
+        if session.expects_envelope and number == 1 and ready:
+            envelope_file = min(
+                ready, key=lambda f: (natural_key(f.original_name), f.first_seen_at, f.id)
+            ).id
+        result = pair_load(
+            _scan_images(list(sides.values()), by_id),
+            session.pairing_mode,
+            envelope_file=envelope_file,
+            failed_files=[f.id for f in in_load if f.state == "failed"],
+        )
+        _write(db, result, sides, by_id, session.album_id, visible=False)
+        if result.envelope and session.album_id is not None:
+            db.get_one(Album, session.album_id).envelope_side_id = result.envelope[0]
+
+        last = max(f.first_seen_at for f in in_load)
+        waiting = any(f.state in PENDING for f in in_load)
+        if not waiting and (now - last > pause or (session.state == "stopping" and no_pending)):
+            loads[number].closed_at = now
+        else:
+            rerun.append(now + RECHECK if waiting else last + pause + timedelta(seconds=1))
+    db.flush()
+    _settle(db, session)
+    return min(rerun, default=None)
+
+
+def _settle(db: Session, session: ImportSession) -> None:
+    """stopping -> checking | closed once everything arrived and every load is closed."""
+    if session.state not in ("stopping", "checking"):
+        return
+    rows = load_rows(db, session.id)
+    waiting = any(f.state in PENDING for f in rows.files.values())
+    if session.state == "stopping" and (
+        waiting or any(n.closed_at is None for n in rows.loads.values())
+    ):
+        return
+    if any(_warnings(session.pairing_mode, rows, n) for n in rows.loads):
+        session.state = "checking"
+        return
+    session.state = "closed"
+    own = select(PhotoSide.photo_id).where(
+        PhotoSide.source_file_id.in_(list(rows.files)), PhotoSide.photo_id.is_not(None)
+    )
+    db.execute(update(Photo).where(Photo.id.in_(own)).values(visible=True))
+
+
+def update_unsessioned(db: Session, source_file_id: UUID, now: datetime) -> None:
+    row = db.get(SourceFile, source_file_id)
+    if row is None or row.session_id is not None or row.state != "imported":
+        return
+    sides = {
+        s.id: s
+        for s in db.scalars(
+            select(PhotoSide)
+            .where(PhotoSide.source_file_id == row.id)
+            .order_by(PhotoSide.page_index)
+        )
+    }
+    if not sides or any(s.kind != "pending" for s in sides.values()):
+        return  # already paired, a person may have changed it since
+    result = pair_load(
+        _scan_images(list(sides.values()), {row.id: row}), "two_page", single_page_ok=True
+    )
+    _write(db, result, sides, {row.id: row}, None, visible=not result.warnings)
+
+
+def enqueue_session_pairing(db: Session, session_id: UUID) -> None:
+    job_id = enqueue(
+        db,
+        "pairing.update",
+        {"session_id": str(session_id)},
+        priority=Priority.IMPORT,
+        dedupe_key=f"pairing:session:{session_id}",
+    )
+    # a job waiting for a load to close runs now, so new files show up at once
+    now = utcnow()
+    db.execute(
+        update(Job)
+        .where(Job.id == job_id, Job.state == "queued", Job.run_after > now)
+        .values(run_after=now)
+    )
+
+
+def _fingerprint(db: Session, session_id: UUID) -> tuple[str, frozenset[tuple[UUID, str]]]:
+    state = db.scalar(select(ImportSession.state).where(ImportSession.id == session_id)) or ""
+    files = db.execute(
+        select(SourceFile.id, SourceFile.state).where(SourceFile.session_id == session_id)
+    )
+    return state, frozenset((f.id, f.state) for f in files)
+
+
+def run_pairing_job(engine: Engine, settings: Settings, payload: dict[str, Any]) -> None:
+    if "source_file_id" in payload:
+        with Session(engine) as db, db.begin():
+            update_unsessioned(db, UUID(payload["source_file_id"]), utcnow())
+        return
+    session_id = UUID(payload["session_id"])
+    pause = timedelta(seconds=settings.load_pause_seconds)
+    while True:
+        with Session(engine) as db, db.begin():
+            before = _fingerprint(db, session_id)
+            again = update_session(db, session_id, utcnow(), pause)
+        # a file imported or a stop while this ran found the job still running and was
+        # deduplicated into it, so look again until nothing changed under our feet
+        with Session(engine) as db:
+            if _fingerprint(db, session_id) == before:
+                break
+    if again is not None:
+        raise RetryLater(max(again - utcnow(), timedelta(seconds=1)))
+
+
+@register("pairing.update")
+def pairing_update_job(payload: dict[str, Any]) -> None:
+    settings = get_settings()
+    engine = make_engine(settings.database_url)
+    try:
+        run_pairing_job(engine, settings, payload)
+    finally:
+        engine.dispose()
+
+
+def folder_errors(db: Session) -> dict[str, str]:
+    row = db.get(AppSetting, FOLDER_ERRORS_KEY)
+    return dict(row.value) if row is not None and row.value else {}
+
+
+def _side_out(side: PhotoSide, file_name: str, data_dir: Path) -> SideOut:
+    paths = preview_relpaths(side.id, side.edit_version)
+
+    def url(size: str) -> str | None:
+        exists = (data_dir / paths[size]).exists()
+        return f"/api/v1/sides/{side.id}/preview/{size}" if exists else None
+
+    return SideOut(
+        id=side.id,
+        file_name=file_name,
+        page_index=side.page_index,
+        is_blank=bool(side.is_blank),
+        looks_like_photo=bool(side.looks_like_photo),
+        preview_400=url("400"),
+        preview_2048=url("2048"),
+    )
+
+
+def _album_ref(db: Session, session: ImportSession) -> AlbumRef | None:
+    album = db.get(Album, session.album_id) if session.album_id else None
+    return AlbumRef(id=album.id, name=album.name) if album else None
+
+
+def _owner_ref(owner: User) -> OwnerRef:
+    return OwnerRef(id=owner.id, display_name=owner.display_name)
+
+
+def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionOut:
+    owner = db.get_one(User, session.user_id)
+    rows = load_rows(db, session.id)
+    photos = {
+        p.id: p
+        for p in db.scalars(
+            select(Photo).where(Photo.id.in_([s.photo_id for s in rows.sides if s.photo_id]))
+        )
+    }
+
+    def side(s: PhotoSide) -> SideOut:
+        return _side_out(s, rows.files[s.source_file_id].original_name, data_dir)
+
+    loads = []
+    for number, load in sorted(rows.loads.items()):
+        sides = [s for s in rows.sides if rows.files[s.source_file_id].load_number == number]
+        backs = {s.photo_id: s for s in sides if s.kind == "back" and s.photo_id}
+        loads.append(
+            LoadOut(
+                number=number,
+                closed=load.closed_at is not None,
+                confirmed=load.confirmed_at is not None,
+                warnings=[
+                    WarningOut(code=w.code, side_id=w.side_id, file_id=w.file_id)
+                    for w in _warnings(session.pairing_mode, rows, number)
+                ],
+                pairs=[
+                    PairOut(
+                        photo_id=s.photo_id,
+                        version=photos[s.photo_id].version,
+                        front=side(s),
+                        back=side(backs[s.photo_id]) if s.photo_id in backs else None,
+                    )
+                    for s in sides
+                    if s.kind == "front" and s.photo_id is not None
+                ],
+                waiting_backs=[side(s) for s in sides if s.kind == "back" and s.photo_id is None],
+            )
+        )
+    errors = folder_errors(db)
+    return SessionOut(
+        id=session.id,
+        kind=session.kind,
+        state=session.state,
+        pairing_mode=session.pairing_mode,
+        expects_envelope=session.expects_envelope,
+        album=_album_ref(db, session),
+        owner=_owner_ref(owner),
+        started_at=session.started_at,
+        stopped_at=session.stopped_at,
+        last_file_at=session.last_file_at,
+        pending_files=sum(f.state in PENDING for f in rows.files.values()),
+        failed_files=[
+            FailedFileOut(id=f.id, name=f.original_name, error=f.error)
+            for f in rows.files.values()
+            if f.state == "failed"
+        ],
+        envelope=[side(s) for s in rows.sides if s.kind == "envelope"],
+        loads=loads,
+        folder_error=next(
+            (m for folder, m in errors.items() if Path(folder).name == owner.username), None
+        ),
+    )
+
+
+def session_summary(db: Session, session: ImportSession) -> SessionSummary:
+    rows = load_rows(db, session.id)
+    return SessionSummary(
+        id=session.id,
+        state=session.state,
+        kind=session.kind,
+        album=_album_ref(db, session),
+        owner=_owner_ref(db.get_one(User, session.user_id)),
+        started_at=session.started_at,
+        photo_count=len({s.photo_id for s in rows.sides if s.photo_id is not None}),
+        warning_count=sum(len(_warnings(session.pairing_mode, rows, n)) for n in rows.loads),
+    )

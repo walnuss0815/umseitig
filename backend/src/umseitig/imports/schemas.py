@@ -1,0 +1,103 @@
+import uuid
+from datetime import datetime
+from typing import Annotated, Literal, Self
+
+from pydantic import BaseModel, Field, StringConstraints, model_validator
+
+PairingMode = Literal["two_page", "scan_order", "fronts_only"]
+SessionState = Literal["active", "stopping", "checking", "closed"]
+AlbumName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class AlbumRef(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class OwnerRef(BaseModel):
+    id: uuid.UUID
+    display_name: str
+
+
+class SideOut(BaseModel):
+    id: uuid.UUID
+    file_name: str
+    page_index: int
+    is_blank: bool
+    looks_like_photo: bool
+    preview_400: str | None
+    preview_2048: str | None
+
+
+class WarningOut(BaseModel):
+    code: str
+    side_id: uuid.UUID | None
+    file_id: uuid.UUID | None
+
+
+class PairOut(BaseModel):
+    photo_id: uuid.UUID
+    version: int
+    front: SideOut
+    back: SideOut | None
+
+
+class LoadOut(BaseModel):
+    number: int
+    closed: bool
+    confirmed: bool
+    warnings: list[WarningOut]
+    pairs: list[PairOut]
+    waiting_backs: list[SideOut]
+
+
+class FailedFileOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    error: str | None
+
+
+class SessionOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    state: SessionState
+    pairing_mode: PairingMode
+    expects_envelope: bool
+    album: AlbumRef | None
+    owner: OwnerRef
+    started_at: datetime
+    stopped_at: datetime | None
+    last_file_at: datetime | None
+    pending_files: int
+    failed_files: list[FailedFileOut]
+    envelope: list[SideOut]
+    loads: list[LoadOut]
+    folder_error: str | None
+
+
+class SessionSummary(BaseModel):
+    id: uuid.UUID
+    state: SessionState
+    kind: str
+    album: AlbumRef | None
+    owner: OwnerRef
+    started_at: datetime
+    photo_count: int
+    warning_count: int
+
+
+class SessionIn(BaseModel):
+    album_name: AlbumName | None = None
+    album_id: uuid.UUID | None = None
+    pairing_mode: PairingMode
+    expects_envelope: bool
+
+    @model_validator(mode="after")
+    def _one_album(self) -> Self:
+        if (self.album_name is None) == (self.album_id is None):
+            raise ValueError("give exactly one of album_name and album_id")
+        return self
+
+
+class ImportStatus(BaseModel):
+    folder_errors: dict[str, str] = Field(default_factory=dict)
