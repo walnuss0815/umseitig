@@ -20,7 +20,9 @@ services:
     profiles: [webdav]
     ports:
       - "6065:6065"
-    env_file: .env
+    environment:
+      WEBDAV_USERNAME: "${WEBDAV_USERNAME:-}"
+      WEBDAV_PASSWORD: "${WEBDAV_PASSWORD:-}"
     user: "${UMSEITIG_UID:-1000}:${UMSEITIG_GID:-1000}"
     volumes:
       - ./import:/data
