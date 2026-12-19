@@ -1,10 +1,9 @@
-import uuid
+import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from umseitig.models import User
@@ -63,35 +62,53 @@ def test_last_admin_cannot_be_demoted_or_disabled(
     assert client.patch(f"/api/v1/users/{own}", json={"role": "editor"}).status_code == 200
 
 
-def test_last_admin_rule_holds_against_a_concurrent_change(
+def test_concurrent_demotions_leave_one_admin(
     client: TestClient,
     login_as: Callable[[str], TestClient],
     make_user: Callable[..., User],
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if engine.dialect.name == "postgresql":
-        pytest.skip("PostgreSQL row locks make the concurrent write wait instead")
     login_as("admin")
     own = client.get("/api/v1/users/me").json()["id"]
     second = make_user("admin", username="second")
+    other = TestClient(client.app, base_url="https://testserver", headers={"X-Umseitig": "1"})
+    credentials = {"username": "second", "password": "password123"}
+    assert other.post("/api/v1/auth/login", json=credentials).status_code == 200
+
+    first_inside = threading.Event()
+    release = threading.Event()
     real = routes._apply
 
     def apply(user: User, body: ProfileIn) -> None:
-        # the other admin is disabled by someone else after this request counted two admins
-        with Session(engine) as other:
-            other.execute(
-                update(User).where(User.id == uuid.UUID(own)).values(disabled_at=datetime.now(UTC))
-            )
-            other.commit()
+        # the first request stops after it counted two admins; later ones pass
+        if not first_inside.is_set():
+            first_inside.set()
+            assert release.wait(10)
         real(user, body)
 
     monkeypatch.setattr(routes, "_apply", apply)
-    response = client.patch(f"/api/v1/users/{second.id}", json={"role": "editor"})
-    assert response.status_code == 409
-    assert response.json() == {"detail": "last_admin"}
-    with Session(engine) as other:
-        assert other.get(User, second.id).role == "admin"  # type: ignore[union-attr]
+    statuses: list[int] = []
+
+    def demote(who: TestClient, target: str) -> None:
+        statuses.append(who.patch(f"/api/v1/users/{target}", json={"role": "editor"}).status_code)
+
+    first = threading.Thread(target=demote, args=(client, str(second.id)))
+    first.start()
+    assert first_inside.wait(10)
+    # PostgreSQL: waits on the admin row locks; SQLite: runs to the end
+    racer = threading.Thread(target=demote, args=(other, own))
+    racer.start()
+    racer.join(1.0)
+    release.set()
+    first.join(10)
+    racer.join(10)
+    assert not first.is_alive()
+    assert not racer.is_alive()
+    assert sorted(statuses) == [200, 409]
+    with Session(engine) as check:
+        active = select(func.count(User.id)).where(User.role == "admin", User.disabled_at.is_(None))
+        assert check.scalar(active) == 1
 
 
 def test_disabled_user_session_rejected(

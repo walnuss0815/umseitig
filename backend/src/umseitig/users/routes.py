@@ -139,6 +139,7 @@ def update_user(user_id: uuid.UUID, body: UserPatch, db: DbSession) -> UserOut:
         admins = db.scalars(
             select(User.id)
             .where(User.role == Role.admin, User.disabled_at.is_(None))
+            .order_by(User.id)
             .with_for_update()
         ).all()
         if not any(a != user.id for a in admins):

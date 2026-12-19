@@ -5,28 +5,30 @@ from umseitig.db import Base, make_engine
 
 engine = make_engine(context.config.attributes["url"])
 sqlite = engine.dialect.name == "sqlite"
-with engine.connect() as connection:
-    if sqlite:
-        # Batch migrations drop and rename tables, which foreign key enforcement would refuse
-        # while rows point at them. The pragma is a no-op inside a transaction, so it goes first.
-        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
-        connection.commit()
-    context.configure(
-        connection=connection,
-        target_metadata=Base.metadata,
-        render_as_batch=True,
-        transactional_ddl=True if sqlite else None,
-    )
-    with context.begin_transaction():
+try:
+    with engine.connect() as connection:
         if sqlite:
-            # pysqlite does not open a transaction before DDL; without one a failed
-            # migration leaves its half-built tables behind
-            connection.exec_driver_sql("BEGIN")
-        context.run_migrations()
+            # Batch migrations drop and rename tables, which foreign key enforcement would refuse
+            # while rows point at them. The pragma is a no-op inside a transaction.
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
+        context.configure(
+            connection=connection,
+            target_metadata=Base.metadata,
+            render_as_batch=True,
+            transactional_ddl=True if sqlite else None,
+        )
+        with context.begin_transaction():
+            if sqlite:
+                # pysqlite does not open a transaction before DDL; without one a failed
+                # migration leaves its half-built tables behind
+                connection.exec_driver_sql("BEGIN")
+            context.run_migrations()
+            if sqlite:
+                violations = connection.exec_driver_sql("PRAGMA foreign_key_check").all()
+                if violations:
+                    raise RuntimeError(f"migration left broken foreign keys: {violations}")
         if sqlite:
-            violations = connection.exec_driver_sql("PRAGMA foreign_key_check").all()
-            if violations:
-                raise RuntimeError(f"migration left broken foreign keys: {violations}")
-    if sqlite:
-        connection.exec_driver_sql("PRAGMA foreign_keys=ON")
-engine.dispose()
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+finally:
+    engine.dispose()
