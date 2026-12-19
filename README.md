@@ -13,13 +13,13 @@ Support: Umseitig is maintained by one person in spare time. Issues are read, bu
 You need Docker with Compose.
 
 ```sh
-mkdir data import
-chown 1000:1000 data import
+mkdir data import export
+chown 1000:1000 data import export
 cp .env.example .env
 chmod 600 .env
 ```
 
-The container drops all capabilities, so it cannot bypass file permissions: `data` and `import` must be owned by the user it runs as. With rootful Docker that is UID/GID 1000, hence the `chown` (run it with `sudo` if you are not root). With rootless Docker or Podman, skip the `chown` and set `UMSEITIG_UID=0` and `UMSEITIG_GID=0` in `.env` instead: root inside the container is your own user on the host, so the files stay yours.
+The container drops all capabilities, so it cannot bypass file permissions: `data`, `import` and `export` must be owned by the user it runs as. With rootful Docker that is UID/GID 1000, hence the `chown` (run it with `sudo` if you are not root). With rootless Docker or Podman, skip the `chown` and set `UMSEITIG_UID=0` and `UMSEITIG_GID=0` in `.env` instead: root inside the container is your own user on the host, so the files stay yours.
 
 Put a secret key into `.env` (`UMSEITIG_SECRET_KEY`, create one with `openssl rand -base64 32`) and set `UMSEITIG_BASE_URL` to the address you open in the browser. For plain-HTTP use on a LAN this must be `UMSEITIG_BASE_URL=http://<address>:8080`, otherwise login silently fails. Then start it:
 
@@ -33,16 +33,25 @@ Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address. W
 
 To update: `git pull && docker compose pull && docker compose up -d` (or `docker compose up -d --build` to build from source).
 
-The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) with a read-only root filesystem. `data` holds the database and photos, `import` is the folder scanned photos are read from. All settings are listed in `.env.example`.
+The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) with a read-only root filesystem. `data` holds the database and photos, `import` is the folder scanned photos are read from, `export` is the folder that folder targets write to. All settings are listed in `.env.example`.
 
 To import scans, open Import and choose Start listening, then scan into `import/<username>/` (or to the WebDAV address given in `.env.example`) while the session runs. Files that arrive without a running session become photos without an album. A file that cannot be imported is moved to `import/_error/` with a `.txt` file next to it that gives the reason.
 
-## Sending photos to Immich
+## Exporting photos
 
-Admins add an Immich target in Settings (server address and an API key). Immich 3 and 4 are supported. Create the key in Immich with the permissions `asset.upload`, `album.read`, `album.create` and `albumAsset.create`; "Test connection" lists what is missing. Photos belong to the Immich user who owns the key.
+Every exported photo is a JPEG with its caption, date, place, tags and album written into the file (ExifTool is part of the image). The file name comes from a pattern, `{date}_{number}.jpg` by default; admins set the pattern per target and the template for the description (and its language) under Settings, Export settings.
+
+- **Download:** the photo viewer downloads one JPEG, and the selection bar downloads up to 1000 photos as a ZIP, one folder per album.
+- **Targets:** admins add targets under Settings, Export targets. Editors then send a selection (up to 5000 photos) or a whole album to a target from the library and follow the run on the Exports page. A failed photo can be retried there; a target that cannot be reached makes the run wait and try again. A target that has been used for an export cannot be deleted, only disabled.
+- **Folder:** writes to `export/<subfolder>/<album>/` and never overwrites a file. The container runs as `UMSEITIG_UID`/`UMSEITIG_GID` (1000 by default) and has no capabilities, so `./export` on the host must be owned by that user (`chown 1000:1000 export`, or with rootless Docker or Podman set both to `0` and skip the `chown`). "Test connection" tells when the folder is missing or not writable. The folder inside the container is `/export` (`UMSEITIG_EXPORT_DIR`); a target cannot leave it.
+- **Immich:** see below.
+
+### Sending photos to Immich
+
+Admins add an Immich target in Settings, Export targets (server address and an API key). Immich 3 and 4 are supported. Create the key in Immich (Account Settings, API Keys) with the permissions `asset.upload`, `album.read`, `album.create` and `albumAsset.create`; "Test connection" lists what is missing. Photos belong to the Immich user who owns the key.
 
 - Photos are filed into the Immich album named like the Umseitig album (an own album of that name is reused). Photos without an album are not added to any Immich album.
-- A photo Immich already has (same file) is not uploaded again. If somebody moved that photo to Immich's trash, Immich would still answer an upload with that trashed photo, so Umseitig reports it as failed (`immich_in_trash`): restore it in Immich, or delete it there for good, then retry it on the export page.
+- A photo Immich already has (same file) is not uploaded again. If somebody moved that photo to Immich's trash, Immich would still answer an upload with that trashed photo, so Umseitig reports it as failed (`immich_in_trash`): restore it in Immich, or delete it there for good, then retry it on the Exports page.
 - Immich shows places from the GPS position (its own reverse geocoding); the place name written into the file is not used by Immich.
 - An HTTPS address with a certificate from your own CA fails with `immich_tls_failed`. Mount the CA file into the container (for example `./ca.pem:/ca.pem:ro` under `volumes:` in `compose.yaml`) and set `SSL_CERT_FILE=/ca.pem` in `.env`. That replaces the built-in list of CAs for all outgoing HTTPS connections of Umseitig.
 
