@@ -5,7 +5,7 @@ from enum import IntEnum
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Engine, and_, delete, not_, or_, select, update
+from sqlalchemy import ColumnElement, Engine, and_, delete, not_, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from umseitig.models import Job
@@ -29,6 +29,8 @@ KEEP_FINISHED = timedelta(days=7)
 # model jobs run on a loop of their own, so a slow or offline model never holds up imports,
 # previews or exports
 AI_TYPES = ("ai.*",)
+# the payload key naming the reader slot a model job needs, see `claim`
+READER_KEY = "reader"
 
 
 @dataclass(frozen=True)
@@ -74,13 +76,23 @@ def enqueue(
     return job.id
 
 
-def _type_in(patterns: Sequence[str]) -> ColumnElement[bool]:
-    return or_(
-        *(
-            Job.type.startswith(p[:-1], autoescape=True) if p.endswith("*") else Job.type == p
-            for p in patterns
-        )
-    )
+def _type_in(patterns: Sequence[str], engine: Engine) -> ColumnElement[bool]:
+    """A range on the type column, not LIKE: LIKE ignores case on SQLite and cannot use an index.
+
+    `ai.*` is `type >= 'ai.' AND type < 'ai/'`, `/` being the character after `.`. PostgreSQL
+    compares with the database's collation, which may skip punctuation, so it is forced to `C`.
+    """
+    column = Job.type.collate("C") if engine.dialect.name == "postgresql" else Job.type
+    wanted: list[ColumnElement[bool]] = []
+    for pattern in patterns:
+        if not pattern.endswith("*"):
+            wanted.append(column == pattern)
+        elif prefix := pattern[:-1]:
+            upper = prefix[:-1] + chr(ord(prefix[-1]) + 1)
+            wanted.append(and_(column >= prefix, column < upper))
+        else:
+            wanted.append(true())
+    return or_(*wanted)
 
 
 def claim(
@@ -93,25 +105,35 @@ def claim(
     skip_readers: Collection[str] = (),
 ) -> ClaimedJob | None:
     """Takes the next job. `types` and `exclude_types` list job types, a trailing `*` matching a
-    prefix; a job whose payload names one of `skip_readers` as its `reader` is left alone."""
+    prefix; a job whose payload names one of `skip_readers` as its `reader` is left alone.
+
+    When nothing matches, no write lock is taken: a read-only look comes first, so an idle loop
+    does not queue behind the writers on SQLite.
+    """
     wanted: list[ColumnElement[bool]] = []
     if types:
-        wanted.append(_type_in(types))
+        wanted.append(_type_in(types, engine))
     if exclude_types:
-        wanted.append(not_(_type_in(exclude_types)))
+        wanted.append(not_(_type_in(exclude_types, engine)))
     if skip_readers:
-        reader = Job.payload["reader"].as_string()
+        reader = Job.payload[READER_KEY].as_string()
         wanted.append(or_(reader.is_(None), reader.not_in(list(skip_readers))))
+    claimable = and_(
+        or_(
+            and_(Job.state == "queued", Job.run_after <= now),
+            and_(Job.state == "running", Job.lease_until < now),
+        ),
+        Job.attempts < MAX_ATTEMPTS,
+        *wanted,
+    )
+    # a job that ran out of attempts while leased is failed below, so it also wakes the claim
+    exhausted = and_(Job.state == "running", Job.lease_until < now, Job.attempts >= MAX_ATTEMPTS)
+    with engine.connect() as conn:
+        if conn.execute(select(Job.id).where(or_(claimable, exhausted)).limit(1)).first() is None:
+            return None
     pick = (
         select(Job.id)
-        .where(
-            or_(
-                and_(Job.state == "queued", Job.run_after <= now),
-                and_(Job.state == "running", Job.lease_until < now),
-            ),
-            Job.attempts < MAX_ATTEMPTS,
-            *wanted,
-        )
+        .where(claimable)
         .order_by(Job.priority, Job.run_after)
         .limit(1)
         # ignored by the SQLite compiler, where BEGIN IMMEDIATE serialises claims instead
@@ -124,7 +146,7 @@ def claim(
             conn.exec_driver_sql("BEGIN IMMEDIATE")
         conn.execute(
             update(Job)
-            .where(Job.state == "running", Job.lease_until < now, Job.attempts >= MAX_ATTEMPTS)
+            .where(exhausted)
             .values(state="failed", error="lease expired", lease_until=None, updated_at=now)
         )
         row = conn.execute(

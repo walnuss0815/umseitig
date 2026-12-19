@@ -10,7 +10,7 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from umseitig.ai.readers import waiting_slots
+from umseitig.ai.readers import all_waiting, waiting_slots
 from umseitig.analysis import front as _front  # noqa: F401  (registers analysis.front)
 from umseitig.analysis import pairs as _pairs  # noqa: F401  (registers duplicates.search)
 from umseitig.analysis.schedule import schedule_search
@@ -187,6 +187,8 @@ def run_ai_worker(
 
     def pick(now: datetime) -> queue.ClaimedJob | None:
         with Session(engine) as db:
+            if all_waiting(db, now):
+                return None
             waiting = waiting_slots(db, now)
         return queue.claim(engine, name, now, types=queue.AI_TYPES, skip_readers=waiting)
 

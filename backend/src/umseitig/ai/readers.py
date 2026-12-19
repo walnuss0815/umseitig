@@ -42,3 +42,14 @@ def mark_reachable(db: Session, slot: str, now: datetime) -> None:
 def waiting_slots(db: Session, now: datetime) -> Collection[str]:
     """The readers whose jobs must not be claimed yet."""
     return set(db.scalars(select(AiReader.slot).where(AiReader.next_try_at > now)))
+
+
+def all_waiting(db: Session, now: datetime) -> bool:
+    """Whether readers are enabled and every one of them is waiting, so no model job can run."""
+    waiting = [
+        next_try_at is not None and next_try_at > now
+        for next_try_at in db.scalars(
+            select(AiReader.next_try_at).where(AiReader.enabled.is_(True))
+        )
+    ]
+    return bool(waiting) and all(waiting)

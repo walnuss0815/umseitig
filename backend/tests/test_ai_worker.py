@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -107,6 +107,94 @@ def test_claim_skips_the_jobs_of_a_waiting_reader(db: Session, engine: Engine) -
     assert taken is not None and taken.id == waiting
 
 
+def claimed_types(engine: Engine, **filters: Any) -> set[str]:
+    found = set()
+    while (job := claim(engine, "w", NOW, **filters)) is not None:
+        found.add(job.type)
+    return found
+
+
+ODD_TYPES = ("ai", "ai.", "ai.x", "ai.é", "ai/x", "ai-x", "AI.x", "aix", "a", "b.c", "")
+AI_ONES = {"ai.", "ai.x", "ai.é"}
+
+
+def test_the_range_filter_matches_exactly_the_prefix(db: Session, engine: Engine) -> None:
+    for name in ODD_TYPES:
+        add(db, name)
+    assert claimed_types(engine, types=AI_TYPES) == AI_ONES
+
+
+def test_the_range_exclusion_is_the_exact_complement(db: Session, engine: Engine) -> None:
+    for name in ODD_TYPES:
+        add(db, name)
+    assert claimed_types(engine, exclude_types=AI_TYPES) == set(ODD_TYPES) - AI_ONES
+
+
+@contextmanager
+def statements(engine: Engine) -> Iterator[list[str]]:
+    seen: list[str] = []
+
+    def record(_c: Any, _cur: Any, statement: str, *_: Any) -> None:
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield seen
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"types": AI_TYPES},
+        {"exclude_types": AI_TYPES},
+        {"types": AI_TYPES, "skip_readers": {"reader_1"}},
+    ],
+)
+def test_a_claim_that_finds_nothing_takes_no_write_lock(
+    db: Session, engine: Engine, filters: dict[str, Any]
+) -> None:
+    held = {"reader": "reader_1"}
+    if "exclude_types" in filters:  # only model jobs are queued, and the loop leaves them
+        db.add_all(Job(type="ai.read_back", payload={}, run_after=NOW) for _ in range(300))
+    elif "skip_readers" in filters:  # only jobs of the waiting reader are queued
+        db.add_all(Job(type="ai.read_back", payload=held, run_after=NOW) for _ in range(300))
+    else:  # only other jobs are queued
+        db.add_all(Job(type="test.echo", payload={}, run_after=NOW) for _ in range(300))
+    db.commit()
+    with statements(engine) as seen:
+        assert claim(engine, "w", NOW, **filters) is None
+    writes = [s for s in seen if s.lstrip().upper().startswith(("BEGIN IMMEDIATE", "UPDATE"))]
+    assert writes == []
+
+
+def test_a_claim_that_finds_nothing_does_not_wait_for_a_writer(
+    db: Session, engine: Engine, settings: Settings
+) -> None:
+    if engine.dialect.name != "sqlite":
+        pytest.skip("only SQLite has one write lock")
+    add(db, "test.echo")
+    with engine.connect() as writer:
+        writer.exec_driver_sql("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        assert claim(engine, "w", NOW, types=AI_TYPES) is None
+        assert time.monotonic() - started < 2
+        writer.rollback()
+
+
+def test_an_expired_job_out_of_attempts_is_still_failed_on_an_idle_claim(
+    db: Session, engine: Engine
+) -> None:
+    job_id = add(db, "test.echo")
+    now = NOW
+    for _ in range(queue.MAX_ATTEMPTS):
+        assert claim(engine, "w", now) is not None
+        now += queue.LEASE + MINUTE
+    assert claim(engine, "w", now, types=AI_TYPES) is None
+    assert (load(db, job_id).state, load(db, job_id).error) == ("failed", "lease expired")
+
+
 # --- reader backoff --------------------------------------------------------------------------
 
 
@@ -149,6 +237,20 @@ def test_waiting_slots_lists_readers_with_a_future_retry_time(db: Session) -> No
     db.commit()
     assert readers.waiting_slots(db, NOW + MINUTE - timedelta(seconds=1)) == {"reader_1"}
     assert readers.waiting_slots(db, NOW + MINUTE) == set()
+
+
+def test_all_waiting_means_every_enabled_reader_waits(db: Session) -> None:
+    assert readers.all_waiting(db, NOW) is False  # nothing configured: nothing to wait for
+    add_reader(db)
+    add_reader(db, "reader_2", enabled=False)
+    assert readers.all_waiting(db, NOW) is False
+    readers.mark_unreachable(db, "reader_1", NOW, "down")
+    db.commit()
+    assert readers.all_waiting(db, NOW) is True  # the disabled one does not count
+    assert readers.all_waiting(db, NOW + MINUTE) is False
+    db.execute(update(AiReader).where(AiReader.slot == "reader_2").values(enabled=True))
+    db.commit()
+    assert readers.all_waiting(db, NOW) is False
 
 
 def test_a_reachable_reader_is_forgiven(db: Session) -> None:
@@ -259,6 +361,31 @@ def test_the_ai_loop_waits_for_an_unreachable_reader(settings: Settings, db: Ses
         readers.mark_reachable(db, "reader_1", datetime.now(UTC))
         db.commit()
         wait_for("the held job", lambda: load(db, held).state == "done")
+
+
+def test_the_ai_loop_does_not_look_for_jobs_while_every_reader_waits(
+    settings: Settings, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_reader(db)
+    add_reader(db, "reader_2", enabled=False)
+    readers.mark_unreachable(db, "reader_1", datetime.now(UTC), "down")
+    db.commit()
+    job_id = add(db, "ai.test_echo", {"reader": "reader_1"})
+    real: Any = queue.claim
+    calls: list[int] = []
+
+    def spy(*args: Any, **kwargs: Any) -> queue.ClaimedJob | None:
+        calls.append(1)
+        return real(*args, **kwargs)  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(queue, "claim", spy)
+    with running(settings, worker.run_ai_worker):
+        time.sleep(0.5)
+        assert calls == []
+        readers.mark_reachable(db, "reader_1", datetime.now(UTC))
+        db.commit()
+        wait_for("the job", lambda: load(db, job_id).state == "done")
+    assert calls
 
 
 def test_the_ai_loop_survives_a_locked_database_when_finishing(
