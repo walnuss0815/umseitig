@@ -295,17 +295,24 @@ def order_undo(
     """
     start = datetime.min.replace(tzinfo=UTC)
     ordered = sorted(merges.items(), key=lambda m: (m[1].merged_at or start, m[0]), reverse=True)
+    keepers = {keeper_of(pair) for _, pair in ordered}
+    merged = db.scalars(
+        select(DuplicatePair).where(
+            DuplicatePair.state == "merged",
+            or_(DuplicatePair.photo_a.in_(keepers), DuplicatePair.photo_b.in_(keepers)),
+        )
+    ).all()
     blocking: set[uuid.UUID] = set()
     for _, pair in ordered:
         keeper = keeper_of(pair)
-        later = db.scalars(
-            select(DuplicatePair).where(
-                DuplicatePair.state == "merged",
-                DuplicatePair.merged_at > pair.merged_at,
-                or_(DuplicatePair.photo_a == keeper, DuplicatePair.photo_b == keeper),
-            )
-        )
-        blocking |= {_loser_of(p) for p in later} - set(requested)
+        blocking |= {
+            _loser_of(p)
+            for p in merged
+            if keeper in (p.photo_a, p.photo_b)
+            and p.merged_at is not None
+            and pair.merged_at is not None
+            and p.merged_at > pair.merged_at
+        } - set(requested)
     return ordered, sorted(blocking)
 
 

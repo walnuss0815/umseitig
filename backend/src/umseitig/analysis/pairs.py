@@ -38,11 +38,15 @@ class Candidate:
 
 def delete_pairs(db: Session, photo_ids: Collection[UUID]) -> None:
     ids = list(photo_ids)
+    affected = or_(DuplicatePair.photo_a.in_(ids), DuplicatePair.photo_b.in_(ids))
+    # locked in key order first, as every other writer of pair rows does, so none can deadlock
     db.execute(
-        delete(DuplicatePair).where(
-            or_(DuplicatePair.photo_a.in_(ids), DuplicatePair.photo_b.in_(ids))
-        )
-    )
+        select(DuplicatePair.photo_a)
+        .where(affected)
+        .order_by(DuplicatePair.photo_a, DuplicatePair.photo_b)
+        .with_for_update()
+    ).all()
+    db.execute(delete(DuplicatePair).where(affected))
 
 
 def clear_side_references(db: Session, side_ids: Collection[UUID]) -> None:

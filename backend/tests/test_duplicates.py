@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from tests.test_photos_api import day, seed
 from tests.test_trash import first_lock
-from umseitig.analysis.pairs import Candidate, store
+from umseitig.analysis.pairs import Candidate, delete_pairs, store
 from umseitig.library import duplicates as library_duplicates
 from umseitig.library import photos as library_photos
 from umseitig.library.history import TEXT_FIELDS, field_value
@@ -1159,3 +1159,62 @@ def test_the_search_updates_pairs_in_key_order(db: Session, engine: Any) -> None
     reads = [s for s in seen if "FROM duplicate_pair" in s and "duplicate_pair.state" in s]
     assert reads
     assert all("ORDER BY duplicate_pair.photo_a, duplicate_pair.photo_b" in s for s in reads)
+
+
+# --- fix round 2 -----------------------------------------------------------------------------
+
+
+def test_deleting_pairs_locks_them_in_key_order_first(db: Session, engine: Any) -> None:
+    photos = [seed(db) for _ in range(3)]
+    pair_of(db, photos[0], photos[1])
+    pair_of(db, photos[1], photos[2])
+    pair_of(db, photos[0], photos[2])
+    seen: list[str] = []
+
+    def listener(_c: object, _cur: object, statement: str, *_a: object) -> None:
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        delete_pairs(db, [photos[1].id])
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+
+    read = next(
+        i
+        for i, s in enumerate(seen)
+        if "FROM duplicate_pair" in s
+        and s.lstrip().startswith("SELECT")
+        and "ORDER BY duplicate_pair.photo_a, duplicate_pair.photo_b" in s
+    )
+    gone = next(i for i, s in enumerate(seen) if "DELETE FROM duplicate_pair" in s)
+    assert read < gone
+    if engine.dialect.name == "postgresql":
+        assert seen[read].rstrip().endswith("FOR UPDATE")
+    assert len(db.scalars(select(DuplicatePair)).all()) == 1
+
+
+def test_the_order_of_undos_reads_the_later_pairs_once(
+    api: TestClient, db: Session, engine: Any
+) -> None:
+    keep, l1, l2, _ = chain(db, api)
+    third = seed(db, back=True)
+    pair_of(db, keep, third)
+    assert merge(api, db, keep, third, {"back": "keep"}).status_code == 200
+    losers = list(db.scalars(select(Photo).where(Photo.id.in_([l1.id, l2.id, third.id]))))
+    merges = library_duplicates.merged_into(db, losers)
+    seen: list[str] = []
+
+    def listener(_c: object, _cur: object, statement: str, *_a: object) -> None:
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        ordered, waiting = library_duplicates.order_undo(db, merges, {p.id for p in losers})
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+
+    stamps = {i: p.merged_at for i, p in merges.items()}
+    assert [i for i, _ in ordered] == sorted(stamps, key=lambda i: stamps[i], reverse=True)  # type: ignore[arg-type,return-value]
+    assert waiting == []
+    assert len([s for s in seen if "FROM duplicate_pair" in s]) == 1
