@@ -1,0 +1,499 @@
+<script lang="ts">
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
+	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import DownloadIcon from '@lucide/svelte/icons/download';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import { toast } from 'svelte-sonner';
+	import { untrack } from 'svelte';
+	import {
+		api,
+		type AlbumOut,
+		type PhotoOut,
+		type SideEditOut,
+		type TagOut,
+		type UserOut
+	} from '#lib/api/client.js';
+	import ConfirmDialog from '#lib/components/import/ConfirmDialog.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { errorText } from '#lib/errors.js';
+	import { m } from '#lib/paraglide/messages.js';
+	import {
+		changedFields,
+		conflicts,
+		fromPhoto,
+		placeProblem,
+		rebase,
+		toPatch,
+		type Field,
+		type PhotoForm
+	} from '#lib/photo/form.js';
+	import type { Neighbours } from '#lib/photo/neighbours.js';
+	import ConflictDialog, { type Row } from './ConflictDialog.svelte';
+	import DateField from './DateField.svelte';
+	import HistoryPanel from './HistoryPanel.svelte';
+	import SideCard from './SideCard.svelte';
+	import TagInput from './TagInput.svelte';
+
+	let {
+		initial,
+		user,
+		albums,
+		tags,
+		neighbours,
+		query
+	}: {
+		initial: PhotoOut;
+		user: UserOut;
+		albums: AlbumOut[];
+		tags: TagOut[];
+		neighbours: Promise<Neighbours | null>;
+		// the grid filters, with the leading "?", to keep them on the links to other photos
+		query: string;
+	} = $props();
+
+	// The page keys this component by photo, so the start value is all it ever needs.
+	let photo = $state<PhotoOut>(untrack(() => initial));
+	let base = $state<PhotoForm>(fromPhoto(untrack(() => initial)));
+	let form = $state<PhotoForm>(fromPhoto(untrack(() => initial)));
+
+	const isEditor = $derived(user.role === 'admin' || user.role === 'editor');
+	const canEdit = $derived(isEditor && photo.deleted_at === null);
+
+	let saving = $state(false);
+	let showBack = $state(false);
+	let dateRejected = $state(false);
+	let conflict = $state<{ current: PhotoOut; rows: Field[] } | null>(null);
+	let trashing = $state(false);
+
+	const changed = $derived(changedFields(base, form));
+	const problem = $derived(placeProblem(form));
+	const albumNames = $derived(
+		new Map([...photo.albums, ...albums].map((album) => [album.id, album.name]))
+	);
+	// The date text is read against the album when there is only one.
+	const dateAlbum = $derived(form.albums.length === 1 ? form.albums[0] : null);
+
+	const labels: Record<Field, () => string> = {
+		own_description: () => m.photopage_field_own_description(),
+		back_text: () => m.photopage_field_back_text(),
+		back_names: () => m.photopage_field_back_names(),
+		caption: () => m.photopage_field_caption(),
+		date_text: () => m.photopage_field_date(),
+		place: () => m.photopage_field_place(),
+		tags: () => m.photopage_field_tags(),
+		albums: () => m.photopage_field_albums()
+	};
+
+	const rejections: Record<string, () => string> = {
+		invalid_date: () => m.error_invalid_date(),
+		future: () => m.error_future(),
+		unrecognised: () => m.error_unrecognised(),
+		album_not_found: () => m.error_album_not_found()
+	};
+
+	function failure(error: unknown, response: Response): string {
+		const detail = (error as { detail?: unknown } | undefined)?.detail;
+		if (response.status === 422 && typeof detail === 'string' && detail in rejections) {
+			return rejections[detail]();
+		}
+		return errorText(error, response);
+	}
+
+	// The saved photo moved on to `current`. What `from` was filled from and I did not touch follows
+	// it; what I changed since stays mine, so nothing typed is lost.
+	function follow(current: PhotoOut, from: PhotoForm = base) {
+		const next = fromPhoto(current);
+		form = rebase(from, form, next);
+		base = next;
+		photo = current;
+	}
+
+	async function reload() {
+		const { data } = await api.GET('/photos/{photo_id}', {
+			params: { path: { photo_id: photo.id } }
+		});
+		if (data) follow(data);
+	}
+
+	async function save(fields: Field[] = changed) {
+		if (saving || fields.length === 0) return;
+		saving = true;
+		const sent = $state.snapshot(form);
+		try {
+			const { data, error, response } = await api.PATCH('/photos/{photo_id}', {
+				params: { path: { photo_id: photo.id } },
+				body: toPatch(sent, fields, photo.version)
+			});
+			if (data) {
+				follow(data, sent);
+				toast.success(m.photopage_saved());
+			} else if (response.status === 409) {
+				const current = (error as { current?: PhotoOut } | undefined)?.current;
+				if (current) askWhich(current);
+				else await reload();
+			} else {
+				toast.error(failure(error, response));
+			}
+		} catch {
+			toast.error(m.error_unknown());
+		} finally {
+			saving = false;
+		}
+	}
+
+	function askWhich(current: PhotoOut) {
+		const rows = conflicts(base, form, fromPhoto(current));
+		if (rows.length > 0) {
+			conflict = { current, rows };
+			return;
+		}
+		// the other person saved the same values: there is nothing left to decide
+		follow(current);
+		toast.success(m.photopage_saved());
+	}
+
+	function keepMine() {
+		if (!conflict) return;
+		const { current } = conflict;
+		conflict = null;
+		follow(current); // my changes stay on top of what is saved now, and only they differ
+		void save();
+	}
+
+	function takeTheirs() {
+		if (!conflict) return;
+		const next = fromPhoto(conflict.current);
+		photo = conflict.current;
+		base = next;
+		form = fromPhoto(conflict.current);
+		conflict = null;
+	}
+
+	function shown(field: Field, from: PhotoForm): string {
+		const none = m.photopage_none();
+		switch (field) {
+			case 'place': {
+				const coordinates =
+					from.latitude && from.longitude ? `${from.latitude}, ${from.longitude}` : '';
+				return [from.place_name.trim(), coordinates].filter(Boolean).join(' · ') || none;
+			}
+			case 'tags':
+				return from.tags.join(', ') || none;
+			case 'albums':
+				return from.albums.map((id) => albumNames.get(id) ?? id).join(', ') || none;
+			default:
+				return from[field].trim() || none;
+		}
+	}
+
+	const conflictRows = $derived.by<Row[] | null>(() => {
+		if (!conflict) return null;
+		const theirs = fromPhoto(conflict.current);
+		return conflict.rows.map((field) => ({
+			field,
+			label: labels[field](),
+			mine: shown(field, form),
+			theirs: shown(field, theirs)
+		}));
+	});
+
+	// A side was changed: the photo has a new version and the side a new edit version.
+	function sideEdited(kind: 'front' | 'back', out: SideEditOut) {
+		const side = photo[kind];
+		if (!side) return;
+		photo = {
+			...photo,
+			version: out.photo_version,
+			[kind]: {
+				...side,
+				rotation: out.rotation,
+				crop: out.crop,
+				crop_origin: out.crop_origin,
+				edit_version: out.edit_version
+			}
+		};
+	}
+
+	async function sideStale() {
+		toast.error(m.error_version_conflict_side());
+		await reload();
+	}
+
+	async function trash() {
+		trashing = false;
+		try {
+			const { error, response } = await api.POST('/photos/bulk', {
+				body: { items: [{ photo_id: photo.id, version: photo.version }], set: { trash: true } }
+			});
+			if (response.ok) {
+				toast.success(m.photopage_trashed());
+				// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() plus the grid filters
+				await goto(keep(resolve('/')));
+			} else {
+				toast.error(errorText(error, response));
+				if (response.status === 409) await reload();
+			}
+		} catch {
+			toast.error(m.error_unknown());
+		}
+	}
+
+	const keep = (path: string) => path + query;
+</script>
+
+<div
+	class="mx-auto grid max-w-6xl gap-4 p-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
+	data-testid="photo-page"
+>
+	<header class="grid gap-2 lg:col-span-2">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<Button variant="link" class="px-0" href={keep(resolve('/'))}>{m.photos_title()}</Button>
+			{#await neighbours then near}
+				{#if near}
+					<nav class="flex gap-2" aria-label={m.photopage_neighbours()}>
+						{#if near.prev}
+							<Button
+								variant="outline"
+								href={keep(resolve('/photos/[id]', { id: near.prev }))}
+								data-testid="previous"
+							>
+								<ChevronLeftIcon aria-hidden="true" />
+								{m.photopage_previous()}
+							</Button>
+						{/if}
+						{#if near.next}
+							<Button
+								variant="outline"
+								href={keep(resolve('/photos/[id]', { id: near.next }))}
+								data-testid="next"
+							>
+								{m.photopage_next()}
+								<ChevronRightIcon aria-hidden="true" />
+							</Button>
+						{/if}
+					</nav>
+				{/if}
+			{/await}
+		</div>
+		<h1 class="text-xl font-semibold">{m.photopage_title()}</h1>
+		{#if photo.deleted_at}
+			<p role="status" class="rounded-lg border border-amber-500 p-3 text-sm">
+				{m.photopage_in_trash()}
+			</p>
+		{/if}
+		<div class="flex flex-wrap gap-2">
+			<Button
+				variant="outline"
+				href="/api/v1/photos/{photo.id}/download"
+				download
+				data-testid="download"
+			>
+				<DownloadIcon aria-hidden="true" />
+				{m.photopage_download()}
+			</Button>
+			{#if canEdit}
+				<Button variant="destructive" onclick={() => (trashing = true)}>
+					<Trash2Icon aria-hidden="true" />
+					{m.photopage_trash()}
+				</Button>
+			{/if}
+		</div>
+	</header>
+
+	<div class="grid content-start gap-4">
+		{#if photo.front}
+			<SideCard
+				kind="front"
+				side={photo.front}
+				photoVersion={photo.version}
+				{canEdit}
+				onedited={(out: SideEditOut) => sideEdited('front', out)}
+				onstale={sideStale}
+			/>
+		{/if}
+		{#if photo.back}
+			<div>
+				<Button
+					variant="outline"
+					aria-pressed={showBack}
+					data-testid="toggle-back"
+					onclick={() => (showBack = !showBack)}
+				>
+					{showBack ? m.photopage_hide_back() : m.photopage_show_back()}
+				</Button>
+			</div>
+			{#if showBack}
+				<SideCard
+					kind="back"
+					side={photo.back}
+					photoVersion={photo.version}
+					{canEdit}
+					onedited={(out: SideEditOut) => sideEdited('back', out)}
+					onstale={sideStale}
+				/>
+			{/if}
+		{:else}
+			<p class="text-sm text-muted-foreground">{m.session_back_missing()}</p>
+		{/if}
+	</div>
+
+	<div class="grid content-start gap-6">
+		<form
+			class="grid gap-4"
+			aria-labelledby="fields-title"
+			onsubmit={(event) => {
+				event.preventDefault();
+				void save();
+			}}
+		>
+			<h2 id="fields-title" class="text-lg font-semibold">{m.photopage_fields()}</h2>
+
+			<DateField
+				bind:value={form.date_text}
+				albumId={dateAlbum}
+				readonly={!canEdit}
+				bind:rejected={dateRejected}
+			/>
+
+			<div class="grid gap-2">
+				<Label for="own-description">{m.photopage_field_own_description()}</Label>
+				<Textarea id="own-description" bind:value={form.own_description} readonly={!canEdit} />
+			</div>
+			<div class="grid gap-2">
+				<Label for="back-text">{m.photopage_field_back_text()}</Label>
+				<Textarea id="back-text" bind:value={form.back_text} readonly={!canEdit} />
+			</div>
+			<div class="grid gap-2">
+				<Label for="back-names">{m.photopage_field_back_names()}</Label>
+				<Textarea
+					id="back-names"
+					bind:value={form.back_names}
+					readonly={!canEdit}
+					aria-describedby="back-names-hint"
+				/>
+				<p id="back-names-hint" class="text-sm text-muted-foreground">
+					{m.photopage_back_names_hint()}
+				</p>
+			</div>
+			<div class="grid gap-2">
+				<Label for="caption">{m.photopage_field_caption()}</Label>
+				<Textarea id="caption" bind:value={form.caption} readonly={!canEdit} />
+			</div>
+
+			<fieldset class="grid gap-2">
+				<legend class="mb-2 text-sm font-medium">{m.photopage_field_place()}</legend>
+				<div class="grid gap-2">
+					<Label for="place-name">{m.photopage_place_name()}</Label>
+					<Input id="place-name" bind:value={form.place_name} readonly={!canEdit} />
+				</div>
+				<div class="grid grid-cols-2 gap-2">
+					<div class="grid gap-2">
+						<Label for="latitude">{m.photopage_latitude()}</Label>
+						<Input
+							id="latitude"
+							inputmode="decimal"
+							bind:value={form.latitude}
+							readonly={!canEdit}
+							aria-invalid={problem !== null}
+							aria-describedby={problem ? 'place-problem' : undefined}
+						/>
+					</div>
+					<div class="grid gap-2">
+						<Label for="longitude">{m.photopage_longitude()}</Label>
+						<Input
+							id="longitude"
+							inputmode="decimal"
+							bind:value={form.longitude}
+							readonly={!canEdit}
+							aria-invalid={problem !== null}
+							aria-describedby={problem ? 'place-problem' : undefined}
+						/>
+					</div>
+				</div>
+				{#if problem}
+					<p id="place-problem" class="text-sm text-destructive">
+						{problem === 'both' ? m.photopage_place_both() : m.photopage_place_range()}
+					</p>
+				{/if}
+			</fieldset>
+
+			<TagInput
+				bind:tags={form.tags}
+				known={tags.map((tag) => tag.name)}
+				label={m.photopage_field_tags()}
+				readonly={!canEdit}
+			/>
+
+			<fieldset class="grid gap-1">
+				<legend class="mb-1 text-sm font-medium">{m.photopage_field_albums()}</legend>
+				{#if canEdit}
+					{#each albums as album (album.id)}
+						<label class="flex min-h-11 items-center gap-2 text-sm md:min-h-8">
+							<input
+								type="checkbox"
+								class="size-5 shrink-0"
+								value={album.id}
+								bind:group={form.albums}
+							/>
+							<span class="break-words">{album.name}</span>
+						</label>
+					{:else}
+						<p class="text-sm text-muted-foreground">{m.photopage_albums_none()}</p>
+					{/each}
+				{:else}
+					<p class="text-sm">
+						{photo.albums.map((album) => album.name).join(', ') || m.photopage_none()}
+					</p>
+				{/if}
+			</fieldset>
+
+			{#if canEdit}
+				<div class="flex flex-wrap items-center gap-3">
+					<Button
+						type="submit"
+						disabled={saving || changed.length === 0 || problem !== null || dateRejected}
+						data-testid="save"
+					>
+						{m.photopage_save()}
+					</Button>
+					{#if changed.length > 0}
+						<p class="text-sm text-muted-foreground" role="status">{m.photopage_unsaved()}</p>
+					{/if}
+				</div>
+			{/if}
+		</form>
+
+		{#if isEditor}
+			<HistoryPanel
+				photoId={photo.id}
+				version={photo.version}
+				albums={albumNames}
+				onphoto={(updated: PhotoOut) => follow(updated)}
+				onreload={reload}
+			/>
+		{/if}
+	</div>
+</div>
+
+<ConflictDialog
+	rows={conflictRows}
+	busy={saving}
+	onkeep={keepMine}
+	ontake={takeTheirs}
+	oncancel={() => (conflict = null)}
+/>
+
+<ConfirmDialog
+	open={trashing}
+	title={m.photopage_trash_title()}
+	description={m.photopage_trash_text()}
+	confirm={m.photopage_trash()}
+	destructive
+	onconfirm={trash}
+	oncancel={() => (trashing = false)}
+/>

@@ -1,0 +1,532 @@
+import { readFileSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import {
+	expect,
+	test,
+	type APIRequestContext,
+	type Browser,
+	type Locator,
+	type Page,
+	type TestInfo
+} from '@playwright/test';
+
+type Messages = Record<string, string>;
+
+const load = (locale: string) =>
+	JSON.parse(readFileSync(`messages/${locale}.json`, 'utf8')) as Messages;
+const messages = { en: load('en'), de: load('de') };
+
+const PASSWORD = 'correct-horse-battery';
+const HEADERS = { 'X-Umseitig': '1' };
+const ALBUM = 'Photo page';
+const NAV_ALBUM = 'Photo neighbours';
+const MIME: Record<string, string> = {
+	'.jpg': 'image/jpeg',
+	'.png': 'image/png',
+	'.tif': 'image/tiff'
+};
+
+const scan = (file: string, as: string) => ({
+	name: as,
+	mimeType: MIME[extname(file)],
+	buffer: readFileSync(join(process.env.SCANS_DIR ?? '', file))
+});
+
+test.describe.configure({ mode: 'serial' });
+test.setTimeout(120_000);
+
+let page: Page;
+let m: Messages;
+// a photo with a back, and the three photos of the neighbour album in grid order
+let withBack = '';
+let albumId = '';
+let navAlbumId = '';
+let nav: string[] = [];
+
+async function signIn(request: APIRequestContext, username: string) {
+	const response = await request.post('/api/v1/auth/login', {
+		headers: HEADERS,
+		data: { username, password: PASSWORD }
+	});
+	expect(response.ok()).toBe(true);
+}
+
+async function signedIn(browser: Browser, testInfo: TestInfo, username: string) {
+	const { baseURL, locale } = testInfo.project.use;
+	const context = await browser.newContext({ baseURL, locale });
+	await signIn(context.request, username);
+	return context.newPage();
+}
+
+async function upload(album: string, mode: string, files: ReturnType<typeof scan>[]) {
+	await page.goto('/import/upload');
+	await page.getByLabel(m.import_album_name, { exact: true }).fill(album);
+	await page.getByLabel(m.import_mode, { exact: true }).click();
+	await page.getByRole('option', { name: mode, exact: true }).click();
+	await page.locator('input[type=file]').setInputFiles(files);
+	await page.getByRole('button', { name: m.upload_submit }).click();
+	await expect(page).toHaveURL(/\/import\/sessions\/[0-9a-f-]+$/, { timeout: 20_000 });
+}
+
+async function albumIdOf(name: string) {
+	const albums = (await (await page.request.get('/api/v1/albums')).json()) as {
+		id: string;
+		name: string;
+	}[];
+	return albums.find((album) => album.name === name)!.id;
+}
+
+async function photosOf(album: string) {
+	const list = (await (await page.request.get(`/api/v1/photos?album_id=${album}`)).json()) as {
+		items: { id: string }[];
+	};
+	return list.items.map((item) => item.id);
+}
+
+type PhotoJson = {
+	version: number;
+	caption: string | null;
+	date_text: string | null;
+	date_value: string | null;
+	back: unknown;
+	tags: { name: string }[];
+	albums: { name: string }[];
+};
+
+const photoJson = async (request: APIRequestContext, id: string) =>
+	(await (await request.get(`/api/v1/photos/${id}`)).json()) as PhotoJson;
+
+const heading = (p: Page) => p.getByRole('heading', { name: m.photopage_title, level: 1 });
+const field = (p: Page, label: string) => p.getByLabel(label, { exact: true });
+const save = (p: Page) => p.getByTestId('save');
+const saved = (p: Page) => p.getByText(m.photopage_saved, { exact: true });
+
+async function open(p: Page, id: string, query = '') {
+	await p.goto(`/photos/${id}${query}`);
+	await expect(heading(p)).toBeVisible();
+}
+
+// The preview on screen: its version and the size of the picture.
+const shown = (img: Locator) =>
+	img.evaluate((el: HTMLImageElement) => ({
+		version: Number(el.dataset.version),
+		width: el.naturalWidth,
+		height: el.naturalHeight
+	}));
+
+// Waits until the preview shows `version` and the picture is loaded.
+async function previewAt(img: Locator, version: number) {
+	await expect(img).toHaveAttribute('data-version', String(version), { timeout: 30_000 });
+	await expect.poll(async () => (await shown(img)).width, { timeout: 15_000 }).toBeGreaterThan(0);
+	return shown(img);
+}
+
+test.beforeAll(async ({ browser }, testInfo) => {
+	const { baseURL, locale } = testInfo.project.use;
+	m = messages[testInfo.project.name === 'de' ? 'de' : 'en'];
+	const context = await browser.newContext({ baseURL, locale });
+	const setup = await context.request.get('/api/v1/setup');
+	if (((await setup.json()) as { needed: boolean }).needed) {
+		const created = await context.request.post('/api/v1/setup', {
+			headers: HEADERS,
+			data: {
+				username: 'admin',
+				display_name: 'Admin',
+				language: testInfo.project.name,
+				password: PASSWORD
+			}
+		});
+		expect(created.status()).toBe(201);
+	}
+	await signIn(context.request, 'admin');
+	for (const [username, role] of [['photoviewer', 'viewer']]) {
+		await context.request.post('/api/v1/users', {
+			headers: HEADERS,
+			data: {
+				username,
+				display_name: username,
+				role,
+				language: testInfo.project.name,
+				password: PASSWORD
+			}
+		});
+	}
+	page = await context.newPage();
+});
+
+test.afterAll(async () => {
+	await page.context().close();
+});
+
+test('photos arrive through an import', async () => {
+	await upload(ALBUM, m.import_mode_scan_order, [
+		scan('front-0.jpg', 'p1.jpg'),
+		scan('back-0.jpg', 'p2.jpg')
+	]);
+	albumId = await albumIdOf(ALBUM);
+	await expect.poll(async () => (await photosOf(albumId)).length, { timeout: 20_000 }).toBe(1);
+	withBack = (await photosOf(albumId))[0];
+	expect((await photoJson(page.request, withBack)).back).not.toBeNull();
+
+	await upload(NAV_ALBUM, m.import_mode_fronts_only, [
+		scan('front-0.jpg', 'n1.jpg'),
+		scan('front-1.png', 'n2.png'),
+		scan('front-2.tif', 'n3.tif')
+	]);
+	navAlbumId = await albumIdOf(NAV_ALBUM);
+	await expect.poll(async () => (await photosOf(navAlbumId)).length, { timeout: 20_000 }).toBe(3);
+	nav = await photosOf(navAlbumId);
+});
+
+test('an unknown photo is not found', async () => {
+	await page.goto('/photos/00000000-0000-4000-8000-000000000000');
+	await expect(page.getByRole('heading', { name: '404' })).toBeVisible();
+});
+
+test('fields are edited, interpreted and saved', async () => {
+	await open(page, withBack);
+	await expect(save(page)).toBeDisabled();
+
+	// the date is read while typing
+	const date = field(page, m.photopage_field_date);
+	const hint = page.getByTestId('date-hint');
+	await date.fill('Sommer 74');
+	await expect(hint).toContainText('Sommer 74 → ');
+	await expect(hint).toContainText(m.photopage_date_understood_approximate.split('{date}')[1]);
+	await date.fill('31.2.74');
+	await expect(hint).toHaveText(m.error_invalid_date);
+	await expect(save(page)).toBeDisabled();
+	await date.fill('Sommer 74');
+	await expect(hint).toContainText('Sommer 74 → ');
+
+	await field(page, m.photopage_field_own_description).fill('Oma am See');
+	await field(page, m.photopage_field_back_text).fill('Garmisch, Sommer 74');
+	await field(page, m.photopage_field_back_names).fill('Oma\nOpa');
+	await field(page, m.photopage_field_caption).fill('Two people at a lake');
+	await field(page, m.photopage_place_name).fill('Eibsee');
+	await field(page, m.photopage_latitude).fill('47,57');
+	await expect(page.getByText(m.photopage_place_both)).toBeVisible();
+	await expect(save(page)).toBeDisabled();
+	await field(page, m.photopage_longitude).fill('10.99');
+	await expect(page.getByText(m.photopage_place_both)).toHaveCount(0);
+
+	const tags = page.getByRole('combobox', { name: m.photopage_field_tags, exact: true });
+	await tags.fill('Family');
+	await page
+		.getByRole('option', { name: m.photopage_tag_create.replace('{name}', 'Family') })
+		.click();
+	await tags.fill('Lake');
+	await tags.press('Enter');
+	await expect(
+		page.getByRole('list', { name: m.photopage_field_tags }).getByRole('listitem')
+	).toHaveCount(2);
+
+	await page.getByRole('checkbox', { name: ALBUM, exact: true }).check();
+	await expect(page.getByText(m.photopage_unsaved)).toBeVisible();
+
+	await save(page).click();
+	await expect(saved(page)).toBeVisible();
+	await expect(save(page)).toBeDisabled();
+
+	const photo = await photoJson(page.request, withBack);
+	expect(photo).toMatchObject({
+		own_description: 'Oma am See',
+		back_text: 'Garmisch, Sommer 74',
+		back_names: 'Oma\nOpa',
+		caption: 'Two people at a lake',
+		place_name: 'Eibsee',
+		latitude: 47.57,
+		longitude: 10.99,
+		date_text: 'Sommer 74',
+		date_precision: 'season',
+		date_approximate: true
+	});
+	expect(photo.date_value).toMatch(/^1974-06-01/);
+	expect(photo.tags.map((tag: { name: string }) => tag.name).sort()).toEqual(['Family', 'Lake']);
+	expect(photo.albums.map((album: { name: string }) => album.name)).toEqual([ALBUM]);
+
+	await page.reload();
+	await expect(heading(page)).toBeVisible();
+	await expect(date).toHaveValue('Sommer 74');
+	await expect(field(page, m.photopage_field_back_names)).toHaveValue('Oma\nOpa');
+	await expect(field(page, m.photopage_latitude)).toHaveValue('47.57');
+	await expect(page.getByRole('list', { name: m.photopage_field_tags })).toContainText('Family');
+});
+
+test('a year-less date is offered with the year of the album', async () => {
+	const album = (await (await page.request.get(`/api/v1/albums/${albumId}`)).json()) as {
+		version: number;
+	};
+	const patched = await page.request.patch(`/api/v1/albums/${albumId}`, {
+		headers: HEADERS,
+		data: { period_text: '1974', version: album.version }
+	});
+	expect(patched.ok()).toBe(true);
+
+	await open(page, withBack);
+	const date = field(page, m.photopage_field_date);
+	await date.fill('13.5.');
+	await expect(page.getByTestId('date-hint')).toContainText(m.error_no_year);
+	await page.getByRole('button', { name: /13/ }).click();
+	await expect(date).toHaveValue('1974-05-13');
+	await expect(page.getByTestId('date-hint')).toContainText('1974-05-13 → ');
+	await save(page).click();
+	await expect(saved(page)).toBeVisible();
+	expect((await photoJson(page.request, withBack)).date_value).toMatch(/^1974-05-13/);
+});
+
+test('front and back are rotated and cropped separately', async () => {
+	await open(page, withBack);
+	await page.getByTestId('toggle-back').click();
+	const front = page.getByTestId('front-preview');
+	const back = page.getByTestId('back-preview');
+	const frontCard = page.getByTestId('front-card');
+	const backCard = page.getByTestId('back-card');
+
+	const front0 = await previewAt(front, 0);
+	const back0 = await previewAt(back, 0);
+	expect(front0.width).toBeLessThan(front0.height);
+
+	// the picture stays and says so until the new render is there
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	await page.route(/\/sides\/[0-9a-f-]+\/preview\/2048\?v=1$/, async (route) => {
+		await gate;
+		await route.continue();
+	});
+	await frontCard.getByRole('button', { name: m.photopage_rotate_right }).click();
+	await expect(page.getByTestId('front-preview-pending')).toBeVisible();
+	await expect(frontCard.getByTestId('front-state')).toHaveText(
+		m.photopage_rotation.replace('{degrees}', '90')
+	);
+	release();
+	const front1 = await previewAt(front, 1);
+	await page.unroute(/\/sides\/[0-9a-f-]+\/preview\/2048\?v=1$/);
+	await expect(page.getByTestId('front-preview-pending')).toHaveCount(0);
+	expect([front1.width, front1.height]).toEqual([front0.height, front0.width]);
+	expect((await shown(back)).version).toBe(0);
+
+	// a crop of the back with the keyboard: the left fifth goes
+	await backCard.getByRole('button', { name: m.photopage_crop }).click();
+	for (const corner of [0, 3]) {
+		const handle = page.getByTestId(`back-handle-${corner}`);
+		await expect(handle).toBeVisible({ timeout: 20_000 });
+		await handle.press('Shift+ArrowRight');
+		await handle.press('Shift+ArrowRight');
+	}
+	await expect(page.getByTestId('back-handle-0')).toHaveAttribute('style', /left: 20%/);
+	await backCard.getByRole('button', { name: m.photopage_crop_save }).click();
+	const back1 = await previewAt(back, 1);
+	expect(back1.width).toBeGreaterThan(back0.width * 0.75);
+	expect(back1.width).toBeLessThan(back0.width * 0.85);
+	expect(back1.height).toBe(back0.height);
+	expect((await shown(front)).version).toBe(1);
+
+	await backCard.getByRole('button', { name: m.photopage_rotate_right }).click();
+	const back2 = await previewAt(back, 2);
+	expect([back2.width, back2.height]).toEqual([back1.height, back1.width]);
+	expect((await shown(front)).version).toBe(1);
+
+	// the front turns back and gets a crop by dragging two corners
+	await frontCard.getByRole('button', { name: m.photopage_rotate_left }).click();
+	const front2 = await previewAt(front, 2);
+	expect([front2.width, front2.height]).toEqual([front0.width, front0.height]);
+
+	await frontCard.getByRole('button', { name: m.photopage_crop }).click();
+	const image = page.getByTestId('front-raw');
+	await expect(image).toBeVisible({ timeout: 20_000 });
+	// the mouse does not scroll: put the image where the sticky header does not cover a corner
+	await image.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	const box = (await image.boundingBox())!;
+	for (const [corner, y] of [
+		[1, 0.1],
+		[2, 0.9]
+	] as const) {
+		const handle = (await page.getByTestId(`front-handle-${corner}`).boundingBox())!;
+		await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * y, { steps: 5 });
+		await page.mouse.up();
+	}
+	await expect(page.getByTestId('front-handle-1')).toHaveAttribute('style', /left: 60%/);
+	await frontCard.getByRole('button', { name: m.photopage_crop_save }).click();
+	const front3 = await previewAt(front, 3);
+	expect(front3.width).toBeLessThan(front0.width * 0.8);
+	expect((await shown(back)).version).toBe(2);
+
+	// reset clears the crop again
+	await frontCard.getByRole('button', { name: m.photopage_crop }).click();
+	await expect(page.getByTestId('front-handle-1')).toHaveAttribute('style', /left: 60%/, {
+		timeout: 20_000
+	});
+	await frontCard.getByRole('button', { name: m.photopage_crop_reset }).click();
+	await expect(page.getByTestId('front-handle-1')).toHaveAttribute('style', /left: 100%/);
+	await frontCard.getByRole('button', { name: m.photopage_crop_save }).click();
+	const front4 = await previewAt(front, 4);
+	expect([front4.width, front4.height]).toEqual([front0.width, front0.height]);
+});
+
+test('a second browser gets the conflict dialog and nothing is lost', async ({
+	browser
+}, testInfo) => {
+	const other = await signedIn(browser, testInfo, 'admin');
+	await open(other, withBack);
+	await open(page, withBack);
+
+	await field(other, m.photopage_field_caption).fill('From B');
+	await field(other, m.photopage_field_own_description).fill('B description');
+	await save(other).click();
+	await expect(saved(other)).toBeVisible();
+
+	await field(page, m.photopage_field_caption).fill('From A');
+	await field(page, m.photopage_field_back_text).fill('A back text');
+	await save(page).click();
+	const dialog = page.getByRole('dialog', { name: m.photopage_conflict_title });
+	await expect(dialog).toBeVisible();
+	const caption = dialog.getByTestId('conflict-caption');
+	await expect(caption.getByTestId('conflict-mine')).toHaveText('From A');
+	await expect(caption.getByTestId('conflict-theirs')).toHaveText('From B');
+	await expect(dialog.getByTestId('conflict-back_text')).toBeVisible();
+	await expect(dialog.getByTestId('conflict-own_description')).toHaveCount(0);
+
+	await dialog.getByRole('button', { name: m.photopage_conflict_keep }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(saved(page)).toBeVisible();
+	await expect(field(page, m.photopage_field_own_description)).toHaveValue('B description');
+	const photo = await photoJson(page.request, withBack);
+	expect(photo).toMatchObject({
+		caption: 'From A',
+		back_text: 'A back text',
+		own_description: 'B description'
+	});
+
+	// the other way: theirs wins and my edit is dropped
+	await open(other, withBack);
+	await field(other, m.photopage_field_caption).fill('From B again');
+	await save(other).click();
+	await expect(saved(other)).toBeVisible();
+	await field(page, m.photopage_field_caption).fill('From A again');
+	await save(page).click();
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button', { name: m.photopage_conflict_take }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(field(page, m.photopage_field_caption)).toHaveValue('From B again');
+	await expect(save(page)).toBeDisabled();
+	expect((await photoJson(page.request, withBack)).caption).toBe('From B again');
+	await other.context().close();
+});
+
+test('undo restores a value, and a changed one cannot be undone', async () => {
+	await open(page, withBack);
+	const entries = page.getByTestId('history-entry');
+	const caption = field(page, m.photopage_field_caption);
+	await expect(caption).toHaveValue('From B again');
+
+	// the newest entry is the caption of the other browser
+	await entries.first().getByRole('button', { name: m.photopage_undo, exact: true }).click();
+	await expect(caption).toHaveValue('From A');
+	await expect(page.getByText(m.photopage_undone)).toBeVisible();
+	expect((await photoJson(page.request, withBack)).caption).toBe('From A');
+
+	// the first caption entry set a value that was replaced since
+	await entries
+		.filter({ hasText: m.photopage_field_caption })
+		.last()
+		.getByRole('button', { name: m.photopage_undo, exact: true })
+		.click();
+	await expect(page.getByText(m.error_changed_since)).toBeVisible();
+	await expect(caption).toHaveValue('From A');
+
+	// a bulk change from outside, undone from here as a batch
+	const before = await photoJson(page.request, withBack);
+	const bulk = await page.request.post('/api/v1/photos/bulk', {
+		headers: HEADERS,
+		data: { items: [{ photo_id: withBack, version: before.version }], set: { date_text: '1980' } }
+	});
+	expect(bulk.ok()).toBe(true);
+	await page.reload();
+	await expect(heading(page)).toBeVisible();
+	await expect(field(page, m.photopage_field_date)).toHaveValue('1980');
+	await entries.first().getByRole('button', { name: m.photopage_undo_batch }).click();
+	await expect(field(page, m.photopage_field_date)).toHaveValue('1974-05-13');
+	expect((await photoJson(page.request, withBack)).date_text).toBe('1974-05-13');
+});
+
+test('a viewer sees everything but cannot change it', async ({ browser }, testInfo) => {
+	const viewer = await signedIn(browser, testInfo, 'photoviewer');
+	await open(viewer, withBack);
+	await expect(field(viewer, m.photopage_field_caption)).toHaveValue('From A');
+	await expect(field(viewer, m.photopage_field_caption)).toHaveAttribute('readonly', '');
+	await expect(field(viewer, m.photopage_field_date)).toHaveValue('1974-05-13');
+	await expect(viewer.getByTestId('save')).toHaveCount(0);
+	await expect(viewer.getByRole('heading', { name: m.photopage_history })).toHaveCount(0);
+	await expect(viewer.getByRole('button', { name: m.photopage_trash })).toHaveCount(0);
+	await expect(viewer.getByRole('button', { name: m.photopage_rotate_right })).toHaveCount(0);
+	await expect(viewer.getByRole('button', { name: m.photopage_crop })).toHaveCount(0);
+	await expect(viewer.getByRole('combobox', { name: m.photopage_field_tags })).toHaveCount(0);
+	await expect(viewer.getByTestId('front-preview')).toBeVisible({ timeout: 30_000 });
+
+	const download = viewer.getByTestId('download');
+	await expect(download).toBeVisible();
+	await expect
+		.poll(async () => (await viewer.request.get(`/api/v1/photos/${withBack}/download`)).status(), {
+			timeout: 20_000
+		})
+		.toBe(200);
+
+	// the API says the same
+	const patch = await viewer.request.patch(`/api/v1/photos/${withBack}`, {
+		headers: HEADERS,
+		data: { version: 1, caption: 'x' }
+	});
+	expect(patch.status()).toBe(403);
+	await viewer.context().close();
+});
+
+test('previous and next follow the grid filters', async () => {
+	await open(page, nav[1], `?album_id=${navAlbumId}`);
+	const next = page.getByTestId('next');
+	const previous = page.getByTestId('previous');
+	await expect(next).toHaveAttribute('href', `/photos/${nav[2]}?album_id=${navAlbumId}`);
+	await expect(previous).toHaveAttribute('href', `/photos/${nav[0]}?album_id=${navAlbumId}`);
+	await next.click();
+	await expect(page).toHaveURL(new RegExp(`/photos/${nav[2]}\\?album_id=${navAlbumId}$`));
+	await expect(page.getByTestId('previous')).toBeVisible();
+	await expect(page.getByTestId('next')).toHaveCount(0);
+});
+
+test('a photo is moved to the trash after a confirmation', async () => {
+	await open(page, nav[2], `?album_id=${navAlbumId}`);
+	await page.getByRole('button', { name: m.photopage_trash, exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: m.photopage_trash_title });
+	await dialog.getByRole('button', { name: m.check_cancel }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await photosOf(navAlbumId)).toHaveLength(3);
+
+	await page.getByRole('button', { name: m.photopage_trash, exact: true }).click();
+	await dialog.getByRole('button', { name: m.photopage_trash, exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(`/\\?album_id=${navAlbumId}$`));
+	expect(await photosOf(navAlbumId)).toEqual(nav.slice(0, 2));
+});
+
+test('the page works on a phone', async () => {
+	await page.setViewportSize({ width: 360, height: 740 });
+	await open(page, withBack);
+	await page.getByTestId('toggle-back').click();
+	await expect(page.getByTestId('back-preview')).toBeVisible({ timeout: 30_000 });
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+	const root = page.getByTestId('photo-page');
+	for (const button of await root.getByRole('button').all()) {
+		if (!(await button.isVisible())) continue;
+		expect((await button.boundingBox())?.height, await button.innerText()).toBeGreaterThanOrEqual(
+			44
+		);
+	}
+	await page.getByTestId('back-card').getByRole('button', { name: m.photopage_crop }).click();
+	await expect(page.getByTestId('back-handle-0')).toBeVisible({ timeout: 20_000 });
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+	const handle = (await page.getByTestId('back-handle-0').boundingBox())!;
+	expect(handle.width).toBeGreaterThanOrEqual(44);
+	expect(handle.height).toBeGreaterThanOrEqual(44);
+	await page.setViewportSize({ width: 1280, height: 800 });
+});

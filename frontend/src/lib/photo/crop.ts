@@ -1,0 +1,71 @@
+export type Point = [number, number];
+// Four corners in 0..1 of the upright image, clockwise; the first is the top-left of the result.
+export type Corners = Point[];
+
+export const FULL: Corners = [
+	[0, 0],
+	[1, 0],
+	[1, 1],
+	[0, 1]
+];
+
+// Mirrors validate_quad in the backend (library/sides.py).
+const MIN_AREA = 0.01;
+
+export const copy = (corners: Corners): Corners => corners.map(([x, y]) => [x, y]);
+
+const round = (value: number) => Math.round(value * 10_000) / 10_000;
+const clamp = (value: number) => Math.min(1, Math.max(0, value));
+
+export function area(corners: Corners): number {
+	let sum = 0;
+	for (const [i, a] of corners.entries()) {
+		const b = corners[(i + 1) % corners.length];
+		sum += a[0] * b[1] - b[0] * a[1];
+	}
+	return Math.abs(sum) / 2;
+}
+
+// Convex, clockwise (on a screen, y points down) and not tiny.
+export function isValid(corners: Corners): boolean {
+	if (corners.length !== 4) return false;
+	if (corners.some((c) => c.some((v) => !(v >= 0 && v <= 1)))) return false;
+	for (let i = 0; i < 4; i++) {
+		const a = corners[i];
+		const b = corners[(i + 1) % 4];
+		const c = corners[(i + 2) % 4];
+		if ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) <= 0) return false;
+	}
+	return area(corners) > MIN_AREA;
+}
+
+// Moves one corner. A move that would break the shape is tried along x and along y alone, so a
+// corner slides along an edge it cannot cross; if nothing fits the corners stay as they are.
+export function moveCorner(corners: Corners, index: number, to: Point): Corners {
+	const target: Point = [round(clamp(to[0])), round(clamp(to[1]))];
+	const from = corners[index];
+	for (const point of [target, [target[0], from[1]], [from[0], target[1]]] as Point[]) {
+		const next = corners.map((c, i) => (i === index ? point : c));
+		if (isValid(next)) return next;
+	}
+	return corners;
+}
+
+export function nudgeCorner(corners: Corners, index: number, dx: number, dy: number): Corners {
+	const [x, y] = corners[index];
+	return moveCorner(corners, index, [x + dx, y + dy]);
+}
+
+// A pointer position on screen as a point of the image shown in `rect`.
+export function pointAt(clientX: number, clientY: number, rect: DOMRect): Point {
+	return [(clientX - rect.left) / rect.width, (clientY - rect.top) / rect.height];
+}
+
+export function sameCorners(a: Corners | null, b: Corners | null): boolean {
+	if (a === null || b === null) return a === b;
+	return a.every((c, i) => c[0] === b[i][0] && c[1] === b[i][1]);
+}
+
+// 1 % of the image, ten with shift.
+export const STEP = 0.01;
+export const BIG_STEP = 0.1;

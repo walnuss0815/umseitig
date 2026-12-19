@@ -1,0 +1,127 @@
+<script lang="ts">
+	import CropIcon from '@lucide/svelte/icons/crop';
+	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
+	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
+	import { toast } from 'svelte-sonner';
+	import { api, type PhotoSideOut, type SideEditOut } from '#lib/api/client.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { errorText } from '#lib/errors.js';
+	import { m } from '#lib/paraglide/messages.js';
+	import { FULL, copy, sameCorners, type Corners } from '#lib/photo/crop.js';
+	import CropEditor from './CropEditor.svelte';
+	import SideImage from './SideImage.svelte';
+
+	let {
+		kind,
+		side,
+		photoVersion,
+		canEdit,
+		onedited,
+		onstale
+	}: {
+		kind: 'front' | 'back';
+		side: PhotoSideOut;
+		photoVersion: number;
+		canEdit: boolean;
+		onedited: (out: SideEditOut) => void;
+		onstale: () => void;
+	} = $props();
+
+	const label = $derived(kind === 'front' ? m.photopage_front() : m.photopage_back());
+
+	let busy = $state(false);
+	let cropping = $state(false);
+	let draft = $state<Corners>(FULL);
+
+	// What would be saved: the full image means no crop.
+	const wanted = $derived(sameCorners(draft, FULL) ? null : draft);
+	const saved = $derived(side.crop as Corners | null);
+	const dirty = $derived(!sameCorners(wanted, saved));
+
+	type Rotation = 0 | 90 | 180 | 270;
+
+	// The generated type wants the rotation every time; sending the current one changes nothing.
+	async function send(change: { rotation?: Rotation; crop?: Corners | null }): Promise<boolean> {
+		busy = true;
+		try {
+			const { data, error, response } = await api.PATCH('/sides/{side_id}', {
+				params: { path: { side_id: side.id } },
+				body: {
+					rotation: change.rotation ?? (side.rotation as Rotation),
+					...('crop' in change ? { crop: change.crop } : {}),
+					version: photoVersion
+				}
+			});
+			if (data) {
+				onedited(data);
+				return true;
+			}
+			if (response.status === 409) onstale();
+			else toast.error(errorText(error, response));
+		} catch {
+			toast.error(m.error_unknown());
+		} finally {
+			busy = false;
+		}
+		return false;
+	}
+
+	const turn = (by: 90 | -90) => send({ rotation: ((side.rotation + by + 360) % 360) as Rotation });
+
+	function startCrop() {
+		draft = copy(saved ?? FULL);
+		cropping = true;
+	}
+
+	async function saveCrop() {
+		if (await send({ crop: wanted })) cropping = false;
+	}
+</script>
+
+<section class="grid gap-2" aria-label={label} data-testid="{kind}-card">
+	<div class="flex items-center justify-between gap-2">
+		<h2 class="text-lg font-semibold">{label}</h2>
+		<span class="text-sm text-muted-foreground" data-testid="{kind}-state">
+			{m.photopage_rotation({ degrees: side.rotation })}
+		</span>
+	</div>
+
+	{#if cropping}
+		<CropEditor sideId={side.id} bind:corners={draft} disabled={busy} testid={kind} />
+		<div class="flex flex-wrap gap-2">
+			<Button disabled={busy || !dirty} onclick={saveCrop}>{m.photopage_crop_save()}</Button>
+			<Button variant="outline" disabled={busy} onclick={() => (draft = copy(FULL))}>
+				{m.photopage_crop_reset()}
+			</Button>
+			<Button variant="outline" disabled={busy} onclick={() => (cropping = false)}>
+				{m.photopage_crop_cancel()}
+			</Button>
+		</div>
+	{:else}
+		<SideImage
+			sideId={side.id}
+			editVersion={side.edit_version}
+			alt={m.photopage_image({ side: label })}
+			testid="{kind}-preview"
+		/>
+		{#if canEdit}
+			<div class="flex flex-wrap gap-2">
+				<Button variant="outline" disabled={busy} onclick={() => turn(-90)}>
+					<RotateCcwIcon aria-hidden="true" />
+					{m.photopage_rotate_left()}
+					<span class="sr-only">{label}</span>
+				</Button>
+				<Button variant="outline" disabled={busy} onclick={() => turn(90)}>
+					<RotateCwIcon aria-hidden="true" />
+					{m.photopage_rotate_right()}
+					<span class="sr-only">{label}</span>
+				</Button>
+				<Button variant="outline" disabled={busy} onclick={startCrop}>
+					<CropIcon aria-hidden="true" />
+					{m.photopage_crop()}
+					<span class="sr-only">{label}</span>
+				</Button>
+			</div>
+		{/if}
+	{/if}
+</section>
