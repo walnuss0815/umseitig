@@ -42,8 +42,8 @@
 	aria-label={m.grid_list()}
 	class="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] sm:gap-3"
 >
-	{#each list.items as photo (photo.id)}
-		<PhotoTile {photo} query={link} {selection} order={cards} />
+	{#each list.items as photo, index (photo.id)}
+		<PhotoTile {photo} position={index + 1} query={link} {selection} order={cards} />
 	{/each}
 </ul>
 <div bind:this={sentinel} class="h-px"></div>

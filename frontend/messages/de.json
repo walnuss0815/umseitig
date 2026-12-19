@@ -59,6 +59,7 @@
 	"filter_crop_check": "Zuschnitt prüfen",
 	"filter_reset": "Filter zurücksetzen",
 	"select_all_loaded": "Alle geladenen Fotos auswählen ({count})",
+	"select_photo": "Foto {position} auswählen, {label}",
 	"bulk_date": "Datum setzen",
 	"bulk_place": "Ort setzen",
 	"bulk_tags": "Schlagwörter",

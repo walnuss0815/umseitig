@@ -59,6 +59,7 @@
 	"filter_crop_check": "Needs crop check",
 	"filter_reset": "Reset filters",
 	"select_all_loaded": "Select all loaded photos ({count})",
+	"select_photo": "Select photo {position}, {label}",
 	"bulk_date": "Set date",
 	"bulk_place": "Set place",
 	"bulk_tags": "Tags",

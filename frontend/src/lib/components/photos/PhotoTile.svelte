@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import ImageOffIcon from '@lucide/svelte/icons/image-off';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
@@ -7,15 +8,19 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { formatDate } from '#lib/photos/dates.js';
 	import { photoCard } from '#lib/photos/list.svelte.js';
+	import { waitForPreview } from '#lib/previewPending.js';
 	import { pageKey, type Selectable, type Selection } from '#lib/selection.svelte.js';
 
 	let {
 		photo,
+		position,
 		query,
 		selection,
 		order
 	}: {
 		photo: PhotoItem;
+		// 1-based place in the grid, so a checkbox can say which photo it is
+		position: number;
 		// the filters as a URL query, handed on to the photo page for its previous/next
 		query: string;
 		selection: Selection<PhotoRef> | null;
@@ -28,9 +33,22 @@
 			: null
 	);
 	const label = $derived(date ?? photo.date_text ?? m.grid_undated());
-	const src = $derived(
+	const preview = $derived(
 		`/api/v1/sides/${photo.front_side_id}/preview/400?v=${photo.front_edit_version}`
 	);
+	// A new edit version (a rotation) is rendered a moment later; until then the server sends the
+	// old picture, so the tile asks again and then loads the new one under a URL of its own.
+	let renders = $state(0);
+	const src = $derived(renders ? `${preview}&r=${renders}` : preview);
+	let seen = untrack(() => preview);
+	$effect(() => {
+		const url = preview;
+		if (url === seen) return;
+		seen = url;
+		const abort = new AbortController();
+		void waitForPreview(url, abort.signal).then((ready) => ready && renders++);
+		return () => abort.abort();
+	});
 	// The preview may not be rendered yet (404); `failed` is per URL so a new version gets a try.
 	let failedSrc = $state<string | null>(null);
 	const card = $derived(photoCard(photo));
@@ -45,7 +63,7 @@
 </script>
 
 <li
-	class="relative [contain-intrinsic-size:auto_13rem] [content-visibility:auto]"
+	class="relative [contain-intrinsic-size:auto_11.25rem] [content-visibility:auto]"
 	data-testid="photo-tile"
 >
 	<a
@@ -89,7 +107,7 @@
 	</a>
 	{#if selection}
 		<div class="absolute top-0 left-0 rounded-br-lg bg-background/80 pl-2">
-			<SelectBox {selection} {card} {order} label={m.select_file({ file: label })} compact />
+			<SelectBox {selection} {card} {order} label={m.select_photo({ position, label })} compact />
 		</div>
 	{/if}
 </li>
