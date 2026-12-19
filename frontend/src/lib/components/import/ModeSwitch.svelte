@@ -6,7 +6,7 @@
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { errorText } from '#lib/errors.js';
-	import type { PairingMode } from '#lib/import/pairingMode.js';
+	import { modeOptions, type PairingMode } from '#lib/import/pairingMode.js';
 	import { m } from '#lib/paraglide/messages.js';
 
 	// The hint about a scanner that writes one file per side, and in the import check the switch itself.
@@ -22,11 +22,7 @@
 		onSwitched: () => void | Promise<void>;
 	} = $props();
 
-	const modes = $derived([
-		{ value: 'two_page', label: m.import_mode_two_page() },
-		{ value: 'scan_order', label: m.import_mode_scan_order() },
-		{ value: 'fronts_only', label: m.import_mode_fronts_only() }
-	]);
+	const modes = $derived(modeOptions());
 
 	let choice = $state<string | null>(null);
 	let target = $state<PairingMode | null>(null);
@@ -71,7 +67,7 @@
 			{#if !owner}<span>{m.mode_hint_owner()}</span>{/if}
 		</p>
 		{#if canSwitch}
-			<Button class="h-11 px-3" disabled={busy} onclick={() => ask('scan_order')}>
+			<Button class="px-3" disabled={busy} onclick={() => ask('scan_order')}>
 				{m.mode_use_scan_order()}
 			</Button>
 		{/if}
@@ -89,7 +85,7 @@
 			/>
 		</div>
 		<Button
-			class="h-11 px-3"
+			class="px-3"
 			disabled={busy || chosen === session.pairing_mode}
 			onclick={() => ask(chosen as PairingMode)}
 		>

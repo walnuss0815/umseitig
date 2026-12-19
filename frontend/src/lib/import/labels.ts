@@ -49,3 +49,14 @@ export function warningLines(load: LoadOut, session: SessionOut): string[] {
 		});
 	});
 }
+
+// Maps a failure code of a file or an import folder to its text. The backend text is only for
+// failures that come without a code.
+export function failureText(
+	code: string | null | undefined,
+	fallback: string | null | undefined
+): string {
+	if (!code) return fallback ?? '';
+	const messages = m as unknown as Record<string, Message | undefined>;
+	return (messages[`failure_${code}`] ?? m.failure_unknown)();
+}

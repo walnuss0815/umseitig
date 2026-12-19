@@ -11,9 +11,21 @@ test('a 422 on username explains the username format', () => {
 	expect(errorText(error, unprocessable)).toBe(m.field_username_hint());
 });
 
-test('a 422 on another field stays the generic validation text', () => {
+test('a 422 on the password says how long it must be', () => {
 	const error = { detail: [{ loc: ['body', 'password'], msg: 'x', type: 'string_too_short' }] };
+	expect(errorText(error, unprocessable)).toBe(m.error_password_short());
+	const renamed = {
+		detail: [{ loc: ['body', 'new_password'], msg: 'x', type: 'string_too_short' }]
+	};
+	expect(errorText(renamed, unprocessable)).toBe(m.error_password_short());
+});
+
+test('a 422 on another field stays the generic validation text', () => {
+	const error = {
+		detail: [{ loc: ['body', 'album_name'], msg: 'x', type: 'string_too_short' }]
+	};
 	expect(errorText(error, unprocessable)).toBe(m.error_validation());
+	expect(m.error_validation()).not.toMatch(/8|Passw/);
 });
 
 test('the username pattern matches the backend rule', () => {

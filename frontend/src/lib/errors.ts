@@ -11,6 +11,9 @@ export function errorText(error: unknown, response: Response): string {
 	if (response.status === 422 && Array.isArray(detail) && detail.some(isUsernameError)) {
 		return m.field_username_hint();
 	}
+	if (response.status === 422 && Array.isArray(detail) && detail.some(isPasswordError)) {
+		return m.error_password_short();
+	}
 	const code = response.status === 422 ? 'validation' : detail;
 	const messages = m as unknown as Record<string, Message | undefined>;
 	const message = (typeof code === 'string' && messages[`error_${code}`]) || m.error_unknown;
@@ -19,4 +22,13 @@ export function errorText(error: unknown, response: Response): string {
 
 function isUsernameError(item: unknown): boolean {
 	return (item as { loc?: unknown[] } | null)?.loc?.includes('username') === true;
+}
+
+// `password` on create and setup, `new_password` on a change.
+function isPasswordError(item: unknown): boolean {
+	return (
+		(item as { loc?: unknown[] } | null)?.loc?.some(
+			(part) => part === 'password' || part === 'new_password'
+		) === true
+	);
 }

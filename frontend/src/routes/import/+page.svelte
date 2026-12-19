@@ -9,30 +9,24 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { sessionStateText } from '#lib/import/labels.js';
-	import { loadPairingMode, savePairingMode, type PairingMode } from '#lib/import/pairingMode.js';
+	import {
+		loadPairingMode,
+		modeOptions,
+		savePairingMode,
+		type PairingMode
+	} from '#lib/import/pairingMode.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	const NEW = 'new';
-	const modes = $derived([
-		{
-			value: 'two_page',
-			label: m.import_mode_two_page(),
-			hint: m.import_mode_two_page_hint()
-		},
-		{
-			value: 'scan_order',
-			label: m.import_mode_scan_order(),
-			hint: m.import_mode_scan_order_hint()
-		},
-		{
-			value: 'fronts_only',
-			label: m.import_mode_fronts_only(),
-			hint: m.import_mode_fronts_only_hint()
-		}
-	]);
+	const hints: Record<PairingMode, () => string> = {
+		two_page: m.import_mode_two_page_hint,
+		scan_order: m.import_mode_scan_order_hint,
+		fronts_only: m.import_mode_fronts_only_hint
+	};
+	const modes = $derived(modeOptions().map((mode) => ({ ...mode, hint: hints[mode.value]() })));
 	const albums = $derived([
 		{ value: NEW, label: m.import_album_new() },
 		...data.albums.map((album) => ({ value: album.id, label: album.name }))
@@ -50,23 +44,28 @@
 		busy = true;
 		error = '';
 		savePairingMode(mode as PairingMode);
-		const {
-			data: session,
-			error: err,
-			response
-		} = await api.POST('/sessions', {
-			body: {
-				...(album === NEW ? { album_name: albumName.trim() } : { album_id: album }),
-				pairing_mode: mode as 'two_page' | 'scan_order' | 'fronts_only',
-				expects_envelope: envelope
+		try {
+			const {
+				data: session,
+				error: err,
+				response
+			} = await api.POST('/sessions', {
+				body: {
+					...(album === NEW ? { album_name: albumName.trim() } : { album_id: album }),
+					pairing_mode: mode as PairingMode,
+					expects_envelope: envelope
+				}
+			});
+			if (!session) {
+				error = errorText(err, response);
+				return;
 			}
-		});
-		busy = false;
-		if (!session) {
-			error = errorText(err, response);
-			return;
+			await goto(resolve('/import/sessions/[id]', { id: session.id }));
+		} catch {
+			error = m.error_unknown();
+		} finally {
+			busy = false;
 		}
-		await goto(resolve('/import/sessions/[id]', { id: session.id }));
 	}
 </script>
 
@@ -80,8 +79,8 @@
 				{m.import_folder_errors()}
 			</p>
 			<ul class="list-inside list-disc break-words">
-				{#each data.folderErrors as [folder, message] (folder)}
-					<li>{folder}: {message}</li>
+				{#each data.folderErrors as { folder, text } (folder)}
+					<li>{folder}: {text}</li>
 				{/each}
 			</ul>
 		</div>
@@ -100,6 +99,7 @@
 						label={m.import_album_name()}
 						bind:value={albumName}
 						required
+						pattern=".*\S.*"
 						maxlength={200}
 						autocomplete="off"
 					/>
@@ -116,10 +116,12 @@
 						type="checkbox"
 						bind:checked={envelope}
 						aria-describedby="envelope-hint"
-						class="mt-1 size-4"
+						class="mt-3.5 size-4"
 					/>
 					<div class="grid gap-1">
-						<label for="envelope" class="text-sm font-medium">{m.import_envelope()}</label>
+						<label for="envelope" class="flex min-h-11 items-center text-sm font-medium">
+							{m.import_envelope()}
+						</label>
 						<p id="envelope-hint" class="text-sm text-muted-foreground">
 							{m.import_envelope_hint()}
 						</p>
@@ -145,7 +147,9 @@
 							href={resolve('/import/sessions/[id]', { id: session.id })}
 							class="grid gap-1 rounded-lg border p-3 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 						>
-							<span class="font-medium break-words">{session.album?.name ?? ''}</span>
+							<span class="font-medium break-words">
+								{session.album?.name ?? m.upload_album_none()}
+							</span>
 							<span class="text-sm text-muted-foreground">
 								{session.owner.display_name} · {sessionStateText(session.state)}
 							</span>
@@ -157,10 +161,10 @@
 	</section>
 
 	<div class="flex flex-wrap gap-2">
-		<Button variant="outline" class="h-11" href={resolve('/import/check')}>
+		<Button variant="outline" href={resolve('/import/check')}>
 			{m.import_check_link()}
 		</Button>
-		<Button variant="outline" class="h-11" href={resolve('/import/upload')}>
+		<Button variant="outline" href={resolve('/import/upload')}>
 			{m.import_upload_link()}
 		</Button>
 	</div>

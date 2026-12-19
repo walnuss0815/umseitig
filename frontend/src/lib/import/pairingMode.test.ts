@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { loadPairingMode, savePairingMode } from './pairingMode.js';
+import { loadPairingMode, modeOptions, savePairingMode } from './pairingMode.js';
 
 const store = (initial: Record<string, string> = {}) => {
 	const data = { ...initial };
@@ -42,4 +42,13 @@ test('survives missing or broken storage', () => {
 	});
 	expect(loadPairingMode()).toBe('scan_order');
 	expect(() => savePairingMode('fronts_only')).not.toThrow();
+});
+
+test('offers every mode once, in the order of the start form', () => {
+	expect(modeOptions().map((option) => option.value)).toEqual([
+		'two_page',
+		'scan_order',
+		'fronts_only'
+	]);
+	expect(modeOptions().every((option) => option.label !== '')).toBe(true);
 });

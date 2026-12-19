@@ -9,7 +9,12 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { errorText } from '#lib/errors.js';
-	import { loadPairingMode, savePairingMode, type PairingMode } from '#lib/import/pairingMode.js';
+	import {
+		loadPairingMode,
+		modeOptions,
+		savePairingMode,
+		type PairingMode
+	} from '#lib/import/pairingMode.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -17,11 +22,7 @@
 
 	const NONE = 'none';
 	const NEW = 'new';
-	const modes = $derived([
-		{ value: 'two_page', label: m.import_mode_two_page() },
-		{ value: 'scan_order', label: m.import_mode_scan_order() },
-		{ value: 'fronts_only', label: m.import_mode_fronts_only() }
-	]);
+	const modes = $derived(modeOptions());
 	const albums = $derived([
 		{ value: NEW, label: m.import_album_new() },
 		{ value: NONE, label: m.upload_album_none() },
@@ -52,7 +53,7 @@
 			const result = await api.POST('/uploads', {
 				body: {
 					'files[]': files as unknown as string[],
-					pairing_mode: mode as 'two_page' | 'scan_order' | 'fronts_only',
+					pairing_mode: mode as PairingMode,
 					...(album === NEW ? { album_name: albumName.trim() } : {}),
 					...(album !== NEW && album !== NONE ? { album_id: album } : {})
 				},
@@ -88,6 +89,7 @@
 						label={m.import_album_name()}
 						bind:value={albumName}
 						required
+						pattern=".*\S.*"
 						maxlength={200}
 						autocomplete="off"
 					/>
@@ -129,7 +131,7 @@
 				{#if error}
 					<p role="alert" class="text-sm text-destructive">{error}</p>
 				{/if}
-				<Button type="submit" class="h-11" disabled={busy || files.length === 0}>
+				<Button type="submit" disabled={busy || files.length === 0}>
 					{busy ? m.upload_busy() : m.upload_submit()}
 				</Button>
 			</form>
