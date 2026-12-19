@@ -3,14 +3,15 @@ import uuid
 from collections.abc import Iterator
 from typing import Annotated, BinaryIO
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from starlette.background import BackgroundTask
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
-from umseitig.export.build import build_export_file, file_name
+from umseitig.export.build import build_planned, file_name, plan_export
 from umseitig.export.errors import ExportError
 from umseitig.export.template import (
     DEFAULT_TEMPLATE,
@@ -32,6 +33,8 @@ LANGUAGE = "de"
 TEMPLATE = DEFAULT_TEMPLATE
 
 BUILDS = threading.BoundedSemaphore(2)
+BUSY_AFTER_SECONDS = 1
+SOURCE_PROBLEMS = {"source_missing", "render_failed"}  # the photo's file, not the server
 
 
 class TemplatePreviewIn(Strict):
@@ -41,6 +44,10 @@ class TemplatePreviewIn(Strict):
 
 class TemplatePreviewOut(BaseModel):
     description: str
+
+
+def _refusal(error: ExportError) -> photos.Refusal:
+    return photos.refuse(409 if error.code in SOURCE_PROBLEMS else 500, error.code)
 
 
 def _chunks(file: BinaryIO) -> Iterator[bytes]:
@@ -53,22 +60,35 @@ def _chunks(file: BinaryIO) -> Iterator[bytes]:
 def export_photo(
     photo_id: uuid.UUID, _: Viewer, db: DbSession, request: Request
 ) -> StreamingResponse:
+    settings = request.app.state.settings
     photo = photos.get_photo(db, photo_id, editor=False)
-    with BUILDS:
-        try:
-            built = build_export_file(
-                db, request.app.state.settings, photo, language=LANGUAGE, template=TEMPLATE
-            )
-        except ExportError as error:
-            raise photos.refuse(500, error.code) from error
+    name = file_name(photo)
+    try:
+        plan = plan_export(db, settings, photo, language=LANGUAGE, template=TEMPLATE)
+    except ExportError as error:
+        raise _refusal(error) from error
+    db.close()  # a build can take a while and must not hold a connection, nor wait with one
+    if not BUILDS.acquire(timeout=BUSY_AFTER_SECONDS):
+        raise HTTPException(503, "export_busy", headers={"Retry-After": "5"})
+    try:
+        built = build_planned(settings, plan)
+    except ExportError as error:
+        raise _refusal(error) from error
+    finally:
+        BUILDS.release()
     file = built.path.open("rb")
     built.path.unlink()  # the open file stays readable; nothing is left behind if the client leaves
     headers = {
-        "Content-Disposition": f'attachment; filename="{file_name(photo)}"',
+        "Content-Disposition": f'attachment; filename="{name}"',
         "Content-Length": str(built.size),
         "Cache-Control": "private, no-store",
     }
-    return StreamingResponse(_chunks(file), media_type="image/jpeg", headers=headers)
+    return StreamingResponse(
+        _chunks(file),
+        media_type="image/jpeg",
+        headers=headers,
+        background=BackgroundTask(file.close),
+    )
 
 
 @router.post("/export/template/preview")

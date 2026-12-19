@@ -1,3 +1,4 @@
+import datetime as dt
 import hashlib
 import uuid
 from collections.abc import Iterable
@@ -40,7 +41,23 @@ def _digest(path: Path) -> BuiltFile:
     return BuiltFile(path, sha256.hexdigest(), sha1.hexdigest(), path.stat().st_size)
 
 
-def build_export_file(
+@dataclass(frozen=True)
+class ExportPlan:
+    """What a build needs, read from the database, so that no session is held while building."""
+
+    stored: Path
+    media_type: str
+    page_index: int
+    rotation: int
+    crop: list[list[float]] | None
+    date: dt.datetime | None
+    description: str
+    names: list[str]
+    place: tuple[float, float] | None
+    city: str | None
+
+
+def plan_export(
     db: Session,
     settings: Settings,
     photo: Photo,
@@ -48,37 +65,49 @@ def build_export_file(
     language: str,
     template: str,
     extra_tags: Iterable[str] = (),
-) -> BuiltFile:
-    """The final JPEG of the photo's front in `data/tmp`; the caller deletes it.
-
-    The original stays as it is, and a back or an envelope is never read.
-    """
+) -> ExportPlan:
     front = side_of(photo, "front")
     source = db.get(SourceFile, front.source_file_id) if front else None
     if front is None or source is None or not source.stored_relpath or not source.media_type:
         raise ExportError("source_missing")
-    stored = settings.data_dir / source.stored_relpath
-    if not stored.is_file():
-        raise ExportError("source_missing", source.stored_relpath)
-    description = render_description(photo, template, language)
-    names = list(dict.fromkeys([*(t.name for t in photo.tags), *extra_tags]))
     place = (
         (photo.latitude, photo.longitude)
         if photo.latitude is not None and photo.longitude is not None
         else None
     )
+    return ExportPlan(
+        stored=settings.data_dir / source.stored_relpath,
+        media_type=source.media_type,
+        page_index=front.page_index,
+        rotation=front.rotation,
+        crop=front.crop,
+        date=photo.date_value,
+        description=render_description(photo, template, language),
+        names=list(dict.fromkeys([*(t.name for t in photo.tags), *extra_tags])),
+        place=place,
+        city=photo.place_name,
+    )
+
+
+def build_planned(settings: Settings, plan: ExportPlan) -> BuiltFile:
+    """The final JPEG of the planned front in `data/tmp`; the caller deletes it.
+
+    The original stays as it is, and a back or an envelope is never read.
+    """
+    if not plan.stored.is_file():
+        raise ExportError("source_missing", str(plan.stored))
     folder = settings.data_dir / "tmp"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"export-{uuid.uuid7()}.jpg"
     try:
         try:
             copied = render_final(
-                stored,
+                plan.stored,
                 path,
-                source.media_type,
-                front.page_index,
-                front.rotation,
-                front.crop,
+                plan.media_type,
+                plan.page_index,
+                plan.rotation,
+                plan.crop,
                 max_pixels=settings.max_megapixels * 1_000_000,
                 timeout=settings.decode_timeout_seconds,
             )
@@ -88,13 +117,29 @@ def build_export_file(
             settings.exiftool,
             path,
             keep_orientation=copied,
-            date=photo.date_value,
-            description=description,
-            names=names,
-            place=place,
-            city=photo.place_name,
+            date=plan.date,
+            description=plan.description,
+            names=plan.names,
+            place=plan.place,
+            city=plan.city,
         )
         return _digest(path)
     except BaseException:
         path.unlink(missing_ok=True)
+        path.with_name(f"{path.name}_exiftool_tmp").unlink(missing_ok=True)
         raise
+
+
+def build_export_file(
+    db: Session,
+    settings: Settings,
+    photo: Photo,
+    *,
+    language: str,
+    template: str,
+    extra_tags: Iterable[str] = (),
+) -> BuiltFile:
+    plan = plan_export(
+        db, settings, photo, language=language, template=template, extra_tags=extra_tags
+    )
+    return build_planned(settings, plan)
