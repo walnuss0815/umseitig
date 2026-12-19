@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,10 +20,8 @@ class ParseIn(BaseModel):
     album_id: uuid.UUID | None = None
 
 
-def album_period(album: object) -> Period | None:
-    # the period columns come with migration 0005; until then albums have none
-    start: date | None = getattr(album, "period_start", None)
-    end: date | None = getattr(album, "period_end", None)
+def album_period(album: Album) -> Period | None:
+    start, end = album.period_start, album.period_end
     return Period(start, end) if start and end else None
 
 

@@ -1,7 +1,6 @@
 import uuid
 from collections.abc import Callable
 from datetime import date, datetime
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -302,10 +301,21 @@ def test_endpoint_error(login_as: Callable[[str], TestClient]) -> None:
 
 
 def test_album_period() -> None:
-    album = SimpleNamespace(period_start=date(1974, 1, 1), period_end=date(1974, 12, 31))
+    album = Album(name="A", period_start=date(1974, 1, 1), period_end=date(1974, 12, 31))
     assert album_period(album) == Period(date(1974, 1, 1), date(1974, 12, 31))
-    assert album_period(SimpleNamespace(period_start=None, period_end=None)) is None
-    assert album_period(SimpleNamespace()) is None
+    assert album_period(Album(name="B")) is None
+
+
+def test_endpoint_uses_album_period(
+    login_as: Callable[[str], TestClient], db: Session, album: Album
+) -> None:
+    album.period_start, album.period_end = date(1974, 11, 1), date(1975, 3, 31)
+    db.commit()
+    client = login_as("viewer")
+    body = client.post(
+        "/api/v1/dates/parse", json={"text": "24.12.", "album_id": str(album.id)}
+    ).json()
+    assert (body["error"], body["suggestion"]) == ("no_year", "1974-12-24T12:00:00")
 
 
 def test_endpoint_album_without_period(login_as: Callable[[str], TestClient], album: Album) -> None:
