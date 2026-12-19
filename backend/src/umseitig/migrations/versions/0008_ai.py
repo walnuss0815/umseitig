@@ -4,10 +4,13 @@ Revision ID: 0008
 Revises: 0007
 
 Every value a person typed before this revision counts as confirmed, so the backfill marks it
-`manual`: a field with a change by a person in `change_log` (also one that was cleared again), and a
-field that holds a value although `change_log` has no entry for it. Nothing but a person could set
-a value until now, so the second kind has a person behind it too, only without a known user.
+`manual`: a field that holds a value and has a change by a person in `change_log`, and a field that
+holds a value although `change_log` has no entry for it. Nothing but a person could set a value
+until now, so the second kind has a person behind it too, only without a known user. An empty field
+has no origin, also if a person cleared it.
 """
+
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -59,9 +62,21 @@ field_origin = sa.table(
 )
 
 
+def _text(column: sa.ColumnElement[str]) -> sa.ColumnElement[bool]:
+    return sa.and_(column.is_not(None), column != "")
+
+
 def _backfill() -> None:
     conn = op.get_bind()
     columns = ["photo_id", "field", "origin", "set_by", "set_at"]
+    # an empty field has no origin: it holds nothing that could be confirmed
+    held = {
+        "date": sa.or_(photo.c.date_value.is_not(None), _text(photo.c.date_text)),
+        "back_text": _text(photo.c.back_text),
+        "back_names": _text(photo.c.back_names),
+        "caption": _text(photo.c.caption),
+        "place": sa.or_(_text(photo.c.place_name), photo.c.latitude.is_not(None)),
+    }
     changes = (
         sa.select(
             change_log.c.photo_id,
@@ -87,17 +102,18 @@ def _backfill() -> None:
                 sa.literal_column("'manual'"),
                 changes.c.changed_by,
                 changes.c.changed_at,
-            ).where(changes.c.newest == 1),
+            )
+            .join(photo, photo.c.id == changes.c.photo_id)
+            .where(
+                changes.c.newest == 1,
+                sa.or_(
+                    changes.c.field.like("%.rotation"),  # 0 is a value too
+                    *(sa.and_(changes.c.field == f, c) for f, c in held.items()),
+                ),
+            ),
         )
     )
-    held = {
-        "date": sa.or_(photo.c.date_value.is_not(None), photo.c.date_text.is_not(None)),
-        "back_text": photo.c.back_text.is_not(None),
-        "back_names": photo.c.back_names.is_not(None),
-        "caption": photo.c.caption.is_not(None),
-        "place": sa.or_(photo.c.place_name.is_not(None), photo.c.latitude.is_not(None)),
-    }
-    without_origin = [
+    without_origin: list[sa.Select[Any]] = [
         sa.select(
             photo.c.id,
             sa.literal_column(f"'{field}'"),

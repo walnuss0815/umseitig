@@ -1,5 +1,21 @@
-import uuid
+"""Who set the current value of a photo field (`field_origin`).
 
+Rules:
+
+- Only `auto` values may be replaced by an analysis; `manual`, `accepted` and `merged` values are
+  confirmed and never change.
+- An empty value is never confirmed, so an empty field has no row. A write that leaves the field
+  empty (a person clearing it, an undo restoring an empty value over an `auto` or `accepted` one)
+  deletes the row, whatever it said, and the migration backfill creates none for an empty field.
+  What counts as empty is `is_empty`; a rotation is never empty, 0 is a value.
+- A value restored by an undo has no known origin any more and counts as `manual`.
+- Only the fields in `ORIGIN_FIELDS` are tracked.
+"""
+
+import uuid
+from typing import Any
+
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -16,6 +32,18 @@ ORIGIN_FIELDS = (
     "front.rotation",
     "back.rotation",
 )
+TEXT_FIELDS = ("back_text", "back_names", "caption")
+
+
+def is_empty(field: str, value: Any) -> bool:
+    """Whether the value, as `history.field_value` reports it, holds nothing."""
+    if field in TEXT_FIELDS:
+        return not value
+    if field == "date":
+        return value["value"] is None and not value["text"]
+    if field == "place":
+        return not value["name"] and value["latitude"] is None
+    return False
 
 
 def set_origin(
@@ -28,8 +56,7 @@ def set_origin(
 ) -> None:
     """Records who set the photo's current value of the field; other fields are not tracked.
 
-    Call it whenever a write path changes the value. A value restored by an undo has no known
-    origin any more and counts as `manual`. Only `auto` values may be replaced by an analysis.
+    Call it whenever a write path changes the value to a non-empty one, see the module rules.
     """
     if field not in ORIGIN_FIELDS:
         return
@@ -47,3 +74,19 @@ def set_origin(
         .values(photo_id=photo_id, field=field, **values)
         .on_conflict_do_update(index_elements=["photo_id", "field"], set_=values)
     )
+
+
+def clear_origin(db: Session, photo_id: uuid.UUID, field: str) -> None:
+    db.execute(
+        delete(FieldOrigin).where(FieldOrigin.photo_id == photo_id, FieldOrigin.field == field)
+    )
+
+
+def record_person_write(
+    db: Session, photo_id: uuid.UUID, field: str, value: Any, user_id: uuid.UUID | None
+) -> None:
+    """After a person (or an undo) changed the field to `value`: `manual`, or no row if empty."""
+    if is_empty(field, value):
+        clear_origin(db, photo_id, field)
+    else:
+        set_origin(db, photo_id, field, "manual", user_id)

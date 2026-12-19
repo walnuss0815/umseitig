@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
-from umseitig.ai.origin import set_origin
+from umseitig.ai.origin import record_person_write
 from umseitig.analysis.quality import RESCAN_BELOW
 from umseitig.db import lock_rows
 from umseitig.imports.schemas import AlbumRef, OwnerRef
@@ -320,7 +320,7 @@ def write_field(
     if old == new:
         return False
     # an undo lands here too: the restored value has no known origin, so it counts as typed
-    set_origin(db, photo.id, field, "manual", user_id)
+    record_person_write(db, photo.id, field, new, user_id)
     return True
 
 

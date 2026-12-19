@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from tests.test_import_models import make_side, make_source
 from tests.test_photos_api import bulk, day, history, patch, seed
-from umseitig.ai.origin import ORIGIN_FIELDS, set_origin
+from umseitig.ai.origin import ORIGIN_FIELDS, is_empty, set_origin
 from umseitig.ai.rows import delete_ai_rows
 from umseitig.ai.settings import AUTO_SAVE_DATES_KEY, auto_save_dates
 from umseitig.config import Settings
@@ -184,6 +184,8 @@ def test_backfill_marks_every_value_a_person_set_as_manual(
     held = seed(db, date=day(1974), date_text="1974", back_text="Oma", place_name="Rom")
     untouched = seed(db)
     system = seed(db, caption="from the system")
+    cleared = seed(db)  # typed once, emptied again: an empty value is never confirmed
+    blank = seed(db, caption="", back_text="", date_text="", place_name="")
 
     def change(photo: Photo, field: str, by: User | None, at: dt.datetime) -> None:
         db.add(
@@ -195,12 +197,15 @@ def test_backfill_marks_every_value_a_person_set_as_manual(
     change(edited, "caption", anna, T1)
     change(edited, "caption", bob, T3)
     change(edited, "caption", anna, T2)  # the order of the rows does not matter, the time does
-    change(edited, "date", anna, T1)  # a date that was typed and cleared again is confirmed too
+    change(edited, "date", anna, T1)  # no date any more
     change(edited, "front.rotation", bob, T2)
     for ignored in ("tags", "albums", "front.crop", "own_description"):
         change(edited, ignored, anna, T1)
     change(held, "place", bob, T2)
     change(system, "caption", None, T1)
+    change(cleared, "caption", anna, T1)
+    change(cleared, "place", anna, T2)
+    change(blank, "caption", anna, T1)
     db.commit()
     held_stamp = db.get_one(Photo, held.id).updated_at
     system_stamp = db.get_one(Photo, system.id).updated_at
@@ -224,7 +229,6 @@ def test_backfill_marks_every_value_a_person_set_as_manual(
     }
     assert got == {
         (edited.id, "caption"): ("manual", bob.id, T3),
-        (edited.id, "date"): ("manual", anna.id, T1),
         (edited.id, "front.rotation"): ("manual", bob.id, T2),
         # a value without a change log entry had a person behind it too, only an unknown one
         (held.id, "date"): ("manual", None, held_stamp),
@@ -232,7 +236,7 @@ def test_backfill_marks_every_value_a_person_set_as_manual(
         (held.id, "place"): ("manual", bob.id, T2),
         (system.id, "caption"): ("manual", None, system_stamp),
     }
-    assert untouched.id not in {p for p, _ in got}
+    assert {untouched.id, cleared.id, blank.id}.isdisjoint({p for p, _ in got})
 
 
 def test_downgrade_removes_the_ai_tables_and_keeps_the_library(
@@ -341,7 +345,7 @@ def test_undo_of_an_automatic_value_is_manual(api: TestClient, db: Session) -> N
 
 
 def test_batch_undo_is_manual_too(api: TestClient, db: Session) -> None:
-    photos = [seed(db) for _ in range(2)]
+    photos = [seed(db, date=day(1980), date_text="1980") for _ in range(2)]
     batch = bulk(api, photos, date_text="1974").json()["batch_id"]
     for photo in photos:
         set_origin(db, photo.id, "date", "accepted", None)
@@ -359,6 +363,78 @@ def test_rotating_a_side_is_manual(api: TestClient, db: Session) -> None:
     response = api.patch(f"/api/v1/sides/{back.id}", json={"rotation": 90, "version": 1})
     assert response.status_code == 200, response.text
     assert {f: o.origin for f, o in origins(db, photo).items()} == {"back.rotation": "manual"}
+
+
+@pytest.mark.parametrize("current", ["manual", "accepted", "auto", "merged"])
+def test_clearing_a_field_removes_its_origin(api: TestClient, db: Session, current: str) -> None:
+    photo = seed(db, caption="x", back_text="y", date=day(1974), date_text="1974", place_name="Rom")
+    for field in ("caption", "back_text", "date", "place"):
+        set_origin(db, photo.id, field, current, None)
+    db.commit()
+    response = patch(api, photo, caption=None, date_text=None, place=None)
+    assert response.status_code == 200, response.text
+    assert set(origins(db, photo)) == {"back_text"}  # a field left alone keeps its origin
+
+
+def test_clearing_by_bulk_removes_the_origin(api: TestClient, db: Session) -> None:
+    photos = [seed(db, place_name="Rom") for _ in range(2)]
+    for photo in photos:
+        set_origin(db, photo.id, "place", "accepted", None)
+    db.commit()
+    assert bulk(api, photos, place=None).status_code == 200
+    assert all(origins(db, photo) == {} for photo in photos)
+
+
+@pytest.mark.parametrize("current", ["auto", "accepted"])
+def test_an_undo_to_an_empty_value_removes_the_origin(
+    api: TestClient, db: Session, current: str
+) -> None:
+    photo = seed(db)
+    assert patch(api, photo, caption="read", date_text="1974").status_code == 200
+    for field in ("caption", "date"):
+        set_origin(db, photo.id, field, current, None)
+    db.commit()
+    for change in history(api, photo):
+        assert api.post(
+            f"/api/v1/photos/{photo.id}/undo", json={"change_id": change["id"]}
+        ).is_success
+    db.expire_all()
+    assert db.get_one(Photo, photo.id).caption is None
+    assert origins(db, photo) == {}
+
+
+def test_a_rotation_back_to_zero_keeps_its_origin(api: TestClient, db: Session) -> None:
+    photo = seed(db)
+    front = front_of(db, photo)
+    for version, rotation in ((1, 90), (2, 0)):
+        response = api.patch(
+            f"/api/v1/sides/{front.id}", json={"rotation": rotation, "version": version}
+        )
+        assert response.status_code == 200, response.text
+    assert origins(db, photo)["front.rotation"].origin == "manual"
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "empty"),
+    [
+        ("caption", None, True),
+        ("caption", "", True),
+        ("caption", "x", False),
+        ("back_names", "", True),
+        ("date", {"value": None, "precision": None, "approximate": False, "text": None}, True),
+        ("date", {"value": None, "precision": None, "approximate": False, "text": ""}, True),
+        ("date", {"value": None, "precision": None, "approximate": False, "text": "13.5."}, False),
+        ("date", {"value": "1974-06-01T12:00:00", "precision": "year", "text": None}, False),
+        ("place", {"name": None, "latitude": None, "longitude": None}, True),
+        ("place", {"name": "", "latitude": None, "longitude": None}, True),
+        ("place", {"name": None, "latitude": 1.0, "longitude": 2.0}, False),
+        ("place", {"name": "Rom", "latitude": None, "longitude": None}, False),
+        ("front.rotation", 0, False),
+        ("back.rotation", 90, False),
+    ],
+)
+def test_which_values_are_empty(field: str, value: Any, empty: bool) -> None:
+    assert is_empty(field, value) is empty
 
 
 # --- deleting --------------------------------------------------------------------------------
