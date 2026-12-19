@@ -25,6 +25,7 @@ from umseitig.imports.sessions import enqueue_session_pairing
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
 from umseitig.models import PhotoSide, SourceFile
+from umseitig.storage.child import DecodeTimeout
 from umseitig.storage.detect import detect_media_type
 from umseitig.storage.formats import PageInfo, UnreadableFile, inspect_file
 from umseitig.storage.originals import (
@@ -79,9 +80,10 @@ def _read(settings: Settings, path: Path) -> tuple[StoredOriginal, list[PageInfo
             max_pixels=settings.max_megapixels * 1_000_000,
             timeout=settings.decode_timeout_seconds,
         )
-    except RuntimeError as error:  # the decoder child crashed or ran out of time
-        # storage/child.py words the timeout "decoding timed out"
-        raise UnreadableFile(TIMED_OUT if "timed out" in str(error) else UNREADABLE) from error
+    except DecodeTimeout as error:
+        raise UnreadableFile(TIMED_OUT) from error
+    except RuntimeError as error:  # the decoder child crashed
+        raise UnreadableFile(UNREADABLE) from error
     if not pages:
         raise UnreadableFile(NO_PAGES)
     return stored, pages, path.stat()

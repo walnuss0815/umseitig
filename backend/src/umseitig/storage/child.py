@@ -10,6 +10,10 @@ class UnreadableFile(Exception):
     """The file cannot be read; the message is the reason, in English."""
 
 
+class DecodeTimeout(RuntimeError):
+    """The decoder child did not answer in time."""
+
+
 def _child(conn: Connection, func: Callable[..., Any], *args: Any) -> None:
     try:
         try:
@@ -43,7 +47,7 @@ def run_in_child[T](func: Callable[..., T], *args: Any, timeout: float = 300) ->
             process.kill()
         process.join()
     if timed_out:
-        raise RuntimeError("decoding timed out")
+        raise DecodeTimeout("decoding timed out")
     if result is None:
         raise RuntimeError(f"child process died without a result (exit code {process.exitcode})")
     if result[0] == "error":

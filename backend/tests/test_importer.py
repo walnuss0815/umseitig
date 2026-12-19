@@ -221,6 +221,24 @@ def test_crashed_decoder_is_unreadable(
     )
 
 
+def test_crash_message_does_not_make_a_timeout(
+    settings: Settings,
+    engine: Engine,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    def crash(*_: Any, **__: Any) -> None:
+        raise RuntimeError("decoding timed out")
+
+    monkeypatch.setattr(importer, "inspect_file", crash)
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    import_path(engine, settings, row.id, source, delete_source=True)
+    db.refresh(row)
+    assert row.error_code == "unreadable"
+
+
 def test_decoder_that_takes_too_long_has_its_own_code(
     settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
 ) -> None:
