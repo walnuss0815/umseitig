@@ -56,6 +56,7 @@ def seed(
     db.add(photo)
     db.flush()
     source = make_source(db)
+    source.stored_relpath = "originals/seed.jpg"  # renders need a stored original
     db.add(make_side(source, 0, kind="front", photo_id=photo.id, crop_origin=crop_origin))
     if back:
         db.add(make_side(source, 1, kind="back", photo_id=photo.id))
