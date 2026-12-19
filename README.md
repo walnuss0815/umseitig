@@ -19,7 +19,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Run `chown` with `sudo` if you are not root. With rootless Docker or Podman, skip the `chown` and set `UMSEITIG_UID=0` and `UMSEITIG_GID=0` in `.env` instead: root inside the container is your own user on the host, so the files stay yours.
+The container drops all capabilities, so it cannot bypass file permissions: `data` and `import` must be owned by the user it runs as. With rootful Docker that is UID/GID 1000, hence the `chown` (run it with `sudo` if you are not root). With rootless Docker or Podman, skip the `chown` and set `UMSEITIG_UID=0` and `UMSEITIG_GID=0` in `.env` instead: root inside the container is your own user on the host, so the files stay yours.
 
 Put a secret key into `.env` (`UMSEITIG_SECRET_KEY`, create one with `openssl rand -base64 32`) and set `UMSEITIG_BASE_URL` to the address you open in the browser. For plain-HTTP use on a LAN this must be `UMSEITIG_BASE_URL=http://<address>:8080`, otherwise login silently fails. Then start it:
 

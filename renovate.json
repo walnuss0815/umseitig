@@ -21,6 +21,12 @@
       "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+UV_VERSION: (?<currentValue>\\S+)"]
     }
   ],
+  "packageRules": [
+    {
+      "matchManagers": ["custom.regex"],
+      "pinDigests": false
+    }
+  ],
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": ["before 5am on monday"]
