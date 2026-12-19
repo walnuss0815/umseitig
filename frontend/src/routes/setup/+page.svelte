@@ -26,16 +26,22 @@
 			return;
 		}
 		busy = true;
-		const { error: err, response } = await api.POST('/setup', {
-			body: { username, display_name: displayName, password, language }
-		});
-		busy = false;
-		if (err !== undefined || !response.ok) {
-			error = errorText(err, response);
-			return;
+		error = '';
+		try {
+			const { error: err, response } = await api.POST('/setup', {
+				body: { username, display_name: displayName, password, language }
+			});
+			if (err !== undefined || !response.ok) {
+				error = errorText(err, response);
+				return;
+			}
+			await invalidateAll();
+			await goto(resolve('/'));
+		} catch {
+			error = m.error_unknown();
+		} finally {
+			busy = false;
 		}
-		await invalidateAll();
-		await goto(resolve('/'));
 	}
 </script>
 

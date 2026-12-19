@@ -17,19 +17,25 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		busy = true;
-		const { error: err, response } = await api.POST('/auth/login', {
-			body: { username, password }
-		});
-		busy = false;
-		if (err !== undefined || !response.ok) {
-			error = errorText(err, response);
-			return;
+		error = '';
+		try {
+			const { error: err, response } = await api.POST('/auth/login', {
+				body: { username, password }
+			});
+			if (err !== undefined || !response.ok) {
+				error = errorText(err, response);
+				return;
+			}
+			// Only same-origin paths are followed, so `next` cannot redirect off-site.
+			const next = page.url.searchParams.get('next') ?? '';
+			await invalidateAll();
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			await goto(next.startsWith('/') && !next.startsWith('//') ? next : resolve('/'));
+		} catch {
+			error = m.error_unknown();
+		} finally {
+			busy = false;
 		}
-		// Only same-origin paths are followed, so `next` cannot redirect off-site.
-		const next = page.url.searchParams.get('next') ?? '';
-		await invalidateAll();
-		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		await goto(next.startsWith('/') && !next.startsWith('//') ? next : resolve('/'));
 	}
 </script>
 

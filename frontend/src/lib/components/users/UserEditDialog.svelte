@@ -20,12 +20,17 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		const { error: err, response } = await api.PATCH('/users/{user_id}', {
-			params: { path: { user_id: user.id } },
-			body: { display_name: displayName, role: role as 'admin' | 'editor' | 'viewer', disabled }
-		});
-		if (!response.ok) {
-			error = errorText(err, response);
+		try {
+			const { error: err, response } = await api.PATCH('/users/{user_id}', {
+				params: { path: { user_id: user.id } },
+				body: { display_name: displayName, role: role as 'admin' | 'editor' | 'viewer', disabled }
+			});
+			if (!response.ok) {
+				error = errorText(err, response);
+				return;
+			}
+		} catch {
+			error = m.error_unknown();
 			return;
 		}
 		onsaved();

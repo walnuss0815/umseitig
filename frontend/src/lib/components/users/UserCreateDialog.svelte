@@ -22,18 +22,23 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		const { error: err, response } = await api.POST('/users', {
-			body: {
-				username,
-				display_name: displayName,
-				email: email || null,
-				role: role as 'admin' | 'editor' | 'viewer',
-				language,
-				password
+		try {
+			const { error: err, response } = await api.POST('/users', {
+				body: {
+					username,
+					display_name: displayName,
+					email: email || null,
+					role: role as 'admin' | 'editor' | 'viewer',
+					language,
+					password
+				}
+			});
+			if (!response.ok) {
+				error = errorText(err, response);
+				return;
 			}
-		});
-		if (!response.ok) {
-			error = errorText(err, response);
+		} catch {
+			error = m.error_unknown();
 			return;
 		}
 		onsaved();

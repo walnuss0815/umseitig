@@ -15,6 +15,8 @@
 	const user = $derived(data.user);
 
 	let displayName = $derived(user?.display_name ?? '');
+	// Shown in the select; set back to the saved language when saving fails.
+	let language = $derived(user?.language);
 	let email = $derived(user?.email ?? '');
 	let profileStatus = $state('');
 	let profileError = $state('');
@@ -28,27 +30,38 @@
 	async function saveProfile(event: SubmitEvent) {
 		event.preventDefault();
 		profileStatus = profileError = '';
-		const { error, response } = await api.PATCH('/users/me', {
-			body: { display_name: displayName, email: email || null }
-		});
-		if (!response.ok) {
-			profileError = errorText(error, response);
-			return;
+		try {
+			const { error, response } = await api.PATCH('/users/me', {
+				body: { display_name: displayName, email: email || null }
+			});
+			if (!response.ok) {
+				profileError = errorText(error, response);
+				return;
+			}
+			await invalidateAll();
+			profileStatus = m.saved();
+		} catch {
+			profileError = m.error_unknown();
 		}
-		await invalidateAll();
-		profileStatus = m.saved();
 	}
 
-	async function changeLanguage(language: string) {
-		const { error, response } = await api.PATCH('/users/me', {
-			body: { language: language as 'de' | 'en' }
-		});
-		if (!response.ok) {
-			profileError = errorText(error, response);
-			return;
+	async function changeLanguage(next: string) {
+		profileError = '';
+		try {
+			const { error, response } = await api.PATCH('/users/me', {
+				body: { language: next as 'de' | 'en' }
+			});
+			if (!response.ok) {
+				profileError = errorText(error, response);
+				language = user?.language;
+				return;
+			}
+			// The root layout applies the new language when it reloads the user.
+			await invalidateAll();
+		} catch {
+			profileError = m.error_unknown();
+			language = user?.language;
 		}
-		// The root layout applies the new language when it reloads the user.
-		await invalidateAll();
 	}
 
 	async function changePassword(event: SubmitEvent) {
@@ -58,15 +71,19 @@
 			passwordError = m.error_password_mismatch();
 			return;
 		}
-		const { error, response } = await api.POST('/users/me/password', {
-			body: { current_password: current, new_password: next }
-		});
-		if (!response.ok) {
-			passwordError = errorText(error, response);
-			return;
+		try {
+			const { error, response } = await api.POST('/users/me/password', {
+				body: { current_password: current, new_password: next }
+			});
+			if (!response.ok) {
+				passwordError = errorText(error, response);
+				return;
+			}
+			current = next = repeat = '';
+			passwordStatus = m.saved();
+		} catch {
+			passwordError = m.error_unknown();
 		}
-		current = next = repeat = '';
-		passwordStatus = m.saved();
 	}
 </script>
 
@@ -82,7 +99,7 @@
 				<OptionSelect
 					label={m.field_language()}
 					options={languageOptions()}
-					value={user?.language}
+					bind:value={language}
 					onchange={changeLanguage}
 				/>
 				{#if profileError}

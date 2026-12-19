@@ -37,9 +37,12 @@
 	}
 
 	async function logout() {
-		await api.POST('/auth/logout');
-		// Full reload drops all client state; the root layout then sends the visitor to login.
-		window.location.assign(resolve('/'));
+		try {
+			await api.POST('/auth/logout');
+		} finally {
+			// Full reload drops all client state; the root layout then sends the visitor to login.
+			window.location.assign(resolve('/'));
+		}
 	}
 </script>
 
@@ -56,7 +59,7 @@
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
 				{#snippet child({ props })}
-					<Button {...props} variant="ghost" aria-label={m.user_menu()}>
+					<Button {...props} variant="ghost" aria-label="{user.display_name}, {m.user_menu()}">
 						<CircleUserIcon aria-hidden="true" />
 						<span class="max-w-40 truncate">{user.display_name}</span>
 					</Button>

@@ -7,6 +7,17 @@ export const api = createClient<paths>({
 	headers: { 'X-Umseitig': '1' }
 });
 
+// A login lost in another tab or by an admin: go to the login page and come back afterwards.
+// The login itself and the session check in the root layout answer 401 on purpose.
+api.use({
+	onResponse({ request, response }) {
+		const path = new URL(request.url).pathname;
+		if (response.status === 401 && !/\/(auth\/login|users\/me)$/.test(path)) {
+			location.assign(`/login?next=${encodeURIComponent(location.pathname)}`);
+		}
+	}
+});
+
 export type UserOut = components['schemas']['UserOut'];
 export type SessionOut = components['schemas']['SessionOut'];
 export type SideOut = components['schemas']['SideOut'];
