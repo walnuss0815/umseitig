@@ -14,6 +14,7 @@ dependencies = [
     "pillow",
     "numpy",
     "pypdfium2",
+    "opencv-python-headless",
     "python-multipart>=0.0.37",
 ]
 
@@ -27,7 +28,6 @@ dev = [
     "ruff",
     "mypy",
     "pikepdf",
-    "opencv-python-headless",
 ]
 
 [build-system]
