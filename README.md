@@ -41,7 +41,9 @@ To import scans, open Import and choose Start listening, then scan into `import/
 
 Scan both sides of every photo at 600 dpi in colour, with the best JPEG quality (or a lossless format). Turn size detection on, and turn automatic rotation and skip blank pages off, so every back is kept and keeps the orientation of its front.
 
-The app straightens and crops the scans on its own: it finds the photo on the scanner background, straightens it and cuts away the background. The original file is never changed. Where it is not sure, for example a white back on a light background, the photo is listed under "Needs crop check" in the library, and you can adjust the crop in the editor.
+The app straightens and crops the scans on its own: it finds the photo on the scanner background, straightens it and cuts away the background. The original file is never changed. Where it is not sure, for example a white back on a light background, the photo is listed under "Needs crop check" in the library, and you can adjust the crop in the editor. If the crop is fine as it is, "OK as it is" takes the photo off that list.
+
+When you update from a version without automatic crop, the first start checks every existing scan, and the previews of most of them are rendered again with the new crop. On a big library this takes a while in the background; photos you cropped by hand are left alone.
 
 ## Development
 
