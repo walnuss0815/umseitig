@@ -126,7 +126,7 @@
 			<a
 				href={item.href}
 				aria-current={isActive(item.href) ? 'page' : undefined}
-				class="flex min-w-0 flex-1 flex-col items-center gap-1 px-1 py-2 text-xs font-medium hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
+				class="flex flex-auto flex-col items-center gap-1 px-1 py-2 text-center text-xs font-medium [overflow-wrap:anywhere] hyphens-auto hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
 			>
 				<item.icon class="size-5" aria-hidden="true" />
 				{item.label()}
