@@ -1,4 +1,5 @@
 import importlib.util
+import logging
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -124,6 +125,22 @@ def test_no_match_and_blank_query(places_db: Path) -> None:
 
 def test_missing_db_gives_nothing(tmp_path: Path) -> None:
     assert lookup("Breslau", db_path=tmp_path / "none.sqlite") == []
+
+
+def _empty_db(path: Path) -> None:
+    sqlite3.connect(path).close()
+
+
+@pytest.mark.parametrize("make", [lambda p: p.write_bytes(b"junk" * 100), _empty_db])
+def test_unusable_db_gives_nothing_and_warns_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, make: Callable[[Path], object]
+) -> None:
+    broken = tmp_path / "broken.sqlite"
+    make(broken)
+    with caplog.at_level(logging.WARNING, logger="umseitig.places.lookup"):
+        assert lookup("Breslau", db_path=broken) == []
+        assert lookup("Breslau", db_path=broken) == []
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
 
 
 def test_database_is_opened_read_only(places_db: Path) -> None:

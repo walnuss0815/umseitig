@@ -1,9 +1,13 @@
+import logging
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
 from umseitig.places.normalise import normalise
+
+log = logging.getLogger(__name__)
+_warned: set[Path] = set()
 
 __all__ = ["Candidate", "is_clear", "lookup", "normalise"]
 
@@ -34,19 +38,26 @@ def lookup(
 ) -> list[Candidate]:
     """Places whose current or alternative name equals `q` after folding, best first.
 
-    A missing database gives no candidates, the app then runs without places.
+    A missing or unusable database gives no candidates (the latter is logged once per file), the
+    app then runs without places.
     """
     norm = normalise(q)
     if not norm or not db_path.is_file():
         return []
     uri = f"{db_path.resolve().as_uri()}?mode=ro&immutable=1"
-    with closing(sqlite3.connect(uri, uri=True)) as conn:
-        rows = conn.execute(
-            "SELECT p.id, p.name, p.country, p.admin1, p.latitude, p.longitude, p.population,"
-            " p.feature_code, n.name, n.historic"
-            " FROM place_name n JOIN place p ON p.id = n.place_id WHERE n.norm = ?",
-            (norm,),
-        ).fetchall()
+    try:
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            rows = conn.execute(
+                "SELECT p.id, p.name, p.country, p.admin1, p.latitude, p.longitude, p.population,"
+                " p.feature_code, n.name, n.historic"
+                " FROM place_name n JOIN place p ON p.id = n.place_id WHERE n.norm = ?",
+                (norm,),
+            ).fetchall()
+    except sqlite3.DatabaseError as error:
+        if db_path not in _warned:
+            _warned.add(db_path)
+            log.warning("place database %s is unusable, place lookup is off: %s", db_path, error)
+        return []
     found = [
         Candidate(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], bool(r[9])) for r in rows
     ]
