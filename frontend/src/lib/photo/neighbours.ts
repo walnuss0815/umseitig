@@ -21,17 +21,18 @@ export function filterParams(params: URLSearchParams): URLSearchParams {
 export async function findNeighbours(
 	page: (cursor: string | null) => Promise<Page | null>,
 	id: string,
-	maxPages = 20
+	{ maxPages = 20, signal }: { maxPages?: number; signal?: AbortSignal } = {}
 ): Promise<Neighbours | null> {
 	let cursor: string | null = null;
 	let before: string | null = null;
 	for (let n = 0; n < maxPages; n++) {
+		if (signal?.aborted) return null;
 		const current = await page(cursor);
 		if (!current) return null;
 		const at = current.items.findIndex((item) => item.id === id);
 		if (at >= 0) {
 			let next: string | null = current.items[at + 1]?.id ?? null;
-			if (next === null && current.next_cursor) {
+			if (next === null && current.next_cursor && !signal?.aborted) {
 				next = (await page(current.next_cursor))?.items[0]?.id ?? null;
 			}
 			return { prev: at > 0 ? current.items[at - 1].id : before, next };

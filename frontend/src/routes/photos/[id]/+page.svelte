@@ -3,6 +3,9 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	// leaving the page ends the search for the neighbours
+	$effect(() => data.stopPaging);
 </script>
 
 {#if data.user}

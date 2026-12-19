@@ -41,7 +41,18 @@ describe('findNeighbours', () => {
 		const { page, calls } = pages(100, 5);
 		expect(await findNeighbours(page, 'x')).toBeNull();
 		expect(calls).toHaveLength(20);
-		expect(await findNeighbours(page, '99', 3)).toBeNull();
+		expect(await findNeighbours(page, '99', { maxPages: 3 })).toBeNull();
+	});
+
+	it('stops asking when told to', async () => {
+		const { page, calls } = pages(100, 5);
+		const controller = new AbortController();
+		const seen = (cursor: string | null) => {
+			if (calls.length === 1) controller.abort();
+			return page(cursor);
+		};
+		expect(await findNeighbours(seen, '99', { signal: controller.signal })).toBeNull();
+		expect(calls).toHaveLength(2);
 	});
 
 	it('gives up when a request failed', async () => {
