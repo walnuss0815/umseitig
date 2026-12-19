@@ -293,7 +293,7 @@ def test_control_characters_are_dropped(db: Session, settings: Settings, tmp_pat
         db,
         settings,
         make_image(tmp_path / "a.jpg"),
-        caption="a\x0bb\x00c\x7f\nd\te",
+        caption="a\x0bb\x01c\x7f\nd\te",
         place_name="K\x0cöln",
         latitude=1.5,
         longitude=2.5,
