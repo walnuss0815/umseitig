@@ -18,6 +18,10 @@
 
 	let renaming = $state<TagOut | null>(null);
 	let deleting = $state<TagOut | null>(null);
+	// takes focus when the delete button of the tag is gone
+	let heading = $state<HTMLElement>();
+	let deleted = false;
+	let removing = false;
 
 	async function saved() {
 		renaming = null;
@@ -25,17 +29,30 @@
 	}
 
 	async function remove(tag: TagOut) {
-		deleting = null;
+		if (removing) return;
+		removing = true;
 		try {
 			const { error, response } = await api.DELETE('/tags/{tag_id}', {
 				params: { path: { tag_id: tag.id } }
 			});
 			if (!response.ok) toast.error(errorText(error, response));
-			else toast.success(m.tags_deleted({ name: tag.name }));
+			else {
+				toast.success(m.tags_deleted({ name: tag.name }));
+				deleted = true;
+			}
 		} catch {
 			toast.error(m.error_unknown());
 		}
 		await invalidate('app:tags');
+		removing = false;
+		deleting = null;
+	}
+
+	function afterClose(event: Event) {
+		if (!deleted) return;
+		deleted = false;
+		event.preventDefault();
+		heading?.focus();
 	}
 </script>
 
@@ -46,7 +63,7 @@
 				{m.settings_title()}
 			</a>
 		</p>
-		<h1 class="text-xl font-semibold">{m.tags_title()}</h1>
+		<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.tags_title()}</h1>
 	</div>
 
 	{#if data.failed}
@@ -104,4 +121,5 @@
 	destructive
 	onconfirm={() => deleting && remove(deleting)}
 	oncancel={() => (deleting = null)}
+	oncloseautofocus={afterClose}
 />

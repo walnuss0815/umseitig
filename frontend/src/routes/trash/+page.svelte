@@ -38,6 +38,8 @@
 
 	let busy = $state(false);
 	let deleting = $state(false);
+	// takes focus when the buttons of the selection bar are gone
+	let heading = $state<HTMLElement>();
 
 	const day = (at: string) =>
 		new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }).format(new Date(at));
@@ -51,6 +53,7 @@
 			if (response.ok) {
 				toast.success(done(count));
 				selection.clear();
+				if (!deleting) heading?.focus();
 			} else {
 				toast.error(errorText(error, response));
 			}
@@ -64,13 +67,20 @@
 	}
 
 	async function purge() {
-		deleting = false;
 		await run('/trash/delete', (count) => m.trash_deleted({ count }));
+		deleting = false;
+	}
+
+	// The Delete button is gone once everything selected was deleted: the heading gets focus.
+	function afterClose(event: Event) {
+		if (selection.count > 0) return;
+		event.preventDefault();
+		heading?.focus();
 	}
 </script>
 
 <div class="grid gap-4 p-4">
-	<h1 class="text-xl font-semibold">{m.trash_title()}</h1>
+	<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.trash_title()}</h1>
 	<p class="text-sm text-muted-foreground">{m.trash_intro()}</p>
 
 	{#if data.failed}
@@ -154,4 +164,5 @@
 	destructive
 	onconfirm={purge}
 	oncancel={() => (deleting = false)}
+	oncloseautofocus={afterClose}
 />

@@ -100,6 +100,7 @@ test('restoring brings photos back to the grid', async () => {
 	await expect(trashTile(page, album.frontSideIds[1])).toHaveCount(0);
 	await expect(trashTile(page, album.frontSideIds[2])).toHaveCount(1);
 	await expect(bar(page)).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: m.trash_title })).toBeFocused();
 
 	await page.goto(`/?album_id=${album.albumId}`);
 	await expect(tiles(page)).toHaveCount(2);
@@ -155,6 +156,7 @@ test('an admin deletes for good after a confirmation with the count', async () =
 	await confirm.getByRole('button', { name: m.trash_delete }).click();
 	await expect(page.getByText(m.trash_deleted.replace('{count}', '1'))).toBeVisible();
 	await expect(tile).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: m.trash_title })).toBeFocused();
 	expect((await admin.request.get(`/api/v1/photos/${album.photoIds[2]}`)).status()).toBe(404);
 	await page.close();
 });
