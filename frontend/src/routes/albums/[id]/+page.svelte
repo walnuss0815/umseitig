@@ -20,6 +20,7 @@
 	let editor = $state<{ setCover: (side: string | null) => Promise<void> }>();
 	let editing = $state(false);
 	let deleting = $state(false);
+	let heading = $state<HTMLElement>();
 
 	const refresh = () => void invalidate('app:album');
 
@@ -133,8 +134,9 @@
 			</div>
 		{/if}
 
-		<h2 class="text-lg font-semibold">{m.photos_title()}</h2>
+		<h2 bind:this={heading} tabindex="-1" class="text-lg font-semibold">{m.photos_title()}</h2>
 		<PhotoBrowser
+			{heading}
 			query={{ album_id: album.id }}
 			albums={data.albums}
 			tags={data.tags}

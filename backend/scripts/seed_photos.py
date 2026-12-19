@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from PIL import Image
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
@@ -42,12 +43,16 @@ def previews(data_dir: Path) -> list[bytes]:
     return out
 
 
-def seed(data_dir: Path, count: int) -> None:
+def seed(data_dir: Path, count: int) -> bool:
+    """False when the database was seeded before (a retried run must not double the photos)."""
     settings = Settings(secret_key="x" * 32, data_dir=data_dir)
     engine = make_engine(settings.database_url)
     images = previews(data_dir)
     album, tag = Album(name=ALBUM), Tag(name=TAG, name_key=TAG.lower())
     with Session(engine) as db:
+        if db.scalar(select(Album.id).where(Album.name == ALBUM)):
+            engine.dispose()
+            return False
         db.add_all([album, tag])
         db.flush()
         for i in range(count):
@@ -95,11 +100,11 @@ def seed(data_dir: Path, count: int) -> None:
                 db.add(PhotoTag(photo_id=photo.id, tag_id=tag.id))
         db.commit()
     engine.dispose()
+    return True
 
 
 if __name__ == "__main__":
     if not 2 <= len(sys.argv) <= 3:
         sys.exit(__doc__)
     amount = int(sys.argv[2]) if len(sys.argv) == 3 else 2000
-    seed(Path(sys.argv[1]), amount)
-    print(f"seeded {amount} photos")
+    print(f"seeded {amount} photos" if seed(Path(sys.argv[1]), amount) else "already seeded")

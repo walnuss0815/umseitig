@@ -25,7 +25,9 @@
 		canEdit,
 		onsaved = () => {},
 		inAlbum = false,
-		oncover
+		oncover,
+		list = new PhotoList(),
+		heading
 	}: {
 		query: PhotoQuery;
 		albums: AlbumOut[];
@@ -37,11 +39,23 @@
 		// the query's album is the page's own: its photos can be removed from it, one can be its cover
 		inAlbum?: boolean;
 		oncover?: (frontSideId: string) => void;
+		// kept by the page when the grid should outlive it (coming back shows it as it was)
+		list?: PhotoList;
+		// takes focus when a bulk edit went through: the buttons of the selection bar are gone
+		heading?: HTMLElement;
 	} = $props();
 
-	const list = new PhotoList();
 	const selection = new Selection<PhotoRef>();
-	const bulk = new PhotoBulk(list, selection, () => onsaved());
+	// the list is given once; a page that wants another makes a new browser
+	const bulk = new PhotoBulk(
+		untrack(() => list),
+		selection,
+		() => {
+			onsaved();
+			// a dialog hands focus to the heading when it has closed
+			if (!dialog && !trashing) heading?.focus();
+		}
+	);
 
 	// A new filter starts the list over; the selection belongs to the old one.
 	const link = $derived(queryString(query));
@@ -49,7 +63,9 @@
 		const next = parseQuery(new URLSearchParams(link));
 		untrack(() => {
 			selection.clear();
-			void list.reset(next);
+			// the same query again (back from a photo) brings the grid up to date where it is
+			if (list.items.length > 0 && queryString(list.query) === link) void list.refresh();
+			else void list.reset(next);
 		});
 	});
 	// Selected photos that are gone from the list are forgotten; the others take their new version.
@@ -68,8 +84,15 @@
 	}
 
 	async function trash() {
-		trashing = false;
 		await run({ trash: true });
+		trashing = false;
+	}
+
+	// After a saved bulk edit the buttons of the selection bar are gone: the heading gets focus.
+	function afterClose(event: Event) {
+		if (!bulk.saved) return;
+		event.preventDefault();
+		heading?.focus();
 	}
 
 	const cover = $derived(
@@ -116,6 +139,7 @@
 		{albums}
 		{tags}
 		onclose={() => (dialog = null)}
+		oncloseautofocus={afterClose}
 	/>
 {/if}
 
@@ -127,5 +151,6 @@
 	destructive
 	onconfirm={trash}
 	oncancel={() => (trashing = false)}
+	oncloseautofocus={afterClose}
 />
 <ConflictDialog {bulk} {list} />
