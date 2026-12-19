@@ -7,5 +7,8 @@ import { join } from 'node:path';
 export const E2E_ROOT = join(tmpdir(), 'umseitig-e2e');
 export const serverDir = (port: number | string) => join(E2E_ROOT, String(port));
 
+// Where a server's folder targets write (`UMSEITIG_EXPORT_DIR`, see playwright.config.ts).
+export const exportDir = (port: number | string) => join(serverDir(port), 'export');
+
 // For a path inside a shell command.
 export const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;

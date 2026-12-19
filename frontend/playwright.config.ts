@@ -13,6 +13,8 @@ const locales = [
 const LIBRARY = ['**/albums.spec.ts', '**/trash.spec.ts'];
 // The photo page spec imports photos of its own and runs last, so that it leaves the others' counts alone.
 const PHOTO = '**/photo.spec.ts';
+// The export spec imports an album of its own and sends it out; it runs after the others for the same reason.
+const EXPORT = '**/export.spec.ts';
 
 export default defineConfig({
 	testDir: 'e2e',
@@ -29,13 +31,14 @@ export default defineConfig({
 	projects: locales.flatMap(({ name, locale, port }) => {
 		const use = { locale, baseURL: `http://localhost:${port}` };
 		return [
-			{ name, use, testIgnore: [...LIBRARY, PHOTO] },
+			{ name, use, testIgnore: [...LIBRARY, PHOTO, EXPORT] },
 			{ name: `${name}-library`, use, testMatch: LIBRARY, dependencies: [name] },
-			{ name: `${name}-photo`, use, testMatch: PHOTO, dependencies: [`${name}-library`] }
+			{ name: `${name}-photo`, use, testMatch: PHOTO, dependencies: [`${name}-library`] },
+			{ name: `${name}-export`, use, testMatch: EXPORT, dependencies: [`${name}-photo`] }
 		];
 	}),
 	webServer: locales.map(({ port }) => ({
-		command: `dir=${quote(serverDir(port))}; rm -rf "$dir"; mkdir -p "$dir/data" "$dir/import"; export UMSEITIG_DATA_DIR="$dir/data" UMSEITIG_IMPORT_DIR="$dir/import"; exec uv run --locked --project ../backend umseitig serve --port ${port}`,
+		command: `dir=${quote(serverDir(port))}; rm -rf "$dir"; mkdir -p "$dir/data" "$dir/import" "$dir/export"; export UMSEITIG_DATA_DIR="$dir/data" UMSEITIG_IMPORT_DIR="$dir/import" UMSEITIG_EXPORT_DIR="$dir/export"; exec uv run --locked --project ../backend umseitig serve --port ${port}`,
 		url: `http://localhost:${port}/health/ready`,
 		env: {
 			UMSEITIG_SECRET_KEY: 'playwright-secret-key-0123456789abcdef',
