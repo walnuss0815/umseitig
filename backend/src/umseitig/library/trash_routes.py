@@ -114,8 +114,9 @@ def delete_for_good(
     body: TrashIn, _: Admin, db: DbSession, request: Request
 ) -> TrashDone | JSONResponse:
     photo_ids, side_ids = sorted(set(body.photo_ids)), sorted(set(body.side_ids))
-    problem = trash.check_in_trash(db, photo_ids, side_ids)
+    problem = trash.purge(
+        db, request.app.state.settings.data_dir, utcnow(), photo_ids, side_ids, strict=True
+    )
     if problem:
         return _refusal(problem)
-    trash.purge(db, request.app.state.settings.data_dir, utcnow(), photo_ids, side_ids)
     return TrashDone(photos=len(photo_ids), sides=len(side_ids))

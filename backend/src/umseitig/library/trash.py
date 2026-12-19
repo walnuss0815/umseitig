@@ -92,12 +92,6 @@ def _locked(
     return list(photos.values()), list(sides.values()), None
 
 
-def check_in_trash(
-    db: Session, photo_ids: Sequence[UUID], side_ids: Sequence[UUID]
-) -> Problem | None:
-    return _locked(db, photo_ids, side_ids)[2]
-
-
 def _standalone(
     db: Session, side: PhotoSide, file: SourceFile, session: ImportSession | None
 ) -> None:
@@ -150,6 +144,9 @@ def restore(db: Session, photo_ids: Sequence[UUID], side_ids: Sequence[UUID]) ->
     closed. In a closed session, and for a file without session, the photos are already visible
     and may be edited, so the image becomes a photo of its own instead.
     """
+    # shortcut: restore locks session, photos, then albums (when re-pairing), against the order of
+    # the purge, so a concurrent album edit can rarely end in a deadlock error; lock the albums
+    # first if that is ever seen
     files = {
         f.id: f
         for f in db.scalars(
@@ -204,12 +201,14 @@ def purge(
     side_ids: Collection[UUID] = (),
     *,
     cutoff: datetime | None = None,
-) -> None:
+    strict: bool = False,
+) -> Problem | None:
     """Deletes trashed photos and discarded sides for good, files last.
 
-    Rows that left the trash since the caller looked are skipped, and with a `cutoff` so are rows
-    trashed after it. Dependent rows go before the photo, the files only after the commit, when
-    no row can be seen using them any more.
+    With `strict` an id that is unknown or not in the trash is returned as a problem and nothing
+    is deleted; otherwise such rows, and with a `cutoff` rows trashed after it, are skipped.
+    Dependent rows go before the photo, the files only after the commit, when no row can be seen
+    using them any more.
     """
 
     def due(at: datetime | None) -> bool:
@@ -221,6 +220,8 @@ def purge(
     albums = set(db.scalars(select(AlbumPhoto.album_id).where(AlbumPhoto.photo_id.in_(photo_ids))))
     albums |= set(db.scalars(select(Album.id).where(Album.cover_side_id.in_(near))))
     _lock_rows(db, Album, albums)
+    if strict and (problem := _locked(db, sorted(photo_ids), sorted(side_ids))[2]):
+        return problem
     photos = [p.id for p in _lock_rows(db, Photo, photo_ids) if due(p.deleted_at)]
     sides = {s.id for s in _lock_rows(db, PhotoSide, side_ids) if due(s.discarded_at)}
     sides |= set(db.scalars(select(PhotoSide.id).where(PhotoSide.photo_id.in_(photos))))
@@ -252,6 +253,7 @@ def purge(
     )
     db.commit()
     delete_unreferenced_files(db, data_dir, sha256s, sides, now=now.timestamp())
+    return None
 
 
 def purge_expired(db: Session, data_dir: Path, now: datetime) -> None:

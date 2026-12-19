@@ -419,12 +419,49 @@ def test_purge_locks_albums_before_photos(db: Session, engine: Engine, settings:
 
     trash.purge_expired(db, settings.data_dir, CLOCK)
 
-    def first(table: str) -> int:
-        write = rf"^(UPDATE {table} SET|SELECT [^;]*?FROM {table}\s+WHERE[^;]*FOR UPDATE)"
-        return next(i for i, sql in enumerate(seen) if re.match(write, sql, re.S))
+    assert first_lock(seen, "album") < first_lock(seen, "photo")
+    assert first_lock(seen, "album") < next(
+        i for i, q in enumerate(seen) if "DELETE FROM album_photo" in q
+    )
 
-    assert first("album") < first("photo")
-    assert first("album") < next(i for i, q in enumerate(seen) if "DELETE FROM album_photo" in q)
+
+def first_lock(seen: list[str], table: str) -> int:
+    write = rf"^(UPDATE {table} SET|SELECT [^;]*?FROM {table}\s+WHERE[^;]*FOR UPDATE)"
+    return next(i for i, sql in enumerate(seen) if re.match(write, sql, re.S))
+
+
+def test_delete_for_good_locks_albums_before_photos(
+    client: TestClient, login_as: Callable[[str], TestClient], db: Session, settings: Settings
+) -> None:
+    photo = trashed(db, settings.data_dir, YOUNG)
+    album = Album(name="a")
+    db.add(album)
+    db.flush()
+    db.add(AlbumPhoto(album_id=album.id, photo_id=photo.id, position=0))
+    db.commit()
+    login_as("admin")
+    seen: list[str] = []
+    event.listen(client.app.state.engine, "before_cursor_execute", lambda *a: seen.append(a[2]))  # type: ignore[attr-defined]
+
+    response = client.post("/api/v1/trash/delete", json={"photo_ids": [str(photo.id)]})
+
+    assert response.status_code == 200
+    assert first_lock(seen, "album") < first_lock(seen, "photo")
+
+
+def test_purge_bumps_only_the_albums_whose_cover_it_clears(db: Session, settings: Settings) -> None:
+    gone, kept = trashed(db, settings.data_dir, OLD), live_photo(db, settings)
+    covered = Album(name="covered", cover_side_id=front_of(db, gone).id)
+    other = Album(name="other", cover_side_id=front_of(db, kept).id)
+    db.add_all([covered, other])
+    db.commit()
+    assert (covered.version, other.version) == (1, 1)
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    db.expire_all()
+    assert (covered.cover_side_id, covered.version) == (None, 2)
+    assert (other.cover_side_id is not None, other.version) == (True, 1)
 
 
 def test_a_failing_batch_does_not_stop_the_others(

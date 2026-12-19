@@ -47,5 +47,8 @@ def sweep_orphan_originals(db: Session, data_dir: Path, *, now: float | None = N
     for path in (data_dir / "originals").glob("??/??/*"):
         sha256 = path.name.partition(".")[0]
         if re.fullmatch(r"[0-9a-f]{64}", sha256) and sha256 not in known:
-            if path.stat().st_ctime < cutoff:
-                path.unlink(missing_ok=True)
+            try:
+                if path.stat().st_ctime < cutoff:
+                    path.unlink()
+            except FileNotFoundError:
+                continue  # removed by someone else meanwhile

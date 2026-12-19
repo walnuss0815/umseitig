@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from tests.test_import_models import make_side, make_source
-from umseitig.storage.cleanup import delete_unreferenced_files
+from umseitig.storage.cleanup import delete_unreferenced_files, sweep_orphan_originals
 from umseitig.storage.originals import original_relpath
 from umseitig.storage.previews import preview_relpaths
 
@@ -68,3 +68,15 @@ def test_previews_of_the_given_sides_go(db: Session, tmp_path: Path) -> None:
 
 def test_missing_files_are_fine(db: Session, tmp_path: Path) -> None:
     delete_unreferenced_files(db, tmp_path, {"ef" * 32}, {uuid.uuid7()})
+
+
+def test_sweep_skips_a_file_that_vanishes(db: Session, tmp_path: Path) -> None:
+    gone, orphan = "ab" * 32, "cd" * 32
+    dangling = tmp_path / original_relpath(gone, "jpg")
+    dangling.parent.mkdir(parents=True)
+    dangling.symlink_to(
+        tmp_path / "nowhere"
+    )  # listed, but stat fails like a file deleted meanwhile
+    removed = write(tmp_path, original_relpath(orphan, "jpg"))
+    sweep_orphan_originals(db, tmp_path, now=time.time() + 7200)
+    assert not removed.exists()
