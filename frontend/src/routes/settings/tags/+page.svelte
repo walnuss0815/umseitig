@@ -1,0 +1,106 @@
+<script lang="ts">
+	import { invalidate } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import { toast } from 'svelte-sonner';
+	import { api, type TagOut } from '#lib/api/client.js';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import TagRenameDialog from '#lib/components/tags/TagRenameDialog.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
+	import { errorText } from '#lib/errors.js';
+	import { m } from '#lib/paraglide/messages.js';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	let renaming = $state<TagOut | null>(null);
+	let deleting = $state<TagOut | null>(null);
+
+	async function saved() {
+		renaming = null;
+		await invalidate('app:tags');
+	}
+
+	async function remove(tag: TagOut) {
+		deleting = null;
+		try {
+			const { error, response } = await api.DELETE('/tags/{tag_id}', {
+				params: { path: { tag_id: tag.id } }
+			});
+			if (!response.ok) toast.error(errorText(error, response));
+			else toast.success(m.tags_deleted({ name: tag.name }));
+		} catch {
+			toast.error(m.error_unknown());
+		}
+		await invalidate('app:tags');
+	}
+</script>
+
+<div class="grid gap-4 p-4">
+	<div class="grid gap-1">
+		<p class="text-sm text-muted-foreground">
+			<a href={resolve('/settings')} class="underline-offset-4 hover:underline">
+				{m.settings_title()}
+			</a>
+		</p>
+		<h1 class="text-xl font-semibold">{m.tags_title()}</h1>
+	</div>
+
+	{#if data.failed}
+		<p role="alert" class="text-sm text-destructive">{m.tags_load_failed()}</p>
+	{:else if data.tags.length === 0}
+		<p class="py-8 text-center text-muted-foreground">{m.tags_empty()}</p>
+	{:else}
+		<Table.Root>
+			<Table.Header>
+				<Table.Row>
+					<Table.Head>{m.tag_name()}</Table.Head>
+					<Table.Head>{m.tags_col_photos()}</Table.Head>
+					<Table.Head></Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				{#each data.tags as tag (tag.id)}
+					<Table.Row>
+						<Table.Cell class="font-medium break-words whitespace-normal">{tag.name}</Table.Cell>
+						<Table.Cell>{tag.photo_count}</Table.Cell>
+						<Table.Cell class="text-right whitespace-nowrap">
+							<Button
+								variant="ghost"
+								size="icon"
+								aria-label="{m.tags_rename()}: {tag.name}"
+								onclick={() => (renaming = tag)}
+							>
+								<PencilIcon aria-hidden="true" />
+							</Button>
+							<Button
+								variant="ghost"
+								size="icon"
+								aria-label="{m.tags_delete()}: {tag.name}"
+								onclick={() => (deleting = tag)}
+							>
+								<Trash2Icon aria-hidden="true" />
+							</Button>
+						</Table.Cell>
+					</Table.Row>
+				{/each}
+			</Table.Body>
+		</Table.Root>
+	{/if}
+</div>
+
+{#if renaming}
+	<TagRenameDialog tag={renaming} onclose={() => (renaming = null)} onsaved={saved} />
+{/if}
+
+<ConfirmDialog
+	open={deleting !== null}
+	title={m.tags_delete_title({ name: deleting?.name ?? '' })}
+	description={m.tags_delete_text({ count: deleting?.photo_count ?? 0 })}
+	confirm={m.tags_delete()}
+	destructive
+	onconfirm={() => deleting && remove(deleting)}
+	oncancel={() => (deleting = null)}
+/>

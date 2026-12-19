@@ -21,15 +21,13 @@
 	let { user, children }: { user: UserOut; children: Snippet } = $props();
 
 	const editor = $derived(user.role === 'admin' || user.role === 'editor');
-	// shortcut: the album and trash pages come with their own tasks and are not in the typed route
-	// list yet, so the casts only silence that; drop them once the routes exist.
 	const nav = $derived([
 		{ href: resolve('/'), label: () => m.nav_photos(), icon: ImageIcon },
-		{ href: resolve('/albums' as '/'), label: () => m.nav_albums(), icon: FolderIcon },
+		{ href: resolve('/albums'), label: () => m.nav_albums(), icon: FolderIcon },
 		...(editor
 			? [
 					{ href: resolve('/import'), label: () => m.nav_import(), icon: ScanIcon },
-					{ href: resolve('/trash' as '/'), label: () => m.nav_trash(), icon: TrashIcon }
+					{ href: resolve('/trash'), label: () => m.nav_trash(), icon: TrashIcon }
 				]
 			: []),
 		{ href: resolve('/settings'), label: () => m.nav_settings(), icon: SettingsIcon }

@@ -9,12 +9,17 @@
 		disabled,
 		onopen,
 		onrotate,
-		ontrash
+		ontrash,
+		onremove,
+		oncover
 	}: {
 		disabled: boolean;
 		onopen: (kind: BulkKind) => void;
 		onrotate: (degrees: 90 | 180 | 270) => void;
 		ontrash: () => void;
+		// on an album page: take the photos out of the album / make the one selected its cover
+		onremove?: () => void;
+		oncover?: () => void;
 	} = $props();
 </script>
 
@@ -55,6 +60,14 @@
 	{ label: m.bulk_rotate_180(), run: () => onrotate(180) },
 	{ label: m.bulk_rotate_270(), run: () => onrotate(270) }
 ])}
+{#if oncover}
+	<Button variant="outline" class="px-3" {disabled} onclick={oncover}>{m.album_use_cover()}</Button>
+{/if}
+{#if onremove}
+	<Button variant="outline" class="px-3" {disabled} onclick={onremove}>
+		{m.album_remove_photos()}
+	</Button>
+{/if}
 <Button variant="destructive" class="px-3" {disabled} onclick={ontrash}>
 	{m.bulk_trash()}
 </Button>

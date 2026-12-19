@@ -150,6 +150,11 @@
 		</Card.Content>
 	</Card.Root>
 
+	{#if user?.role === 'admin' || user?.role === 'editor'}
+		<Button variant="outline" href={resolve('/settings/tags')} class="justify-self-start">
+			{m.tags_title()}
+		</Button>
+	{/if}
 	{#if user?.role === 'admin'}
 		<Button variant="outline" href={resolve('/settings/users')} class="justify-self-start">
 			{m.nav_users()}

@@ -10,8 +10,15 @@
 	let {
 		list,
 		query,
-		selection = null
-	}: { list: PhotoList; query: PhotoQuery; selection?: Selection<PhotoRef> | null } = $props();
+		selection = null,
+		empty
+	}: {
+		list: PhotoList;
+		query: PhotoQuery;
+		selection?: Selection<PhotoRef> | null;
+		// what an empty grid says, when the filters do not explain it
+		empty?: string;
+	} = $props();
 
 	const cards = $derived(list.items.map(photoCard));
 	const link = $derived(queryString(query));
@@ -52,6 +59,6 @@
 	</div>
 {:else if list.items.length === 0}
 	<p class="py-8 text-center text-muted-foreground">
-		{hasFilter(query) ? m.photos_none_match() : m.photos_empty()}
+		{empty ?? (hasFilter(query) ? m.photos_none_match() : m.photos_empty())}
 	</p>
 {/if}
