@@ -1,4 +1,6 @@
+import base64
 import datetime as dt
+import json
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -10,6 +12,8 @@ from sqlalchemy.orm import Session
 
 from tests.test_import_models import make_side, make_source
 from umseitig.config import Settings
+from umseitig.library import history as library_history
+from umseitig.library import photos
 from umseitig.models import (
     Album,
     AlbumPhoto,
@@ -713,3 +717,127 @@ def test_undo_of_tags_recreates_a_deleted_tag(api: TestClient, db: Session) -> N
     response = api.post(f"/api/v1/photos/{photo.id}/undo", json={"change_id": change["id"]})
     assert response.status_code == 200, response.text
     assert [t["name"] for t in response.json()["tags"]] == ["Sea"]
+
+
+# --- fix round 1 ------------------------------------------------------------------------------
+
+
+def encode(value: Any) -> str:
+    return base64.urlsafe_b64encode(json.dumps(value).encode()).decode()
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        [False, None, "2026-01-01T00:00:00+00:00", 5],
+        {"a": 1, "b": 2, "c": 3, "d": 4},
+        [],
+        [False, None, "2026-01-01T00:00:00+00:00"],
+        [False, 7, "2026-01-01T00:00:00+00:00", str(uuid.uuid4())],
+        [False, None, None, str(uuid.uuid4())],
+        ["no", None, "2026-01-01T00:00:00+00:00", str(uuid.uuid4())],
+        "text",
+        None,
+    ],
+)
+def test_tampered_cursor_is_refused(api: TestClient, db: Session, shape: Any) -> None:
+    response = api.get("/api/v1/photos", params={"cursor": encode(shape)})
+    assert (response.status_code, response.json()) == (422, {"detail": "invalid_cursor"})
+
+
+def test_unknown_fields_are_refused(api: TestClient, db: Session) -> None:
+    photo = seed(db)
+    for body in (
+        {"caption": "x", "caption_": "y"},
+        {"place": {"name": "Rome", "altitude": 3}},
+    ):
+        assert patch(api, photo, **body).status_code == 422
+    for ops in ({"trash": True, "delete": True}, {"place": {"nme": "Rome"}}):
+        assert bulk(api, [photo], **ops).status_code == 422
+    odd_item = {
+        "items": [{"photo_id": str(photo.id), "version": 1, "x": 1}],
+        "set": {"trash": True},
+    }
+    odd_body = {"items": items([photo]), "set": {"trash": True}, "extra": 1}
+    for odd in (odd_item, odd_body):
+        assert api.post("/api/v1/photos/bulk", json=odd).status_code == 422
+    assert db.get_one(Photo, photo.id).version == 1
+
+
+def test_resolve_tags_reuses_a_tag_created_in_between(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db.add(Tag(name="Sea", name_key="sea"))
+    db.commit()
+    real = library_history._existing
+    calls: list[int] = []
+
+    def stale(session: Session, keys: Any) -> Any:
+        calls.append(1)  # the first look is blind to the tag, as if it was created just after
+        return {} if len(calls) == 1 else real(session, keys)
+
+    monkeypatch.setattr(library_history, "_existing", stale)
+    tags = library_history.resolve_tags(db, ["SEA", "Zoo", "sea"])
+    db.commit()
+    assert sorted(t.name for t in tags) == ["Sea", "Zoo"]
+    assert sorted(t.name for t in db.scalars(select(Tag))) == ["Sea", "Zoo"]
+
+
+def test_resolve_tags_creates_missing_tags_once(db: Session) -> None:
+    first = library_history.resolve_tags(db, ["Zoo", "ant", "zoo"])
+    again = library_history.resolve_tags(db, ["ANT", "Zoo"])
+    db.commit()
+    assert {t.id for t in first} == {t.id for t in again}
+    assert sorted(t.name for t in db.scalars(select(Tag))) == ["Zoo", "ant"]
+
+
+def test_single_undo_is_not_a_batch(api: TestClient, db: Session) -> None:
+    photo = seed(db)
+    patch(api, photo, caption="one")
+    change = history(api, photo)[0]
+    response = api.post(f"/api/v1/photos/{photo.id}/undo", json={"change_id": change["id"]})
+    assert response.status_code == 200
+    assert history(api, photo)[0]["batch_id"] is None
+
+
+def test_undo_reads_the_change_under_the_lock(
+    api: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    photo = seed(db)
+    patch(api, photo, caption="one")
+    change = history(api, photo)[0]
+    real = photos.lock_photos
+
+    def lock_then_lose_the_change(session: Session, wanted: Any) -> Any:
+        db.query(ChangeLog).delete()  # gone before the lock is granted
+        db.commit()
+        return real(session, wanted)
+
+    monkeypatch.setattr(photos, "lock_photos", lock_then_lose_the_change)
+    response = api.post(f"/api/v1/photos/{photo.id}/undo", json={"change_id": change["id"]})
+    assert response.status_code == 404
+    db.expire_all()
+    assert db.get_one(Photo, photo.id).caption == "one"
+
+
+def test_clearing_a_cover_bumps_the_album_version(api: TestClient, db: Session) -> None:
+    album, other = Album(name="A"), Album(name="B")
+    photo = seed(db)
+    db.add_all([album, other])
+    db.flush()
+    db.add_all(
+        [
+            AlbumPhoto(album_id=album.id, photo_id=photo.id, position=0),
+            AlbumPhoto(album_id=other.id, photo_id=photo.id, position=0),
+        ]
+    )
+    front = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == photo.id)).one()
+    album.cover_side_id = front.id
+    db.commit()
+    patch(api, photo, albums=[str(other.id)])
+    db.expire_all()
+    assert (db.get_one(Album, album.id).cover_side_id, db.get_one(Album, album.id).version) == (
+        None,
+        2,
+    )
+    assert db.get_one(Album, other.id).version == 1

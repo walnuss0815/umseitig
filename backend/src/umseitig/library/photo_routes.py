@@ -81,7 +81,7 @@ def undo_batch(batch_id: uuid.UUID, user: Editor, db: DbSession) -> BulkResult:
 @router.get("/photos/{photo_id}/download")
 def download(photo_id: uuid.UUID, user: Viewer, db: DbSession, request: Request) -> FileResponse:
     photo = photos.get_photo(db, photo_id, editor=at_least(Role(user.role), Role.editor))
-    front = photos.front_of(db, photo)
+    front = photos.front_of(photo)
     path = (
         request.app.state.settings.data_dir / preview_relpaths(front.id, front.edit_version)["full"]
     )

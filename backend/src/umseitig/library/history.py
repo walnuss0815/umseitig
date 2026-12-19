@@ -1,8 +1,11 @@
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, object_session
 
 from umseitig.models import Album, AlbumPhoto, ChangeLog, Photo, PhotoSide, Tag
@@ -50,19 +53,34 @@ def tag_key(name: str) -> str:
     return name.casefold().strip()
 
 
+def _insert(db: Session) -> Any:
+    return postgresql_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+
+
+def _existing(db: Session, keys: Iterable[str]) -> dict[str, Tag]:
+    rows = db.scalars(
+        select(Tag).where(Tag.name_key.in_(set(keys))).execution_options(populate_existing=True)
+    )
+    return {t.name_key: t for t in rows}
+
+
 def resolve_tags(db: Session, names: list[str]) -> list[Tag]:
     """Existing tags by `name_key`, missing ones created; the same name twice gives one tag."""
     keys: dict[str, str] = {}
     for name in names:
         if name.strip():
             keys.setdefault(tag_key(name), name.strip())  # the first spelling names a new tag
-    found = {t.name_key: t for t in db.scalars(select(Tag).where(Tag.name_key.in_(keys)))}
-    for key, name in keys.items():
-        # shortcut: two requests creating the same new tag at once fail on the unique key,
-        # upgrade to a retry when that shows up.
-        if key not in found:
-            found[key] = Tag(name=name, name_key=key)
-            db.add(found[key])
+    found = _existing(db, keys)
+    missing = sorted(keys.keys() - found.keys())
+    if missing:
+        # sorted, and a lost race is no error: the other request's tag is read back below
+        db.execute(
+            _insert(db)(Tag)
+            .values([{"id": uuid.uuid7(), "name": keys[k], "name_key": k} for k in missing])
+            .on_conflict_do_nothing(index_elements=["name_key"])
+        )
+        # shortcut: a tag deleted while a request attaches it is skipped here, last write wins
+        found = _existing(db, keys)
     return list(found.values())
 
 
@@ -82,7 +100,7 @@ def _set_albums(photo: Photo, album_ids: list[Any]) -> None:
             db.execute(
                 update(Album)
                 .where(Album.id == album_id, Album.cover_side_id.in_(sides))
-                .values(cover_side_id=None)
+                .values(cover_side_id=None, version=Album.version + 1)
             )
     for album_id in sorted(wanted - rows.keys()):
         last = db.scalar(

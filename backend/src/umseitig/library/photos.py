@@ -32,7 +32,8 @@ from umseitig.library.schemas import (
     PhotoOut,
     PhotoPage,
     PhotoPatch,
-    SideOut,
+    PhotoSideOut,
+    PlaceIn,
     TagRef,
 )
 from umseitig.models import (
@@ -77,8 +78,8 @@ def _ids(ids: Iterable[uuid.UUID]) -> list[str]:
 # --- reading ---------------------------------------------------------------------------------
 
 
-def _side_out(side: PhotoSide | None) -> SideOut | None:
-    return SideOut.model_validate(side, from_attributes=True) if side else None
+def _side_out(side: PhotoSide | None) -> PhotoSideOut | None:
+    return PhotoSideOut.model_validate(side, from_attributes=True) if side else None
 
 
 def photo_out(db: Session, photo: Photo) -> PhotoOut:
@@ -126,7 +127,17 @@ def _encode(photo: Photo) -> str:
 
 def _after(cursor: str) -> Any:
     try:
-        undated, date, scanned, last = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        key = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        if not (
+            isinstance(key, list)
+            and len(key) == 4
+            and isinstance(key[0], bool)
+            and isinstance(key[1], str | None)
+            and isinstance(key[2], str)
+            and isinstance(key[3], str)
+        ):
+            raise ValueError("unexpected cursor")
+        undated, date, scanned, last = key
         scanned_at, last_id = datetime.fromisoformat(scanned), uuid.UUID(last)
         last_date = datetime.fromisoformat(date) if date else None
     except binascii.Error, ValueError, TypeError:
@@ -197,7 +208,7 @@ def photo_page(
     return PhotoPage(items=items, next_cursor=_encode(page[-1][0]) if more else None)
 
 
-def front_of(db: Session, photo: Photo) -> PhotoSide:
+def front_of(photo: Photo) -> PhotoSide:
     front = side_of(photo, "front")
     if front is None:
         raise refuse(404, "not_found")
@@ -367,18 +378,11 @@ def patch_photo(db: Session, user: User, photo_id: uuid.UUID, body: PhotoPatch) 
     sent = body.model_fields_set - {"version"}
     edits: dict[str, Any] = {f: getattr(body, f) for f in sent if f in (*TEXT_FIELDS, "date_text")}
     if "place" in sent:
-        edits["place"] = (
-            body.place.value()
-            if body.place
-            else {
-                "name": None,
-                "latitude": None,
-                "longitude": None,
-            }
-        )
+        edits["place"] = (body.place or PlaceIn()).value()
     if "tags" in sent:
         edits["tags"] = body.tags
     if "albums" in sent:
+        # unlocked read is safe: a join or leave bumps the photo version, so a stale one ends in 409
         current = db.scalars(select(AlbumPhoto.album_id).where(AlbumPhoto.photo_id == photo_id))
         lock_albums(db, body.albums, current)  # leaving an album may clear its cover
         edits["albums"] = body.albums
@@ -388,6 +392,8 @@ def patch_photo(db: Session, user: User, photo_id: uuid.UUID, body: PhotoPatch) 
 
 
 def bulk_edit(db: Session, user: User, body: BulkIn) -> BulkResult:
+    # shortcut: several queries per photo in bulk, preload memberships and tags if 1000-item bulks
+    # get slow
     ops = body.set
     sent = ops.model_fields_set
     touched_albums = {a for a in (ops.add_album, ops.remove_album) if a}
@@ -407,15 +413,7 @@ def bulk_edit(db: Session, user: User, body: BulkIn) -> BulkResult:
         if "date_text" in sent:
             edits["date_text"] = ops.date_text
         if "place" in sent:
-            edits["place"] = (
-                ops.place.value()
-                if ops.place
-                else {
-                    "name": None,
-                    "latitude": None,
-                    "longitude": None,
-                }
-            )
+            edits["place"] = (ops.place or PlaceIn()).value()
         if ops.add_tags or ops.remove_tags:
             drop = {tag_key(n) for n in ops.remove_tags or []}
             keep = [t.name for t in photo.tags if t.name_key not in drop]
@@ -443,10 +441,13 @@ def bulk_edit(db: Session, user: User, body: BulkIn) -> BulkResult:
 
 
 def _undo(
-    db: Session, user: User, photos: dict[uuid.UUID, Photo], changes: list[ChangeLog]
-) -> BulkResult:
+    db: Session,
+    user: User,
+    photos: dict[uuid.UUID, Photo],
+    changes: list[ChangeLog],
+    batch: uuid.UUID | None,
+) -> None:
     """Restores the old values, all or nothing: every field must still hold what the change set."""
-    batch = uuid.uuid4()
     failed: set[uuid.UUID] = set()
     undone: set[uuid.UUID] = set()
     for change in sorted(changes, key=lambda c: (c.changed_at, c.id), reverse=True):
@@ -473,10 +474,6 @@ def _undo(
         raise refuse(409, "changed_since", photo_ids=_ids(failed))
     for photo_id in undone:
         photos[photo_id].version += 1
-    return BulkResult(
-        batch_id=batch,
-        items=[BulkItem(photo_id=i, version=photos[i].version) for i in sorted(photos)],
-    )
 
 
 def _lock_albums_of(db: Session, changes: list[ChangeLog]) -> None:
@@ -497,10 +494,16 @@ def undo_change(db: Session, user: User, photo_id: uuid.UUID, change_id: uuid.UU
         raise refuse(404, "not_found")
     _lock_albums_of(db, [change])
     photos = lock_photos(db, [photo_id])
-    if not usable(photos.get(photo_id)):
+    # read again under the lock, like the batch
+    change = db.scalars(
+        select(ChangeLog)
+        .where(ChangeLog.id == change_id, ChangeLog.photo_id == photo_id)
+        .execution_options(populate_existing=True)
+    ).first()
+    if change is None or not usable(photos.get(photo_id)):
         raise refuse(404, "not_found")
     try:
-        _undo(db, user, photos, [change])
+        _undo(db, user, photos, [change], None)
     except Refusal as error:
         raise refuse(error.status, error.body["detail"]) from None  # one photo: no id list
     return photo_out(db, photos[photo_id])
@@ -520,4 +523,9 @@ def undo_batch(db: Session, user: User, batch_id: uuid.UUID) -> BulkResult:
             .execution_options(populate_existing=True)
         )
     )
-    return _undo(db, user, photos, changes)
+    batch = uuid.uuid4()
+    _undo(db, user, photos, changes, batch)
+    return BulkResult(
+        batch_id=batch,
+        items=[BulkItem(photo_id=i, version=photos[i].version) for i in sorted(photos)],
+    )

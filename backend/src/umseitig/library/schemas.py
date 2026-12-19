@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import (
     AfterValidator,
     BaseModel,
+    ConfigDict,
     Field,
     StringConstraints,
     model_validator,
@@ -26,7 +27,7 @@ class TagRef(BaseModel):
     name: str
 
 
-class SideOut(BaseModel):
+class PhotoSideOut(BaseModel):
     id: uuid.UUID
     rotation: int
     crop: list[list[float]] | None
@@ -48,8 +49,8 @@ class PhotoOut(BaseModel):
     place_name: str | None
     latitude: float | None
     longitude: float | None
-    front: SideOut | None
-    back: SideOut | None
+    front: PhotoSideOut | None
+    back: PhotoSideOut | None
     albums: list[AlbumRef]
     tags: list[TagRef]
     deleted_at: datetime | None
@@ -72,7 +73,11 @@ class PhotoPage(BaseModel):
     next_cursor: str | None
 
 
-class PlaceIn(BaseModel):
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlaceIn(Strict):
     name: Text = None
     latitude: Annotated[float | None, Field(ge=-90, le=90)] = None
     longitude: Annotated[float | None, Field(ge=-180, le=180)] = None
@@ -87,7 +92,7 @@ class PlaceIn(BaseModel):
         return {"name": self.name, "latitude": self.latitude, "longitude": self.longitude}
 
 
-class PhotoPatch(BaseModel):
+class PhotoPatch(Strict):
     """Only the fields that are sent are written."""
 
     version: int
@@ -111,16 +116,16 @@ class HistoryOut(BaseModel):
     changed_by: OwnerRef | None
 
 
-class UndoIn(BaseModel):
+class UndoIn(Strict):
     change_id: uuid.UUID
 
 
-class BulkItem(BaseModel):
+class BulkItem(Strict):
     photo_id: uuid.UUID
     version: int
 
 
-class BulkSet(BaseModel):
+class BulkSet(Strict):
     date_text: Text = None
     place: PlaceIn | None = None
     add_tags: Annotated[list[TagName], Field(max_length=200)] | None = None
@@ -131,7 +136,7 @@ class BulkSet(BaseModel):
     trash: Literal[True] | None = None
 
 
-class BulkIn(BaseModel):
+class BulkIn(Strict):
     items: Annotated[list[BulkItem], Field(min_length=1, max_length=1000)]
     set: BulkSet
 
