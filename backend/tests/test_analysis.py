@@ -140,8 +140,15 @@ def test_resolution_follows_the_dpi_else_the_short_edge(fronts: list[Image.Image
     image = print_of(fronts[1], (600, 900))
     assert fingerprint(image, 300)["resolution"] == 100
     assert fingerprint(image, 200)["resolution"] == 50
-    assert fingerprint(image, 100)["resolution"] == 0
+    assert fingerprint(image, 150)["resolution"] == 25
     assert fingerprint(image)["resolution"] == pytest.approx(25)  # 600 px short edge
+
+
+@pytest.mark.parametrize("dpi", [72, 96, 149])
+def test_an_implausible_dpi_counts_as_unknown(dpi: int, fronts: list[Image.Image]) -> None:
+    wide = print_of(fronts[1], (2400, 3600))  # the 72 dpi is only a default of the file
+    assert fingerprint(wide, dpi)["resolution"] == 100
+    assert fingerprint(wide, dpi)["total"] == fingerprint(wide)["total"]
 
 
 def test_the_total_is_capped_by_the_weakest_of_sharpness_and_exposure(

@@ -12,6 +12,7 @@ SHARP_VARIANCE = (5.0, 500.0)  # Laplacian variance mapped to 0 and 100 on a log
 MIN_SPREAD = 32  # a flatter picture is not stretched further, or noise would pass as detail
 CLIPPED_AT = (2, 253)  # pixel values at or below / at or above count as clipped
 DPI = (100, 300)  # resolution 0 and 100
+MIN_PLAUSIBLE_DPI = 150  # files without scan metadata carry defaults such as 72 or 96
 SHORT_EDGE = (400, 1200)  # the same without a dpi, in pixels of the crop
 CAP_ABOVE_WEAKEST = 10  # a scan is never rated more than this above its sharpness or exposure
 
@@ -56,13 +57,17 @@ def _exposure(gray: NDArray[np.float64]) -> float:
 def rate(image: Image.Image, dpi: int | None, short_edge: int) -> Quality:
     """Rates the image, a downscaled copy of the crop.
 
-    The resolution comes from the scan's dpi, or without one from the crop's short edge in pixels.
+    The resolution comes from the scan's dpi, or without a plausible one from the crop's short
+    edge in pixels.
     """
     if min(image.size) < 3:
         return Quality(0, 0, 0, 0)
     gray = np.asarray(image.convert("L"), dtype=np.float64)
     sharpness, exposure = _sharpness(gray), _exposure(gray)
-    resolution = _share(*((dpi, *DPI) if dpi else (short_edge, *SHORT_EDGE)))
+    if dpi is not None and dpi >= MIN_PLAUSIBLE_DPI:
+        resolution = _share(dpi, *DPI)
+    else:
+        resolution = _share(short_edge, *SHORT_EDGE)
     weighted = 0.5 * sharpness + 0.3 * exposure + 0.2 * resolution
     total = min(weighted, CAP_ABOVE_WEAKEST + min(sharpness, exposure))
     return Quality(sharpness, exposure, resolution, total)
