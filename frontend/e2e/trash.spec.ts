@@ -69,9 +69,10 @@ test('photos trashed from the grid appear in the trash with their days left', as
 		const tile = trashTile(page, side);
 		await expect(tile).toHaveCount(1);
 		await expect(tile.getByText(m.trash_days.replace('{count}', '30'))).toBeVisible();
+		// the automatic crop may have given the side a newer version
 		await expect(tile.locator('img')).toHaveAttribute(
 			'src',
-			`/api/v1/sides/${side}/preview/400?v=0`
+			new RegExp(`^/api/v1/sides/${side}/preview/400\\?v=\\d+$`)
 		);
 	}
 	expect(await overflows(page)).toBe(false);

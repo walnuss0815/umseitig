@@ -17,6 +17,7 @@ from umseitig.imports.watcher import run_watcher
 from umseitig.jobs import queue, registry
 from umseitig.library import trash
 from umseitig.storage import previews as _previews  # noqa: F401  (registers previews.render)
+from umseitig.storage.autocrop import schedule_backfill  # also registers crop.detect
 
 log = logging.getLogger(__name__)
 
@@ -101,6 +102,11 @@ def run_worker(
                 trash.schedule(db, _now())
         except Exception:
             log.exception("could not schedule the trash purge")
+        try:
+            with Session(engine) as db, db.begin():
+                schedule_backfill(db)
+        except Exception:
+            log.exception("could not schedule the crop backfill")
         if watch_folders:
             watcher.start()
         while not stop.is_set():

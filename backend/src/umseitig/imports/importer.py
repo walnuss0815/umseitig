@@ -25,6 +25,7 @@ from umseitig.imports.sessions import enqueue_session_pairing
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
 from umseitig.models import PhotoSide, SourceFile
+from umseitig.storage.autocrop import enqueue_detect
 from umseitig.storage.child import DecodeTimeout
 from umseitig.storage.detect import detect_media_type
 from umseitig.storage.formats import PageInfo, UnreadableFile, inspect_file
@@ -224,6 +225,8 @@ def import_path(
             db.add_all(sides)
             db.flush()
             for side in sides:
+                # runs first (higher priority) so the first previews already use the crop
+                enqueue_detect(db, side, row)
                 enqueue(
                     db,
                     "previews.render",

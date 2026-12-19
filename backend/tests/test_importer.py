@@ -130,6 +130,25 @@ def test_jobs_enqueued_with_session(
     assert pairing.priority == 10
 
 
+def test_crop_detection_is_queued_ahead_of_the_first_render(
+    settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    import_path(engine, settings, row.id, source, delete_source=True)
+    (side,) = db.scalars(select(PhotoSide))
+    (detect,) = [j for j in jobs(db) if j.type == "crop.detect"]
+    (render,) = [j for j in jobs(db) if j.type == "previews.render"]
+    assert detect.dedupe_key == f"crop:{side.id}"
+    assert detect.payload == {
+        "relpath": row.stored_relpath,
+        "side_id": str(side.id),
+        "media_type": row.media_type,
+        "page_index": 0,
+    }
+    assert detect.priority < render.priority
+
+
 def test_pairing_job_without_session(
     settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
 ) -> None:
@@ -146,7 +165,7 @@ def test_no_pairing_job_when_asked(
     source = drop(settings, test_photos["front"][0])
     row = add_row(db, source)
     import_path(engine, settings, row.id, source, delete_source=True, enqueue_pairing=False)
-    assert [j.type for j in jobs(db)] == ["previews.render"]
+    assert sorted(j.type for j in jobs(db)) == ["crop.detect", "previews.render"]
 
 
 @pytest.mark.parametrize(
