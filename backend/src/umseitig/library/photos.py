@@ -111,6 +111,7 @@ def photo_out(db: Session, photo: Photo) -> PhotoOut:
         place_name=photo.place_name,
         latitude=photo.latitude,
         longitude=photo.longitude,
+        origin_album_id=photo.origin_album_id,
         front=_side_out(sides.get("front")),
         back=_side_out(sides.get("back")),
         albums=[AlbumRef(id=i, name=n) for i, n in albums],

@@ -1266,6 +1266,8 @@ export interface components {
             latitude: number | null;
             /** Longitude */
             longitude: number | null;
+            /** Origin Album Id */
+            origin_album_id: string | null;
             /** Own Description */
             own_description: string | null;
             /** Place Name */

@@ -211,8 +211,10 @@ def test_photo_out(api: TestClient, db: Session) -> None:
     db.flush()
     db.add(AlbumPhoto(album_id=album.id, photo_id=photo.id, position=0))
     db.add(PhotoTag(photo_id=photo.id, tag_id=tag.id))
+    photo.origin_album_id = album.id
     db.commit()
     data = api.get(f"/api/v1/photos/{photo.id}").json()
+    assert data["origin_album_id"] == str(album.id)
     assert data["caption"] == "Beach"
     assert (data["place_name"], data["latitude"], data["longitude"]) == ("Rome", 1.5, 2.5)
     assert data["albums"] == [{"id": str(album.id), "name": "Italy"}]

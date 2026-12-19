@@ -25,6 +25,7 @@ const photo = (patch: Partial<PhotoOut> = {}): PhotoOut => ({
 	place_name: null,
 	latitude: null,
 	longitude: null,
+	origin_album_id: null,
 	front: null,
 	back: null,
 	albums: [{ id: 'a1', name: 'Summer' }],

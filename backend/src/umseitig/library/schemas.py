@@ -49,6 +49,7 @@ class PhotoOut(BaseModel):
     place_name: str | None
     latitude: float | None
     longitude: float | None
+    origin_album_id: uuid.UUID | None
     front: PhotoSideOut | None
     back: PhotoSideOut | None
     albums: list[AlbumRef]
