@@ -458,5 +458,8 @@
 	"bulk_nothing": "Nothing to change in the selection. For other warnings use “Looks right” on the load.",
 	"select_all_load": "Select all in load {number}",
 	"discard_all_load": "Discard all in load {number}",
-	"mode_hint_owner": "The owner of this session or an admin can switch the mode."
+	"mode_hint_owner": "The owner of this session or an admin can switch the mode.",
+	"error_page_not_found": "This page does not exist.",
+	"error_page_generic": "Something went wrong.",
+	"error_page_home": "Back to the photos"
 }

@@ -458,5 +458,8 @@
 	"bulk_nothing": "In der Auswahl gibt es nichts zu ändern. Für andere Warnungen nutze „Sieht richtig aus“ am Stapel.",
 	"select_all_load": "Alle in Stapel {number} auswählen",
 	"discard_all_load": "Alle in Stapel {number} verwerfen",
-	"mode_hint_owner": "Nur wer die Sitzung gestartet hat oder ein Admin kann die Zuordnung wechseln."
+	"mode_hint_owner": "Nur wer die Sitzung gestartet hat oder ein Admin kann die Zuordnung wechseln.",
+	"error_page_not_found": "Diese Seite gibt es nicht.",
+	"error_page_generic": "Etwas ist schiefgelaufen.",
+	"error_page_home": "Zurück zu den Fotos"
 }
