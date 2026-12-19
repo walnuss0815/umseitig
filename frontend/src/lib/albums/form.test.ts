@@ -52,21 +52,41 @@ test('the coordinates travel together and accept a decimal comma', () => {
 	});
 });
 
-test('a conflict lists what the album has now only where it differs from the wish', () => {
+test('a conflict lists only what someone else changed to something else than wished', () => {
+	const was = album();
 	const current = album({ name: 'Lake trip', notes: 'same', cover_side_id: 'env' });
 	const rows = differences(
 		{ name: 'Holiday', notes: 'same', cover_side_id: null, place_name: 'Konstanz' },
-		current
+		current,
+		was
 	);
+	// the place was not touched by anyone else, so it is no conflict; notes became what we want
 	expect(rows).toEqual([
 		{ key: 'name', mine: 'Holiday', theirs: 'Lake trip' },
-		{ key: 'place', mine: 'Konstanz', theirs: '' },
 		{ key: 'cover', mine: 'auto', theirs: 'envelope' }
 	]);
 });
 
+test('a field only we edited is no conflict when the version moved for another field', () => {
+	const was = album({ description: 'old' });
+	const current = album({ description: 'old', notes: 'theirs' });
+	expect(differences({ description: 'mine' }, current, was)).toEqual([]);
+	expect(differences({ cover_side_id: 'env' }, current, was)).toEqual([]);
+	expect(differences({ latitude: 1, longitude: 2 }, current, was)).toEqual([]);
+});
+
+test('a place changed by someone else is a conflict', () => {
+	const was = album({ place_name: 'Lake' });
+	const current = album({ place_name: 'Sea', latitude: 1, longitude: 2 });
+	expect(differences({ place_name: 'Mountain' }, current, was)).toEqual([
+		{ key: 'place', mine: 'Mountain · 1, 2', theirs: 'Sea · 1, 2' }
+	]);
+});
+
 test('a wish the album already has is no conflict', () => {
-	expect(differences({ name: 'Summer 1987' }, album())).toEqual([]);
+	const was = album();
+	expect(differences({ name: 'Summer 1987' }, album(), was)).toEqual([]);
+	expect(differences({ name: 'X' }, album({ name: 'X' }), was)).toEqual([]);
 });
 
 test('a period reads as start to end, one day alone', () => {

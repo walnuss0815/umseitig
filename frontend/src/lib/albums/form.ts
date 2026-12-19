@@ -60,31 +60,38 @@ export type Difference = {
 const place = (name: string | null | undefined, lat: number | null, lon: number | null) =>
 	[name, lat !== null && lon !== null ? `${lat}, ${lon}` : null].filter(Boolean).join(' · ');
 
-// The wanted changes that the album, as it is now, does not already have: what the user has to
-// decide on after a version conflict.
-export function differences(patch: Patch, current: AlbumDetail): Difference[] {
+// What the user has to decide on after a version conflict: the wanted changes of a field that
+// someone else changed since `was` (the album the edit started from) to something else than what
+// is wanted. A field nobody touched is no conflict, even though the version moved.
+export function differences(patch: Patch, current: AlbumDetail, was: AlbumDetail): Difference[] {
 	const rows: Difference[] = [];
 	for (const key of ['name', 'description', 'period_text', 'notes'] as const) {
-		if (key in patch && (patch[key] ?? '') !== (current[key] ?? '')) {
-			rows.push({ key, mine: patch[key] ?? '', theirs: current[key] ?? '' });
+		const mine = patch[key] ?? '';
+		const theirs = current[key] ?? '';
+		if (key in patch && theirs !== (was[key] ?? '') && mine !== theirs) {
+			rows.push({ key, mine, theirs });
 		}
 	}
-	const touchesPlace = 'place_name' in patch || 'latitude' in patch;
-	if (touchesPlace) {
+	if ('place_name' in patch || 'latitude' in patch) {
 		const mine = place(
 			'place_name' in patch ? patch.place_name : current.place_name,
 			'latitude' in patch ? (patch.latitude ?? null) : current.latitude,
 			'longitude' in patch ? (patch.longitude ?? null) : current.longitude
 		);
 		const theirs = place(current.place_name, current.latitude, current.longitude);
-		if (mine !== theirs) rows.push({ key: 'place', mine, theirs });
+		if (theirs !== place(was.place_name, was.latitude, was.longitude) && mine !== theirs) {
+			rows.push({ key: 'place', mine, theirs });
+		}
 	}
-	if ('cover_side_id' in patch && (patch.cover_side_id ?? null) !== current.cover_side_id) {
-		rows.push({
-			key: 'cover',
-			mine: coverKind(patch.cover_side_id ?? null, current),
-			theirs: coverKind(current.cover_side_id, current)
-		});
+	if ('cover_side_id' in patch) {
+		const mine = patch.cover_side_id ?? null;
+		if (current.cover_side_id !== was.cover_side_id && mine !== current.cover_side_id) {
+			rows.push({
+				key: 'cover',
+				mine: coverKind(mine, current),
+				theirs: coverKind(current.cover_side_id, current)
+			});
+		}
 	}
 	return rows;
 }

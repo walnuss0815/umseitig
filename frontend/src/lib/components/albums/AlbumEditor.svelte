@@ -32,6 +32,8 @@
 		patch: Patch;
 		rows: Difference[];
 		current: AlbumDetail;
+		// the album the refused edit started from
+		was: AlbumDetail;
 		form: boolean;
 	} | null>(null);
 
@@ -71,7 +73,12 @@
 	}
 
 	// Sends `wanted` against `at`: the saved album, or null (with the error or the conflict shown).
-	async function save(wanted: Patch, form: boolean, at = version): Promise<AlbumDetail | null> {
+	async function save(
+		wanted: Patch,
+		form: boolean,
+		was: AlbumDetail,
+		at = version
+	): Promise<AlbumDetail | null> {
 		busy = true;
 		error = status = '';
 		try {
@@ -86,18 +93,20 @@
 			if (data) {
 				version = data.version;
 				onsaved();
+				if (!form) toast.success(m.album_cover_saved());
 				return data;
 			}
 			const body = err as { detail?: string; current?: AlbumDetail } | undefined;
 			if (response.status === 409 && body?.detail === 'version_conflict' && body.current) {
 				conflict = {
 					patch: wanted,
-					rows: differences(wanted, body.current),
+					rows: differences(wanted, body.current, was),
 					current: body.current,
+					was,
 					form
 				};
-				// the album already has all we wanted: nothing to decide
-				if (conflict.rows.length === 0) takeTheirs();
+				// someone changed other fields: nothing to decide, ours go on top
+				if (conflict.rows.length === 0) return await keepMine();
 			} else {
 				fail(errorText(err, response), form);
 			}
@@ -117,22 +126,24 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!dirty || problem) return;
-		const saved = await save(patch, true);
+		const saved = await save(patch, true, base);
 		if (saved) {
 			adopt(saved);
 			status = m.saved();
 		}
 	}
 
-	async function keepMine() {
-		if (!conflict) return;
-		const { patch: wanted, current, form: isForm } = conflict;
+	// Our changes on top of the current album; the saved album, or null.
+	async function keepMine(): Promise<AlbumDetail | null> {
+		if (!conflict) return null;
+		const { patch: wanted, current, was, form: isForm } = conflict;
 		conflict = null;
-		const saved = await save(wanted, isForm, current.version);
+		const saved = await save(wanted, isForm, was, current.version);
 		if (saved && isForm) {
 			adopt(saved);
 			status = m.saved();
-		} else if (saved) toast.success(m.album_cover_saved());
+		}
+		return saved;
 	}
 
 	function takeTheirs() {
@@ -146,7 +157,8 @@
 
 	// For the cover choice, which lives outside the form: saved at once, the form stays as it is.
 	export async function setCover(side: string | null) {
-		if (await save({ cover_side_id: side }, false)) toast.success(m.album_cover_saved());
+		if (busy) return;
+		await save({ cover_side_id: side }, false, album);
 	}
 </script>
 
@@ -201,7 +213,7 @@
 {#if conflict}
 	<AlbumConflictDialog
 		rows={conflict.rows}
-		onmine={keepMine}
+		onmine={() => void keepMine()}
 		ontheirs={takeTheirs}
 		oncancel={() => (conflict = null)}
 	/>
