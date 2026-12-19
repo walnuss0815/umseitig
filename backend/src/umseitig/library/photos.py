@@ -186,7 +186,7 @@ def photo_page(
     if undated:
         query = query.where(Photo.date_value.is_(None))
     if crop_check:
-        query = query.where(front.crop_origin == "unsure")
+        query = query.where(or_(front.crop_origin == "unsure", back.crop_origin == "unsure"))
     if cursor:
         query = query.where(_after(cursor))
     rows = db.execute(query).all()

@@ -44,6 +44,7 @@ def seed(
     visible: bool = True,
     deleted: bool = False,
     crop_origin: str = "none",
+    back_crop_origin: str = "none",
     **fields: Any,
 ) -> Photo:
     photo = Photo(
@@ -60,7 +61,7 @@ def seed(
     source.stored_relpath = "originals/seed.jpg"  # renders need a stored original
     db.add(make_side(source, 0, kind="front", photo_id=photo.id, crop_origin=crop_origin))
     if back:
-        db.add(make_side(source, 1, kind="back", photo_id=photo.id))
+        db.add(make_side(source, 1, kind="back", photo_id=photo.id, crop_origin=back_crop_origin))
     db.commit()
     return photo
 
@@ -164,6 +165,7 @@ def test_filters(api: TestClient, db: Session) -> None:
     dated = seed(db, date=day(1970))
     undated = seed(db)
     unsure = seed(db, date=day(1971), crop_origin="unsure")
+    unsure_back = seed(db, date=day(1972), back=True, back_crop_origin="unsure")
     album = Album(name="A")
     tag = Tag(name="Sea", name_key="sea")
     db.add_all([album, tag])
@@ -174,8 +176,8 @@ def test_filters(api: TestClient, db: Session) -> None:
     assert ids(page(api, album_id=str(album.id))["items"]) == [str(dated.id)]
     assert ids(page(api, tag_id=str(tag.id))["items"]) == [str(undated.id)]
     assert ids(page(api, undated=True)["items"]) == [str(undated.id)]
-    assert ids(page(api, crop_check=True)["items"]) == [str(unsure.id)]
-    assert len(page(api)["items"]) == 3
+    assert ids(page(api, crop_check=True)["items"]) == [str(unsure.id), str(unsure_back.id)]
+    assert len(page(api)["items"]) == 4
 
 
 def test_grid_hides_invisible_and_trashed_photos(api: TestClient, db: Session) -> None:
