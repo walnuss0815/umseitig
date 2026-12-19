@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import StreamingResponse
 from pydantic import Field, ValidationError
 from sqlalchemy import select
 
@@ -18,6 +17,7 @@ from umseitig.config import Settings
 from umseitig.db import DbSession
 from umseitig.export import settings as export_settings
 from umseitig.export.build import BuiltFile, ExportPlan, build_planned, plan_export
+from umseitig.export.closing import ClosingResponse
 from umseitig.export.errors import ExportError
 from umseitig.export.names import DEFAULT_PATTERN, NameInput, album_folder, assign_names
 from umseitig.export.routes import BUILDS
@@ -138,7 +138,7 @@ def _release_after(stream: Iterator[bytes]) -> Generator[bytes]:
 @router.post("/exports/zip")
 def download_zip(
     payload: Annotated[str, Form()], _: Editor, db: DbSession, request: Request
-) -> StreamingResponse:
+) -> ClosingResponse:
     try:
         body = ZipIn.model_validate_json(payload)
     except ValidationError as error:
@@ -204,8 +204,9 @@ def download_zip(
     when = dt.datetime.now(dt.UTC)
     stream = _release_after(stream_zip(settings, entries, failed, when))
     next(stream)
-    return StreamingResponse(
+    return ClosingResponse(
         stream,
+        close=stream.close,
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="umseitig-{when.date().isoformat()}.zip"',

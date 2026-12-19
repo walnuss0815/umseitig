@@ -5,15 +5,14 @@ from collections.abc import Iterator
 from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from starlette.background import BackgroundTask
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
 from umseitig.export import settings as export_settings
 from umseitig.export.build import build_planned, file_name, plan_export
+from umseitig.export.closing import ClosingResponse
 from umseitig.export.errors import ExportError
 from umseitig.export.template import (
     UnknownPlaceholder,
@@ -54,15 +53,14 @@ def _refusal(photo_id: uuid.UUID, error: ExportError) -> HTTPException | photos.
 
 
 def _chunks(file: BinaryIO) -> Iterator[bytes]:
-    with file:
-        while chunk := file.read(1 << 16):
-            yield chunk
+    while chunk := file.read(1 << 16):
+        yield chunk
 
 
 @router.get("/photos/{photo_id}/export")
 def export_photo(
     photo_id: uuid.UUID, _: Viewer, db: DbSession, request: Request
-) -> StreamingResponse:
+) -> ClosingResponse:
     settings = request.app.state.settings
     photo = photos.get_photo(db, photo_id, editor=False)
     name = file_name(photo)
@@ -92,11 +90,8 @@ def export_photo(
         "Content-Length": str(built.size),
         "Cache-Control": "private, no-store",
     }
-    return StreamingResponse(
-        _chunks(file),
-        media_type="image/jpeg",
-        headers=headers,
-        background=BackgroundTask(file.close),
+    return ClosingResponse(
+        _chunks(file), close=file.close, media_type="image/jpeg", headers=headers
     )
 
 
