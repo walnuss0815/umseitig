@@ -467,7 +467,8 @@ test('upload into an existing album and add a back', async () => {
 	await expect(page.getByTestId('photo-count')).toHaveText('2');
 
 	const input = page.locator('input[type=file]').first();
-	await expect(input).toHaveAttribute('capture', 'environment');
+	// no `capture`: the phone's picker then also offers files, not only the camera
+	await expect(input).not.toHaveAttribute('capture');
 	await expect(input).toHaveAttribute('accept', 'image/*,application/pdf');
 	const pair = page.getByTestId('pair').first();
 	await input.setInputFiles(scan('back-0.jpg', 'back-a.jpg'));
@@ -885,12 +886,14 @@ test('session view: a stale poll is ignored and drops wait for a running action'
 	);
 	await expect(page.getByText(m.drop_busy)).toBeVisible();
 	expect(sent).toBe(0);
+	await expect(page.getByRole('button', { name: m.back_add }).first()).toBeDisabled();
 
 	// a poll that read the old state is still on its way when the action ends
 	hold = true;
 	const stalePoll = await held;
 	// waits for exactly that poll, registered before anything else can answer
 	const stale = page.waitForResponse((r) => r.request() === stalePoll);
+	stale.catch(() => {}); // no unhandled rejection when an assertion below fails first
 	shown = [ghostPair(1)];
 	finish();
 	await expect(pairs).toHaveCount(1);
@@ -1255,4 +1258,89 @@ test('viewers have no import entry', async ({ browser }, testInfo) => {
 	await viewer.goto('/import');
 	await expect(viewer).toHaveURL(/\/$/);
 	await context.close();
+});
+
+// A session as the API would send it, for pages that must not depend on real data.
+const fakeSession = (id: string, extra: Record<string, unknown> = {}) => ({
+	id,
+	kind: 'folder',
+	state: 'closed',
+	pairing_mode: 'scan_order',
+	expects_envelope: false,
+	album: null,
+	owner: { id: '00000000-0000-4000-8000-0000000003fe', display_name: 'Someone' },
+	started_at: new Date().toISOString(),
+	stopped_at: new Date().toISOString(),
+	last_file_at: null,
+	pending_files: 0,
+	failed_files: [],
+	envelope: [],
+	loads: [],
+	folder_error: null,
+	mode_hint: null,
+	...extra
+});
+
+test('a session without an album is titled "No album"', async () => {
+	await upload(
+		page,
+		m.upload_album_none,
+		m.import_mode_fronts_only,
+		[scan('front-0.jpg', 'n.jpg')],
+		true
+	);
+	await expect(page.getByRole('heading', { level: 1, name: m.upload_album_none })).toBeVisible();
+});
+
+test('an album name of only spaces is refused before it is sent', async () => {
+	await page.goto('/import');
+	const name = page.getByLabel(m.import_album_name, { exact: true });
+	await name.fill('   ');
+	await page.getByRole('button', { name: m.import_start }).click();
+	expect(await name.evaluate((el: HTMLInputElement) => el.validity.patternMismatch)).toBe(true);
+	await expect(page).toHaveURL(/\/import$/);
+});
+
+test('a session that does not exist is not polled again', async () => {
+	let requests = 0;
+	await page.route(/\/api\/v1\/sessions\/[0-9a-f-]+$/, (route) => {
+		requests += 1;
+		return route.fulfill({ status: 404, json: { detail: 'not_found' } });
+	});
+	await page.goto('/import/sessions/00000000-0000-4000-8000-0000000003fd');
+	await expect(page.getByRole('alert').filter({ hasText: m.error_not_found })).toBeVisible();
+	await page.waitForTimeout(2600); // longer than a poll interval
+	expect(requests).toBe(1);
+	await page.unroute(/\/api\/v1\/sessions\/[0-9a-f-]+$/);
+});
+
+test('failures show in the app language, raw backend text only without a code', async () => {
+	const id = '00000000-0000-4000-8000-0000000003fc';
+	const file = (n: number, name: string, error: string, code: string | null) => ({
+		id: `00000000-0000-4000-8000-00000000040${n}`,
+		name,
+		error,
+		code
+	});
+	await page.route(new RegExp(`/api/v1/sessions/${id}$`), (route) =>
+		route.fulfill({
+			json: fakeSession(id, {
+				failed_files: [
+					file(1, 'a.gif', 'file type not supported', 'unsupported_type'),
+					file(2, 'b.jpg', 'a brand new reason', 'from_the_future'),
+					file(3, 'c.jpg', 'plain old text', null)
+				],
+				folder_error: 'folder is not writable',
+				folder_error_code: 'not_writable'
+			})
+		})
+	);
+	await page.goto(`/import/sessions/${id}`);
+	await expect(page.getByText(`a.gif: ${m.failure_unsupported_type}`)).toBeVisible();
+	await expect(page.getByText(`b.jpg: ${m.failure_unknown}`)).toBeVisible();
+	await expect(page.getByText('c.jpg: plain old text')).toBeVisible();
+	await expect(page.getByText(m.failure_not_writable)).toBeVisible();
+	await expect(page.getByText('file type not supported', { exact: true })).toHaveCount(0);
+	await expect(page.getByText('folder is not writable', { exact: true })).toHaveCount(0);
+	await page.unroute(new RegExp(`/api/v1/sessions/${id}$`));
 });

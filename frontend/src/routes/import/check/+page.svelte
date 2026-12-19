@@ -2,8 +2,7 @@
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import { tick, untrack } from 'svelte';
-	import { toast } from 'svelte-sonner';
+	import { untrack } from 'svelte';
 	import {
 		api,
 		type CheckOut,
@@ -13,24 +12,18 @@
 		type SideOut
 	} from '#lib/api/client.js';
 	import AddBackButton from '#lib/components/import/AddBackButton.svelte';
-	import ConfirmDialog from '#lib/components/import/ConfirmDialog.svelte';
 	import ModeSwitch from '#lib/components/import/ModeSwitch.svelte';
 	import PairCard from '#lib/components/import/PairCard.svelte';
+	import PlanDialog from '#lib/components/import/PlanDialog.svelte';
 	import SelectAll from '#lib/components/import/SelectAll.svelte';
 	import SelectBox from '#lib/components/import/SelectBox.svelte';
 	import SelectionBar from '#lib/components/import/SelectionBar.svelte';
 	import SidePreview from '#lib/components/import/SidePreview.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { errorText } from '#lib/errors.js';
+	import { cardEls, ImportActions } from '#lib/import/actions.svelte.js';
 	import { warningLines, warningText } from '#lib/import/labels.js';
-	import {
-		backCard,
-		loadCards,
-		pairCard,
-		Selection,
-		type BulkAction
-	} from '#lib/import/selection.svelte.js';
+	import { backCard, loadCards, pairCard, type BulkAction } from '#lib/import/selection.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -51,7 +44,8 @@
 		if (data.check) check = data.check;
 	});
 
-	const selection = new Selection();
+	const ops = new ImportActions(() => invalidate('app:import-check'));
+	const selection = ops.selection;
 	// Selected cards that are gone from fresh data are forgotten.
 	$effect.pre(() => {
 		const cards = [
@@ -61,19 +55,9 @@
 		untrack(() => selection.sync(cards));
 	});
 
-	let busy = $state(false);
+	const busy = $derived(ops.busy);
 	let discarding = $state<Item | null>(null);
 	let attaching = $state<Item | null>(null);
-	let heading: HTMLElement | undefined;
-
-	// A pending "discard" of several images, waiting for the confirm dialog.
-	let plan = $state<{
-		title: string;
-		confirm: string;
-		photos: number;
-		backs: number;
-		run: () => unknown;
-	} | null>(null);
 
 	const unsessioned = $derived(check?.unsessioned ?? { waiting_backs: [], warnings: [] });
 	const nothing = $derived(
@@ -125,61 +109,22 @@
 		}
 	];
 
-	function cards() {
-		return Array.from(document.querySelectorAll<HTMLElement>('[data-card]'));
-	}
-
-	// Reloads the check and puts focus back on the photo or its neighbour.
-	async function reload(id: string) {
-		selection.clear();
-		const index = cards().findIndex((card) => card.dataset.card === id);
-		await invalidate('app:import-check');
-		await tick();
-		const now = cards();
-		(
-			now.find((card) => card.dataset.card === id) ??
-			now[Math.min(index, now.length - 1)] ??
-			heading
-		)?.focus({ preventScroll: true });
-	}
-
-	async function run(id: string, call: () => Promise<{ error?: unknown; response: Response }>) {
-		if (busy) return;
-		busy = true;
-		try {
-			const { error, response } = await call();
-			if (error) {
-				// a stale view also answers 404 once a shift replaced its photos
-				toast.error(
-					response.status === 404 ? m.error_version_conflict() : errorText(error, response)
-				);
-			}
-		} catch {
-			toast.error(m.error_unknown());
-		}
-		try {
-			await reload(id);
-		} finally {
-			busy = false;
-		}
-	}
-
 	const photoBody = (item: Item) => ({
 		photo_id: item.photo?.photo_id ?? '',
 		version: item.photo?.version ?? 0
 	});
 
 	function swap(item: Item) {
-		return run(item.id, () => api.POST('/pairs/swap', { body: photoBody(item) }));
+		return ops.run(item.id, () => api.POST('/pairs/swap', { body: photoBody(item) }));
 	}
 
 	function noBack(item: Item) {
-		return run(item.id, () => api.POST('/pairs/no-back', { body: photoBody(item) }));
+		return ops.run(item.id, () => api.POST('/pairs/no-back', { body: photoBody(item) }));
 	}
 
 	function attach(item: Item, side: SideOut) {
 		attaching = null;
-		return run(item.id, () =>
+		return ops.run(item.id, () =>
 			api.POST('/pairs/attach', { body: { ...photoBody(item), side_id: side.id } })
 		);
 	}
@@ -193,90 +138,31 @@
 	}
 
 	function shift(item: Item) {
-		return run(item.id, () => api.POST('/pairs/shift', { body: sideBody(item) }));
+		return ops.run(item.id, () => api.POST('/pairs/shift', { body: sideBody(item) }));
 	}
 
 	function discard(item: Item) {
 		discarding = null;
-		return run(item.id, () => api.POST('/pairs/discard', { body: sideBody(item) }));
+		return ops.run(item.id, () => api.POST('/pairs/discard', { body: sideBody(item) }));
 	}
 
 	function confirm(session: SessionOut, load: LoadOut) {
 		const anchor = load.pairs[0]?.photo_id ?? load.waiting_backs[0]?.id ?? '';
-		return run(anchor, () =>
+		return ops.run(anchor, () =>
 			api.POST('/loads/confirm', { body: { session_id: session.id, number: load.number } })
 		);
 	}
 
 	function confirmFile(fileId: string) {
-		return run('', () => api.POST('/loads/confirm', { body: { file_id: fileId } }));
-	}
-
-	function bulk(action: BulkAction) {
-		const items = selection.items;
-		return run(selection.first, async () => {
-			const result = await api.POST('/pairs/bulk', { body: { action, items } });
-			if (result.data) {
-				const { changed } = result.data;
-				if (action === 'looks_right' && changed === 0) toast.info(m.bulk_nothing());
-				else toast.success(m.bulk_done({ count: changed }));
-			}
-			return result;
-		});
-	}
-
-	function planDiscard(
-		title: string,
-		confirm: string,
-		photos: number,
-		backs: number,
-		run: () => unknown
-	) {
-		plan = { title, confirm, photos, backs, run };
-	}
-
-	function planSelected() {
-		const photos = selection.photos;
-		planDiscard(
-			m.discard_selected_title(),
-			m.check_discard(),
-			photos,
-			selection.count - photos,
-			() => bulk('discard')
-		);
-	}
-
-	function planAll(session: SessionOut, load?: LoadOut) {
-		const loads = load ? [load] : session.loads;
-		planDiscard(
-			m.discard_all_title(),
-			m.discard_all(),
-			loads.reduce((sum, l) => sum + l.pairs.length, 0),
-			loads.reduce((sum, l) => sum + l.waiting_backs.length, 0),
-			() =>
-				run('', () =>
-					api.POST('/loads/discard-all', { body: { session_id: session.id, number: load?.number } })
-				)
-		);
-	}
-
-	function clearSelection() {
-		selection.clear();
-		heading?.focus();
+		return ops.run('', () => api.POST('/loads/confirm', { body: { file_id: fileId } }));
 	}
 
 	function onKey(event: KeyboardEvent, item: Item) {
-		if (event.ctrlKey || event.altKey || event.metaKey || busy) return;
-		if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return;
-		const key = event.key.toLowerCase();
-		if (key === 'x') {
-			selection.toggle(cardOf(item), orderOf(item));
-			event.preventDefault();
-			return;
-		}
+		const key = ops.key(event, cardOf(item), orderOf(item));
+		if (!key) return;
 		const step = { arrowright: 1, j: 1, arrowleft: -1, k: -1 }[key];
 		if (step) {
-			const all = cards();
+			const all = cardEls();
 			all[all.indexOf(event.currentTarget as HTMLElement) + step]?.focus();
 			event.preventDefault();
 			return;
@@ -298,7 +184,7 @@
 		{#if item.photo}
 			<Button
 				variant="outline"
-				class="h-11 px-3"
+				class="px-3"
 				disabled={busy || !canSwap(item)}
 				aria-keyshortcuts="S"
 				onclick={() => swap(item)}
@@ -307,7 +193,7 @@
 			</Button>
 			<Button
 				variant="outline"
-				class="h-11 px-3"
+				class="px-3"
 				disabled={busy || !canSwap(item)}
 				aria-keyshortcuts="N"
 				onclick={() => noBack(item)}
@@ -316,7 +202,7 @@
 			</Button>
 			<Button
 				variant="outline"
-				class="h-11 px-3"
+				class="px-3"
 				disabled={busy || !canAttach(item)}
 				aria-keyshortcuts="A"
 				onclick={() => (attaching = item)}
@@ -327,7 +213,7 @@
 		{#if canShift(item)}
 			<Button
 				variant="outline"
-				class="h-11 px-3"
+				class="px-3"
 				disabled={busy}
 				aria-keyshortcuts="H"
 				onclick={() => shift(item)}
@@ -337,7 +223,7 @@
 		{/if}
 		<Button
 			variant="outline"
-			class="h-11 px-3"
+			class="px-3"
 			disabled={busy}
 			aria-keyshortcuts="D"
 			onclick={() => (discarding = item)}
@@ -348,7 +234,8 @@
 			<AddBackButton
 				photoId={item.photo.photo_id}
 				version={item.photo.version}
-				onDone={() => reload(item.id)}
+				{busy}
+				onDone={() => ops.reload(item.id)}
 			/>
 		{/if}
 	</div>
@@ -372,7 +259,7 @@
 		class="rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 		onkeydown={(event) => onKey(event, item)}
 	>
-		<PairCard {pair} {busy} onBackAdded={() => reload(item.id)}>
+		<PairCard {pair} {busy} onBackAdded={() => ops.reload(item.id)}>
 			{#snippet actions()}
 				<SelectBox
 					{selection}
@@ -415,7 +302,7 @@
 		<p class="text-sm text-muted-foreground">
 			<a href={resolve('/import')} class="underline-offset-4 hover:underline">{m.import_title()}</a>
 		</p>
-		<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.check_title()}</h1>
+		<h1 bind:this={ops.heading} tabindex="-1" class="text-xl font-semibold">{m.check_title()}</h1>
 		<p class="text-sm text-muted-foreground">{m.check_intro()}</p>
 	</div>
 
@@ -443,14 +330,14 @@
 					· {session.owner.display_name}
 				</p>
 			</div>
-			<ModeSwitch {session} owner={isOwner(session)} withSelect onSwitched={() => reload('')} />
+			<ModeSwitch {session} owner={isOwner(session)} withSelect onSwitched={() => ops.reload('')} />
 			{#if session.loads.length > 0}
 				<div>
 					<Button
 						variant="outline"
-						class="h-11 px-3"
+						class="px-3"
 						disabled={busy}
-						onclick={() => planAll(session)}
+						onclick={() => ops.planAll(session)}
 					>
 						{m.discard_all_session()}
 					</Button>
@@ -468,15 +355,15 @@
 								<SelectAll {selection} {cards} label={m.select_all_load({ number: load.number })} />
 								<Button
 									variant="outline"
-									class="h-11 px-3"
+									class="px-3"
 									disabled={busy}
-									onclick={() => planAll(session, load)}
+									onclick={() => ops.planAll(session, load)}
 								>
 									{m.discard_all_load({ number: load.number })}
 								</Button>
 							{/if}
 							{#if load.warnings.length > 0}
-								<Button class="h-11 px-3" disabled={busy} onclick={() => confirm(session, load)}>
+								<Button class="px-3" disabled={busy} onclick={() => confirm(session, load)}>
 									{m.check_looks_right()}
 								</Button>
 							{/if}
@@ -532,7 +419,7 @@
 					</ul>
 					{#if group.fileId && group.codes.some((code) => code === 'blank_front' || code === 'photo_like_back')}
 						{@const fileId = group.fileId}
-						<Button class="h-11 px-3" disabled={busy} onclick={() => confirmFile(fileId)}>
+						<Button class="px-3" disabled={busy} onclick={() => confirmFile(fileId)}>
 							{m.check_looks_right()}
 						</Button>
 					{/if}
@@ -567,24 +454,13 @@
 	<SelectionBar
 		count={selection.count}
 		{busy}
-		onaction={(action: BulkAction) => (action === 'discard' ? planSelected() : bulk(action))}
-		onclear={clearSelection}
+		onaction={(action: BulkAction) =>
+			action === 'discard' ? ops.planSelected() : ops.bulk(action)}
+		onclear={() => ops.clearSelection()}
 	/>
 </div>
 
-<ConfirmDialog
-	open={plan !== null}
-	title={plan?.title ?? ''}
-	description={plan ? m.discard_many_text({ photos: plan.photos, backs: plan.backs }) : ''}
-	confirm={plan?.confirm ?? ''}
-	destructive
-	onconfirm={() => {
-		const next = plan;
-		plan = null;
-		next?.run();
-	}}
-	oncancel={() => (plan = null)}
-/>
+<PlanDialog {ops} />
 
 <Dialog.Root open={discarding !== null} onOpenChange={(open) => !open && (discarding = null)}>
 	<Dialog.Content>
@@ -595,10 +471,10 @@
 			</Dialog.Description>
 		</Dialog.Header>
 		<Dialog.Footer>
-			<Button variant="outline" class="h-11" onclick={() => (discarding = null)}>
+			<Button variant="outline" onclick={() => (discarding = null)}>
 				{m.check_cancel()}
 			</Button>
-			<Button variant="destructive" class="h-11" onclick={() => discarding && discard(discarding)}>
+			<Button variant="destructive" onclick={() => discarding && discard(discarding)}>
 				{m.check_discard()}
 			</Button>
 		</Dialog.Footer>

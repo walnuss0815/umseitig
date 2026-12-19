@@ -2,13 +2,11 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import { toast } from 'svelte-sonner';
-	import { tick } from 'svelte';
 	import { api, type LoadOut, type SessionOut } from '#lib/api/client.js';
 	import AddBackButton from '#lib/components/import/AddBackButton.svelte';
-	import ConfirmDialog from '#lib/components/import/ConfirmDialog.svelte';
 	import ModeSwitch from '#lib/components/import/ModeSwitch.svelte';
 	import PairCard from '#lib/components/import/PairCard.svelte';
+	import PlanDialog from '#lib/components/import/PlanDialog.svelte';
 	import SelectAll from '#lib/components/import/SelectAll.svelte';
 	import SelectBox from '#lib/components/import/SelectBox.svelte';
 	import SelectionBar from '#lib/components/import/SelectionBar.svelte';
@@ -16,16 +14,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
+	import { ImportActions } from '#lib/import/actions.svelte.js';
 	import { shouldAskToStop } from '#lib/import/idle.js';
-	import { sessionStateText, warningLines } from '#lib/import/labels.js';
-	import {
-		backCard,
-		loadCards,
-		pairCard,
-		Selection,
-		type BulkAction,
-		type Selectable
-	} from '#lib/import/selection.svelte.js';
+	import { failureText, sessionStateText, warningLines } from '#lib/import/labels.js';
+	import { backCard, loadCards, pairCard, type BulkAction } from '#lib/import/selection.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -36,18 +28,9 @@
 	let session = $state<SessionOut | null>(null);
 	let error = $state('');
 	let askToStop = $state(false);
-	let busy = $state(false);
-	let heading = $state<HTMLElement>();
-
-	const selection = new Selection();
-	// A pending "discard" of several images, waiting for the confirm dialog.
-	let plan = $state<{
-		title: string;
-		confirm: string;
-		photos: number;
-		backs: number;
-		run: () => unknown;
-	} | null>(null);
+	const ops = new ImportActions(reloadSession);
+	const selection = ops.selection;
+	const busy = $derived(ops.busy);
 
 	const isOwner = $derived(data.user?.role === 'admin' || data.user?.id === session?.owner.id);
 	const canStop = $derived(session?.state === 'active' && isOwner);
@@ -146,6 +129,8 @@
 					if (update(next, response, ticket)) closed = next.state === 'closed';
 				} else {
 					error = errorText(err, response);
+					// a session that does not exist stays missing
+					if (response.status === 404) closed = true;
 				}
 			} catch {
 				if (!gone) error = m.error_unknown();
@@ -173,114 +158,27 @@
 		};
 	});
 
-	function cardEls() {
-		return Array.from(document.querySelectorAll<HTMLElement>('[data-card]'));
-	}
-
-	// Reloads the session and puts focus back on the card `id` or its neighbour, else the heading.
-	async function reload(id = '') {
+	// Loads the session again; a poll that fails meanwhile is not worse than this one.
+	async function reloadSession() {
 		if (!session) return;
-		selection.clear();
-		const index = cardEls().findIndex((card) => card.dataset.card === id);
 		const ticket = ++sent;
-		const { data: next, response } = await api.GET('/sessions/{session_id}', {
-			params: { path: { session_id: session.id } }
-		});
-		if (next) update(next, response, ticket);
-		await tick();
-		const now = cardEls();
-		(
-			now.find((card) => card.dataset.card === id) ??
-			now[Math.min(index, now.length - 1)] ??
-			heading
-		)?.focus({ preventScroll: true });
-	}
-
-	function onKey(event: KeyboardEvent, card: Selectable, order: Selectable[]) {
-		if (event.ctrlKey || event.altKey || event.metaKey || busy) return;
-		if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return;
-		if (event.key.toLowerCase() === 'x') {
-			selection.toggle(card, order);
-			event.preventDefault();
-		}
-	}
-
-	async function act(id: string, call: () => Promise<{ error?: unknown; response: Response }>) {
-		if (busy) return;
-		busy = true;
 		try {
-			const { error: err, response } = await call();
-			if (err) {
-				toast.error(
-					response.status === 404 ? m.error_version_conflict() : errorText(err, response)
-				);
-			}
+			const { data: next, response } = await api.GET('/sessions/{session_id}', {
+				params: { path: { session_id: session.id } }
+			});
+			if (next) update(next, response, ticket);
 		} catch {
-			toast.error(m.error_unknown());
-		} finally {
-			busy = false;
+			error = m.error_unknown();
 		}
-		await reload(id);
-	}
-
-	function bulk(action: BulkAction) {
-		const items = selection.items;
-		return act(selection.first, async () => {
-			const result = await api.POST('/pairs/bulk', { body: { action, items } });
-			if (result.data) {
-				const { changed } = result.data;
-				if (action === 'looks_right' && changed === 0) toast.info(m.bulk_nothing());
-				else toast.success(m.bulk_done({ count: changed }));
-			}
-			return result;
-		});
-	}
-
-	function planDiscard(
-		title: string,
-		confirm: string,
-		photos: number,
-		backs: number,
-		run: () => unknown
-	) {
-		plan = { title, confirm, photos, backs, run };
-	}
-
-	function planSelected() {
-		const photos = selection.photos;
-		planDiscard(
-			m.discard_selected_title(),
-			m.check_discard(),
-			photos,
-			selection.count - photos,
-			() => bulk('discard')
-		);
 	}
 
 	function planAll(load?: LoadOut) {
-		if (!session) return;
-		const id = session.id;
-		const loads = load ? [load] : session.loads;
-		planDiscard(
-			m.discard_all_title(),
-			m.discard_all(),
-			loads.reduce((sum, l) => sum + l.pairs.length, 0),
-			loads.reduce((sum, l) => sum + l.waiting_backs.length, 0),
-			() =>
-				act('', () =>
-					api.POST('/loads/discard-all', { body: { session_id: id, number: load?.number } })
-				)
-		);
-	}
-
-	function clearSelection() {
-		selection.clear();
-		heading?.focus();
+		if (session) ops.planAll(session, load);
 	}
 
 	async function stop() {
 		if (!session) return;
-		busy = true;
+		ops.busy = true;
 		askToStop = false;
 		const ticket = ++sent;
 		try {
@@ -296,7 +194,7 @@
 		} catch {
 			error = m.error_unknown();
 		} finally {
-			busy = false;
+			ops.busy = false;
 		}
 	}
 </script>
@@ -320,15 +218,15 @@
 					</a>
 					/ {m.session_title()}
 				</p>
-				<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold break-words">
-					{session.album?.name ?? ''}
+				<h1 bind:this={ops.heading} tabindex="-1" class="text-xl font-semibold break-words">
+					{session.album?.name ?? m.upload_album_none()}
 				</h1>
 			</div>
 			{#if canStop}
-				<Button class="h-11 px-4" disabled={busy} onclick={stop}>{m.session_stop()}</Button>
+				<Button class="px-4" disabled={busy} onclick={stop}>{m.session_stop()}</Button>
 			{/if}
 			{#if session.state === 'checking'}
-				<Button class="h-11 px-4" href={resolve('/import/check')}>{m.check_title()}</Button>
+				<Button class="px-4" href={resolve('/import/check')}>{m.check_title()}</Button>
 			{/if}
 		</div>
 
@@ -342,7 +240,12 @@
 				class="flex items-start gap-2 rounded-lg border border-destructive p-3 text-sm"
 			>
 				<TriangleAlertIcon class="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
-				<p class="break-words">{session.folder_error}</p>
+				<p class="break-words">
+					{failureText(
+						(session as { folder_error_code?: string | null }).folder_error_code,
+						session.folder_error
+					)}
+				</p>
 			</div>
 		{/if}
 
@@ -369,7 +272,7 @@
 			<p class="text-sm text-muted-foreground">{m.session_listening_hint()}</p>
 		{/if}
 
-		<ModeSwitch {session} owner={isOwner} onSwitched={reload} />
+		<ModeSwitch {session} owner={isOwner} onSwitched={() => ops.reload()} />
 
 		{#if session.envelope.length > 0}
 			<section class="grid gap-2" aria-labelledby="envelope-title">
@@ -387,7 +290,8 @@
 				<h2 id="failed-title" class="text-lg font-semibold">{m.session_failed_files()}</h2>
 				<ul class="list-inside list-disc text-sm break-words">
 					{#each session.failed_files as file (file.id)}
-						<li>{file.name}{file.error ? `: ${file.error}` : ''}</li>
+						{@const reason = failureText((file as { code?: string | null }).code, file.error)}
+						<li>{file.name}{reason ? `: ${reason}` : ''}</li>
 					{/each}
 				</ul>
 			</section>
@@ -395,7 +299,7 @@
 
 		{#if allClosed && photoCount + waitingCount > 0}
 			<div>
-				<Button variant="outline" class="h-11 px-3" disabled={busy} onclick={() => planAll()}>
+				<Button variant="outline" class="px-3" disabled={busy} onclick={() => planAll()}>
 					{m.discard_all_session()}
 				</Button>
 			</div>
@@ -416,12 +320,7 @@
 					{#if load.closed && cards.length > 0}
 						<div class="flex flex-wrap items-center gap-2">
 							<SelectAll {selection} {cards} label={m.select_all_load({ number: load.number })} />
-							<Button
-								variant="outline"
-								class="h-11 px-3"
-								disabled={busy}
-								onclick={() => planAll(load)}
-							>
+							<Button variant="outline" class="px-3" disabled={busy} onclick={() => planAll(load)}>
 								{m.discard_all_load({ number: load.number })}
 							</Button>
 						</div>
@@ -454,13 +353,13 @@
 									aria-label={m.check_pair({ file: pair.front.file_name })}
 									class="rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 									onkeydown={load.closed
-										? (event) => onKey(event, pairCard(pair), cards)
+										? (event) => ops.key(event, pairCard(pair), cards)
 										: undefined}
 								>
 									<PairCard
 										{pair}
 										{busy}
-										onBackAdded={load.closed ? () => reload(pair.photo_id) : undefined}
+										onBackAdded={load.closed ? () => ops.reload(pair.photo_id) : undefined}
 									>
 										{#snippet actions()}
 											{#if load.closed}
@@ -473,7 +372,8 @@
 												<AddBackButton
 													photoId={pair.photo_id}
 													version={pair.version}
-													onDone={() => reload(pair.photo_id)}
+													{busy}
+													onDone={() => ops.reload(pair.photo_id)}
 												/>
 											{/if}
 										{/snippet}
@@ -497,7 +397,7 @@
 									aria-label={m.check_back_of({ file: side.file_name })}
 									class="grid gap-1 rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 									onkeydown={load.closed
-										? (event) => onKey(event, backCard(side), cards)
+										? (event) => ops.key(event, backCard(side), cards)
 										: undefined}
 								>
 									<SidePreview
@@ -527,25 +427,14 @@
 		<SelectionBar
 			count={selection.count}
 			{busy}
-			onaction={(action: BulkAction) => (action === 'discard' ? planSelected() : bulk(action))}
-			onclear={clearSelection}
+			onaction={(action: BulkAction) =>
+				action === 'discard' ? ops.planSelected() : ops.bulk(action)}
+			onclear={() => ops.clearSelection()}
 		/>
 	{/if}
 </div>
 
-<ConfirmDialog
-	open={plan !== null}
-	title={plan?.title ?? ''}
-	description={plan ? m.discard_many_text({ photos: plan.photos, backs: plan.backs }) : ''}
-	confirm={plan?.confirm ?? ''}
-	destructive
-	onconfirm={() => {
-		const next = plan;
-		plan = null;
-		next?.run();
-	}}
-	oncancel={() => (plan = null)}
-/>
+<PlanDialog {ops} />
 
 <Dialog.Root bind:open={askToStop}>
 	<Dialog.Content>
