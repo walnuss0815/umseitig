@@ -1,9 +1,8 @@
 import uuid
-from collections.abc import Iterator
-from typing import Annotated, BinaryIO
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response
 
 from umseitig.auth.deps import Role, at_least, require_role
 from umseitig.db import DbSession
@@ -20,17 +19,12 @@ from umseitig.library.schemas import (
 from umseitig.library.sides import REVALIDATE
 from umseitig.models import User
 from umseitig.storage.previews import candidates, open_file
+from umseitig.streaming import ClosingResponse
 
 router = APIRouter(prefix="/api/v1")
 
 Viewer = Annotated[User, Depends(require_role(Role.viewer))]
 Editor = Annotated[User, Depends(require_role(Role.editor))]
-
-
-def _chunks(file: BinaryIO) -> Iterator[bytes]:
-    with file:
-        while chunk := file.read(1 << 16):
-            yield chunk
 
 
 @router.get("/photos")
@@ -107,5 +101,5 @@ def download(photo_id: uuid.UUID, user: Viewer, db: DbSession, request: Request)
                 "Cache-Control": REVALIDATE,
                 "ETag": etag,
             }
-            return StreamingResponse(_chunks(file), media_type="image/jpeg", headers=headers)
+            return ClosingResponse(file, media_type="image/jpeg", headers=headers)
     raise photos.refuse(404, "preview_pending")

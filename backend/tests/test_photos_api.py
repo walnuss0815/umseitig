@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tests.test_import_models import make_side, make_source
@@ -669,6 +670,13 @@ def test_download_names_the_file_after_date_and_id(
         f'filename="undated_{undated.id.hex[-8:]}.jpg"' in response.headers["content-disposition"]
     )
     assert api.get(f"/api/v1/photos/{missing.id}/download").status_code == 404
+
+
+def test_a_failing_pending_write_is_not_reported_as_a_deleted_tag(db: Session) -> None:
+    photo = seed(db)
+    photo.origin_album_id = uuid.uuid4()  # no such album: its flush fails
+    with pytest.raises(IntegrityError):
+        library_history.set_tags(photo, ["Sea"])
 
 
 def test_photo_tag_rows_follow_the_relationship(api: TestClient, db: Session) -> None:

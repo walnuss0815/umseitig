@@ -1,12 +1,15 @@
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, insert, select
 from sqlalchemy.orm import Session
 
 from tests.test_albums import add_photo, assert_locked_before, statements
+from umseitig.db import lock_rows
+from umseitig.library import tags as library_tags
 from umseitig.models import ChangeLog, Photo, PhotoTag, Tag
 
 
@@ -142,3 +145,50 @@ def test_delete_logs_and_bumps_every_tagged_photo(editor: TestClient, db: Sessio
     assert (changes[trashed.id].old_value, changes[trashed.id].new_value) == (["Oma"], [])
     assert changes[both.id].batch_id is not None
     assert changes[both.id].batch_id == changes[trashed.id].batch_id
+
+
+def test_delete_logs_a_photo_tagged_while_the_first_ones_were_locked(
+    editor: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tag = uuid.UUID(editor.post("/api/v1/tags", json={"name": "Oma"}).json()["id"])
+    early, _ = add_photo(db)
+    late, _ = add_photo(db)
+    db.add(PhotoTag(photo_id=early.id, tag_id=tag))
+    db.commit()
+    real, calls = lock_rows, 0
+
+    def tagged_meanwhile(session: Session, model: Any, ids: Iterable[uuid.UUID]) -> list[Any]:
+        nonlocal calls
+        found = real(session, model, ids)
+        if not calls:
+            session.execute(insert(PhotoTag).values(photo_id=late.id, tag_id=tag))
+        calls += 1
+        return found
+
+    monkeypatch.setattr(library_tags, "lock_rows", tagged_meanwhile)
+    assert editor.delete(f"/api/v1/tags/{tag}").status_code == 204
+    db.expire_all()
+    assert [p.version for p in (early, late)] == [2, 2]
+    assert {c.photo_id for c in db.scalars(select(ChangeLog))} == {early.id, late.id}
+
+
+def test_delete_of_a_tag_attached_meanwhile_is_a_conflict(editor: TestClient, db: Session) -> None:
+    tag = uuid.UUID(editor.post("/api/v1/tags", json={"name": "Oma"}).json()["id"])
+    photo, _ = add_photo(db)
+    db.commit()
+
+    attached = False
+
+    def attach(session: Session, *_: object) -> None:
+        nonlocal attached
+        if not attached:
+            attached = True
+            session.execute(insert(PhotoTag).values(photo_id=photo.id, tag_id=tag))
+
+    event.listen(Session, "before_flush", attach)
+    try:
+        response = editor.delete(f"/api/v1/tags/{tag}")
+    finally:
+        event.remove(Session, "before_flush", attach)
+    assert (response.status_code, response.json()) == (409, {"detail": "tag_in_use_retry"})
+    assert db.get(Tag, tag) is not None

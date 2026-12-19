@@ -41,6 +41,25 @@ def test_previews_created(settings: Settings, test_photos: dict[str, list[Path]]
         assert longest(paths["full"]) == size
 
 
+@pytest.mark.parametrize(("newer", "kept"), [(("400", "2048", "full"), False), (("400",), True)])
+def test_a_late_render_goes_only_for_a_complete_newer_version(
+    settings: Settings,
+    test_photos: dict[str, list[Path]],
+    newer: tuple[str, ...],
+    kept: bool,
+) -> None:
+    stored = store_original(settings.data_dir, test_photos["front"][0], max_bytes=MAX)
+    side_id = uuid7()
+    for kind in newer:
+        path = settings.data_dir / preview_relpaths(side_id, 2)[kind]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    render_previews(settings.data_dir, stored.relpath, side_id, 1, max_pixels=PIXELS)
+    assert all(
+        (settings.data_dir / p).exists() == kept for p in preview_relpaths(side_id, 1).values()
+    )
+
+
 def test_preview_paths() -> None:
     side_id = uuid7()
     hexed = side_id.hex

@@ -90,6 +90,7 @@ def resolve_tags(db: Session, names: list[str]) -> list[Tag]:
 
 def set_tags(photo: Photo, names: list[str]) -> None:
     db = _db(photo)
+    db.flush()  # so only the link insert below can fail as a deleted tag
     photo.tags = resolve_tags(db, names)
     try:
         db.flush()

@@ -139,7 +139,10 @@ def _render(
         _save(small, data_dir / paths[str(size)], format="WEBP", quality=80)
     _save(image, data_dir / paths["full"], format="JPEG", quality=90)
     versions = existing_versions(data_dir, side_id)
-    newest = max(versions)  # a render that came late is itself the one that goes
+    # a render that came late goes only once a newer version is complete
+    newest = max(
+        (v for v, files in versions.items() if len(files) == len(SIZES) + 1), default=edit_version
+    )
     for version, files in versions.items():
         if version != newest:
             for path in files:

@@ -94,8 +94,12 @@ def create_tag(body: TagIn, _: Editor, db: DbSession) -> TagOut:
 
 def _retag(db: Session, user: User, tag: Tag, now: tuple[str, str] | None) -> None:
     """Logs `tags` and bumps every photo with the tag; `now` is its (name_key, name) afterwards."""
-    tagged = db.scalars(select(PhotoTag.photo_id).where(PhotoTag.tag_id == tag.id))
-    photos = lock_rows(db, Photo, tagged)
+    photos: list[Photo] = []
+    while True:  # a photo tagged while the others were locked is locked too, until none is new
+        tagged = set(db.scalars(select(PhotoTag.photo_id).where(PhotoTag.tag_id == tag.id)))
+        if tagged <= {p.id for p in photos}:
+            break
+        photos = lock_rows(db, Photo, tagged | {p.id for p in photos})
     names: dict[uuid.UUID, list[tuple[str, str]]] = {p.id: [] for p in photos}
     rows = db.execute(
         select(PhotoTag.photo_id, Tag.name_key, Tag.name)
@@ -133,3 +137,7 @@ def delete_tag(tag_id: uuid.UUID, user: Editor, db: DbSession) -> None:
     _retag(db, user, tag, None)
     db.execute(delete(PhotoTag).where(PhotoTag.tag_id == tag.id))
     db.delete(tag)
+    try:
+        db.flush()
+    except IntegrityError:  # a request attached the tag after its links were read here
+        raise HTTPException(status_code=409, detail="tag_in_use_retry") from None
