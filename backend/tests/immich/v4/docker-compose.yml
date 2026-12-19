@@ -1,0 +1,49 @@
+# Immich 4.0 for the integration test: the release docker-compose.yml without machine learning,
+# with named volumes (so `down -v` leaves nothing behind) and fixed throwaway credentials.
+# Source: https://github.com/immich-app/immich/releases/download/v4.0.0/docker-compose.yml
+name: immich-test-v4
+
+services:
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:v4.0.0
+    environment:
+      DB_PASSWORD: postgres
+      DB_USERNAME: postgres
+      DB_DATABASE_NAME: immich
+      IMMICH_MACHINE_LEARNING_ENABLED: "false"
+    volumes:
+      - upload:/data
+      - cache:/cache
+    ports:
+      - "${IMMICH_PORT:-2283}:2283"
+    depends_on:
+      redis:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    restart: on-failure
+    healthcheck:
+      disable: false
+
+  redis:
+    image: docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+
+  database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      - database:/var/lib/postgresql/data
+    shm_size: 128mb
+    healthcheck:
+      disable: false
+
+volumes:
+  upload:
+  cache:
+  database:

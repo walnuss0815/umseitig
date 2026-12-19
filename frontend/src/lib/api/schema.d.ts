@@ -803,6 +803,26 @@ export interface paths {
         patch: operations["patch_target_api_v1_targets__target_id__patch"];
         trace?: never;
     };
+    "/targets/{target_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Target
+         * @description Tries the target without sending anything; the reason of a failure is a code, not a 4xx.
+         */
+        post: operations["check_target_api_v1_targets__target_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/trash": {
         parameters: {
             query?: never;
@@ -1216,6 +1236,23 @@ export interface components {
             /** Sessions */
             sessions: components["schemas"]["SessionOut"][];
             unsessioned: components["schemas"]["UnsessionedOut"];
+        };
+        /**
+         * CheckResult
+         * @description The answer of "test connection".
+         */
+        CheckResult: {
+            /** Error */
+            error?: string | null;
+            /**
+             * Missing Permissions
+             * @default []
+             */
+            missing_permissions: string[];
+            /** Ok */
+            ok: boolean;
+            /** Version */
+            version?: string | null;
         };
         /** ConfirmIn */
         ConfirmIn: {
@@ -3965,6 +4002,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TargetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_target_api_v1_targets__target_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckResult"];
                 };
             };
             /** @description Validation Error */

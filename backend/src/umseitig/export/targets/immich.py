@@ -1,0 +1,184 @@
+import datetime as dt
+import re
+from typing import Any
+
+import httpx2
+
+from umseitig.config import Settings
+from umseitig.export import secrets
+from umseitig.export.build import BuiltFile
+from umseitig.export.errors import ExportError
+from umseitig.export.targets.base import CheckResult, SendResult, TargetError, TargetUnreachable
+from umseitig.models import ExportItem, ExportTarget, Photo
+
+SUPPORTED_MAJORS = (3, 4)
+REQUIRED_PERMISSIONS = ("asset.upload", "album.read", "album.create", "albumAsset.create")
+DATE_UNKNOWN = {"de": "Datum unbekannt", "en": "date unknown"}
+TIMEOUT = httpx2.Timeout(30.0, read=300.0)  # Immich may think a while about a large upload
+
+
+class ImmichTarget:
+    """Sends photos to an Immich server (major versions 3 and 4) with an API key.
+
+    Immich dedupes by checksum, so a photo is uploaded with its SHA-1 in `x-immich-checksum`: an
+    upload that is repeated after a crash answers `duplicate` and creates no second copy.
+    An item is `sent` once the asset exists; the album step is separate and can be repeated.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        target: ExportTarget,
+        transport: httpx2.BaseTransport | None = None,
+    ) -> None:
+        self.url = str(target.settings.get("url", "")).rstrip("/").removesuffix("/api")
+        if target.secret is None:
+            raise TargetUnreachable("immich_key_missing")
+        self._key = secrets.decrypt(settings, target.secret)
+        self._transport = transport
+
+    # --- HTTP ---------------------------------------------------------------------------------
+
+    def _request(self, method: str, path: str, **options: Any) -> httpx2.Response:
+        """One request; whatever is wrong with the server or the key raises TargetUnreachable."""
+        try:
+            with httpx2.Client(
+                base_url=self.url,
+                headers={"x-api-key": self._key, "accept": "application/json"},
+                timeout=TIMEOUT,
+                transport=self._transport,
+            ) as client:
+                response = client.request(method, path, **options)
+        except httpx2.InvalidURL as error:
+            raise TargetUnreachable("immich_url_invalid") from error
+        except httpx2.HTTPError as error:
+            # the type only: a message may carry the address
+            raise TargetUnreachable("immich_unreachable", type(error).__name__) from None
+        status = response.status_code
+        if status in (401, 403):
+            raise TargetUnreachable("immich_key_rejected", str(status))
+        if status == 429 or status >= 500:
+            raise TargetUnreachable("immich_busy" if status == 429 else "immich_server_error")
+        if status >= 400:
+            raise TargetError(f"immich_http_{status}")
+        return response
+
+    def _json(self, method: str, path: str, **options: Any) -> Any:
+        try:
+            return self._request(method, path, **options).json()
+        except ValueError:
+            raise TargetError("immich_bad_response") from None
+
+    def _check_call(self, method: str, path: str) -> dict[str, Any]:
+        """A call of `check`: any failure means this is not a usable Immich yet."""
+        try:
+            body = self._json(method, path)
+        except TargetError as error:
+            raise TargetUnreachable(error.code) from None
+        if not isinstance(body, dict):
+            raise TargetUnreachable("immich_bad_response")
+        return body
+
+    # --- checks -------------------------------------------------------------------------------
+
+    def _version(self) -> str:
+        body = self._check_call("GET", "/api/server/version")
+        parts = [body.get(name) for name in ("major", "minor", "patch")]
+        if not all(isinstance(p, int) for p in parts):
+            raise TargetUnreachable("immich_bad_response")
+        version = ".".join(map(str, parts))
+        if parts[0] not in SUPPORTED_MAJORS:
+            raise TargetUnreachable("immich_version_unsupported", version)
+        return version
+
+    def _permissions(self) -> list[str]:
+        found = self._check_call("GET", "/api/api-keys/me").get("permissions")
+        if not isinstance(found, list):
+            raise TargetUnreachable("immich_bad_response")
+        return [str(p) for p in found]
+
+    def check(self) -> None:
+        self._version()
+        self._permissions()  # the key must be accepted before the first photo is built
+
+    def test(self) -> CheckResult:
+        """The "test connection" button: version, key and what the key may do."""
+        version = None
+        try:
+            version = self._version()
+            granted = self._permissions()
+        except TargetUnreachable as error:
+            return CheckResult(ok=False, version=version, error=error.code)
+        missing = [] if "all" in granted else [p for p in REQUIRED_PERMISSIONS if p not in granted]
+        return CheckResult(ok=not missing, version=version, missing_permissions=missing)
+
+    # --- sending ------------------------------------------------------------------------------
+
+    def extra_tags(self, photo: Photo, language: str) -> tuple[str, ...]:
+        return (DATE_UNKNOWN.get(language, DATE_UNKNOWN["en"]),) if photo.date_value is None else ()
+
+    def prepare_album(self, name: str) -> str:
+        """The id of the own album called exactly `name`; created when there is none."""
+        found = self._json("GET", "/api/albums", params={"name": name, "isOwned": "true"})
+        for album in found if isinstance(found, list) else []:
+            if isinstance(album, dict) and album.get("albumName") == name and album.get("id"):
+                return str(album["id"])
+        created = self._json("POST", "/api/albums", json={"albumName": name})
+        if not isinstance(created, dict) or not created.get("id"):
+            raise TargetError("immich_bad_response")
+        return str(created["id"])
+
+    def send(
+        self, built: BuiltFile | None, item: ExportItem, album: str, photo: Photo | None = None
+    ) -> SendResult:
+        if built is None:  # the asset exists already, only the album is left
+            if not item.remote_id:
+                raise TargetError("nothing_to_send")
+            self._add_to_album(album, item.remote_id)
+            return SendResult("done", item.remote_id)
+        if photo is None:
+            raise TargetError("nothing_to_send")
+        asset_id, created = self._upload(built, item, photo)
+        if created:
+            return SendResult("sent", asset_id)  # saved by the caller, then the album step runs
+        # a duplicate may have been uploaded by a try that died before the album step
+        self._add_to_album(album, asset_id)
+        return SendResult("already_there", asset_id)
+
+    def _upload(self, built: BuiltFile, item: ExportItem, photo: Photo) -> tuple[str, bool]:
+        name = item.file_name or ""
+        if not name.lower().endswith(".jpg"):
+            name = built.path.name
+        when = photo.date_value or photo.scanned_at  # an undated photo keeps its scan date
+        stamp = when.replace(tzinfo=when.tzinfo or dt.UTC).isoformat()
+        with built.path.open("rb") as file:
+            body = self._json(
+                "POST",
+                "/api/assets",
+                headers={"x-immich-checksum": built.sha1},
+                data={"fileCreatedAt": stamp, "fileModifiedAt": stamp, "filename": name},
+                files={"assetData": (name, file, "image/jpeg")},
+            )
+        status = body.get("status") if isinstance(body, dict) else None
+        if status not in ("created", "duplicate") or not body.get("id"):
+            raise TargetError("immich_bad_response")
+        return str(body["id"]), status == "created"
+
+    def _add_to_album(self, album: str, asset_id: str) -> None:
+        results = self._json("PUT", f"/api/albums/{album}/assets", json={"ids": [asset_id]})
+        if not isinstance(results, list):
+            raise TargetError("immich_bad_response")
+        for result in results:
+            if isinstance(result, dict) and result.get("id") == asset_id:
+                if result.get("success") or result.get("error") == "duplicate":
+                    return  # already in the album is as good as added
+                reason = re.sub(r"\W", "_", str(result.get("error")))[:40]
+                raise TargetError(f"immich_album_{reason}")
+        raise TargetError("immich_bad_response")
+
+    def describe_error(self, error: Exception) -> str:
+        if isinstance(error, ExportError | TargetError):
+            return error.code
+        if isinstance(error, OSError):
+            return "file_read_failed"
+        return "unexpected_error"

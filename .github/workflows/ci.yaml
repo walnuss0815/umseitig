@@ -62,6 +62,39 @@ jobs:
       - run: uv run mypy src tests
       - run: uv run pytest
 
+  immich:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        immich: [v3, v4]
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      COMPOSE: tests/immich/${{ matrix.immich }}/docker-compose.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.14"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libimage-exiftool-perl
+      - run: uv sync --locked
+      - run: docker compose -f "$COMPOSE" up -d --wait --wait-timeout 300
+      - name: Create an API key
+        run: |
+          key=$(tests/immich/setup.sh http://localhost:2283)
+          echo "::add-mask::$key"
+          echo "UMSEITIG_TEST_IMMICH_KEY=$key" >> "$GITHUB_ENV"
+      - run: uv run pytest -m immich tests/test_export_immich_live.py
+        env:
+          UMSEITIG_TEST_IMMICH_URL: http://localhost:2283
+      - if: failure()
+        run: docker compose -f "$COMPOSE" logs --no-color --tail 200
+      - if: always()
+        run: docker compose -f "$COMPOSE" down -v
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -135,7 +168,7 @@ jobs:
       - run: python3 scripts/check-licenses.py "$RUNNER_TEMP/pip.json" "$RUNNER_TEMP/pnpm.json"
 
   image:
-    needs: [guard, backend, frontend, e2e, licenses]
+    needs: [guard, backend, immich, frontend, e2e, licenses]
     runs-on: ubuntu-latest
     permissions:
       contents: read

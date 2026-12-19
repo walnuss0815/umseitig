@@ -58,4 +58,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["slow: starts worker processes and waits for lease expiry"]
+markers = [
+    "slow: starts worker processes and waits for lease expiry",
+    "immich: needs a real Immich (UMSEITIG_TEST_IMMICH_URL and UMSEITIG_TEST_IMMICH_KEY)",
+]

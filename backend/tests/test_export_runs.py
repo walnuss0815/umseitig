@@ -485,8 +485,14 @@ def test_unreadable_key_waits_instead_of_failing(
 
 
 def test_unknown_target_type_waits(
-    editor: TestClient, db: Session, make: Maker, engine: Engine, settings: Settings
+    editor: TestClient,
+    db: Session,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delitem(REGISTRY, "immich")
     row = ExportTarget(name="Immich", type="immich", settings={"url": "https://x.lan"})
     db.add(row)
     db.commit()

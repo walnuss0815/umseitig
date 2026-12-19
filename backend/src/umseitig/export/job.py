@@ -63,11 +63,13 @@ def _process(
                 photo,
                 language=run.content_language,
                 template=run.template,
+                extra_tags=client.extra_tags(photo, run.content_language),
             )
             item.file_sha256, item.file_sha1 = built.sha256, built.sha1
+            db.commit()  # the checksums are saved before anything is sent
         if item.album_name not in albums:
             albums[item.album_name] = client.prepare_album(item.album_name)
-        result = client.send(built, item, albums[item.album_name])
+        result = client.send(built, item, albums[item.album_name], photo)
         item.state, item.remote_id, item.error = result.state, result.remote_id, None
         if result.file_name:
             item.file_name = result.file_name

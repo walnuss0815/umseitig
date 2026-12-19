@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+from pydantic import BaseModel
+
 from umseitig.export.build import BuiltFile
-from umseitig.models import ExportItem
+from umseitig.models import ExportItem, Photo
 
 
 class TargetUnreachable(Exception):
@@ -28,6 +30,15 @@ class SendResult:
     file_name: str | None = None  # set when the target stored the file under another name
 
 
+class CheckResult(BaseModel):
+    """The answer of "test connection"."""
+
+    ok: bool
+    version: str | None = None
+    missing_permissions: list[str] = []
+    error: str | None = None
+
+
 class TargetClient(Protocol):
     """What the export run needs from a target; one instance serves one batch of items."""
 
@@ -37,7 +48,12 @@ class TargetClient(Protocol):
     def prepare_album(self, name: str) -> Any:
         """The target's handle for the album `name`; called once per album and batch."""
 
-    def send(self, built: BuiltFile | None, item: ExportItem, album: Any) -> SendResult:
+    def extra_tags(self, photo: Photo, language: str) -> tuple[str, ...]:
+        """Tags only this target wants in the file, besides the photo's own."""
+
+    def send(
+        self, built: BuiltFile | None, item: ExportItem, album: Any, photo: Photo | None = None
+    ) -> SendResult:
         """Sends the file. `built` is None for an item that is already `sent`: only the album
         step is left."""
 
