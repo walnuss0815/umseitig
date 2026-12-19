@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -17,6 +18,23 @@ echoed: list[dict[str, Any]] = []
 @register("test.echo")
 def echo(payload: dict[str, Any]) -> None:
     echoed.append(payload)
+
+
+ai_ran: list[dict[str, Any]] = []
+ai_started = threading.Event()
+ai_gate = threading.Event()
+
+
+@register("ai.test_echo")
+def ai_echo(payload: dict[str, Any]) -> None:
+    ai_ran.append(payload)
+
+
+@register("ai.test_block")
+def ai_block(payload: dict[str, Any]) -> None:
+    ai_started.set()
+    ai_gate.wait(30)
+    ai_ran.append(payload)
 
 
 def _create_exclusive(path: Path) -> bool:

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from umseitig.ai.origin import set_origin
 from umseitig.analysis.quality import RESCAN_BELOW
 from umseitig.db import lock_rows
 from umseitig.imports.schemas import AlbumRef, OwnerRef
@@ -316,7 +317,11 @@ def write_field(
     apply_field_value(photo, field, value)
     new = field_value(photo, field)
     log_change(db, photo.id, field, old, new, user_id, batch)
-    return bool(old != new)
+    if old == new:
+        return False
+    # an undo lands here too: the restored value has no known origin, so it counts as typed
+    set_origin(db, photo.id, field, "manual", user_id)
+    return True
 
 
 def _date_value(db: Session, photo: Photo, text: str | None) -> dict[str, Any]:

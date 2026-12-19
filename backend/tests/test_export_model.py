@@ -42,7 +42,7 @@ def make_item(run: ExportRun, photo_id: uuid.UUID | None = None, **fields: Any) 
 
 def test_alembic_has_a_single_head() -> None:
     script = ScriptDirectory.from_config(_config())
-    assert script.get_heads() == ["0007"]
+    assert script.get_heads() == ["0008"]
 
 
 def test_defaults(db: Session) -> None:

@@ -287,6 +287,64 @@ def test_english_dates(text: str, value: datetime, precision: str) -> None:
     assert (parsed.value, parsed.precision, parsed.error) == (value, precision, None)
 
 
+YEAR_FIRST = [
+    ("2026 Frühjahr", "Frühjahr 2026"),
+    ("1974 Sommer", "Sommer 1974"),
+    ("1974 Herbst", "Herbst 1974"),
+    ("1974 Winter", "Winter 1974"),
+    ("1974 Juni", "Juni 1974"),
+    ("1974 Jun.", "Jun 1974"),
+    ("1974 Mai", "Mai 1974"),
+    ("1974 Weihnachten", "Weihnachten 1974"),
+    ("1974 Ostern", "Ostern 1974"),
+    ("1974 Pfingsten", "Pfingsten 1974"),
+    ("1974 summer", "summer 1974"),
+    ("1974 spring", "spring 1974"),
+    ("1974 June", "June 1974"),
+    ("1974 Christmas", "Christmas 1974"),
+    ("1974 Easter", "Easter 1974"),
+    ("'74 Sommer", "Sommer '74"),
+    ("ca. 1974 Juni", "ca. Juni 1974"),
+    ("  1974   SOMMER ", "Sommer 1974"),
+]
+
+
+@pytest.mark.parametrize(("text", "counterpart"), YEAR_FIRST)
+def test_year_first_reads_like_year_last(text: str, counterpart: str) -> None:
+    parsed = parse_date(text, today=TODAY)
+    expected = parse_date(counterpart, today=TODAY)
+    assert expected.error is None
+    assert (parsed.value, parsed.precision, parsed.approximate, parsed.error) == (
+        expected.value,
+        expected.precision,
+        expected.approximate,
+        None,
+    )
+    assert parsed.text == text
+
+
+def test_year_first_values() -> None:
+    assert parse_date("2026 Frühjahr", today=TODAY).value == datetime(2026, 3, 1, 12)
+    assert parse_date("1974 Weihnachten", today=TODAY).value == datetime(1974, 12, 24, 12)
+    june = parse_date("1974 Juni", today=TODAY)
+    assert (june.value, june.precision, june.approximate) == (
+        datetime(1974, 6, 1, 12),
+        "month",
+        False,
+    )
+
+
+def test_year_first_future_and_unknown_words() -> None:
+    assert parse_date("2027 Sommer", today=TODAY).error == "future"
+    for text in ("1974 Garten", "1974 Sommer im Garten", "1974 Montag", "12 Juni 1974 Sommer"):
+        assert parse_date(text, today=TODAY).error == "unrecognised"
+
+
+def test_year_first_follows_the_album_period() -> None:
+    period = Period(date(1874, 1, 1), date(1874, 12, 31))
+    assert parse_date("'74 Juni", today=TODAY, period=period).value == datetime(1874, 6, 1, 12)
+
+
 @pytest.fixture
 def album(db: Session) -> Album:
     album = Album(name="A")

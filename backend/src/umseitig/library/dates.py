@@ -118,6 +118,7 @@ _ORDINAL = r"(?:st|nd|rd|th)"
 _NAMED = re.compile(rf"(?:(\d{{1,2}})(?:{_ORDINAL}|\.)?\s*)?{_WORD}\.?(?:\s+{_YEAR})?{_TIME}")
 _MONTH_FIRST = re.compile(rf"{_WORD}\.?\s+(\d{{1,2}}){_ORDINAL}?,\s*{_YEAR}{_TIME}")
 _SPECIAL_DATE = re.compile(rf"{_WORD}\.?(?:\s+{_YEAR}(?:/(\d{{4}}|\d{{2}}))?)?")
+_YEAR_FIRST = re.compile(rf"(\d{{4}}|['’]\d{{2}})\s+{_WORD}\.?")
 _RANGE = re.compile(r"(\d{4})\s*[–—-]\s*(\d{4}|\d{2})")
 _DECADE = re.compile(r"['’]?(\d{2}|\d{4})(?:er(?:[\s-]+jahre)?|s)")
 _YEAR_ONLY = re.compile(_YEAR)
@@ -218,6 +219,11 @@ def _interpret(
         if m[3] and (m[1] != "winter" or int(m[3]) != (year + 1) % 10 ** len(m[3])):
             raise _Reject("unrecognised")
         return _noon(make(year)), precision, True, None
+    # `1974 Sommer` reads like `Sommer 1974`; a two-digit year needs its apostrophe, else `12 Juni`
+    # would be a day
+    if (m := _YEAR_FIRST.fullmatch(s)) and (m[2] in _MONTHS or m[2] in _SPECIAL):
+        value, precision, inner, last = _interpret(f"{m[2]} {m[1]}", period, today)
+        return value, precision, approximate or inner, last
     if m := _RANGE.fullmatch(s):
         start, end = _range_years(m)
         if end <= start:

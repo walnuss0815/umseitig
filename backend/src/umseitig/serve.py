@@ -11,7 +11,7 @@ import uvicorn
 from umseitig.app import create_app
 from umseitig.config import Settings
 from umseitig.db import migrate
-from umseitig.jobs.worker import run_worker
+from umseitig.jobs.worker import run_ai_worker, run_worker
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +29,15 @@ def uvicorn_kwargs(settings: Settings, host: str, port: int) -> dict[str, Any]:
 def _worker_main(settings: dict[str, Any]) -> None:
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    run_worker(Settings(**settings), stop=stop, watch_folders=True)
+    config = Settings(**settings)
+    # a daemon: a model call may run for minutes, and the lease frees its job when the process ends
+    ai = threading.Thread(target=run_ai_worker, args=(config,), kwargs={"stop": stop}, daemon=True)
+    ai.start()
+    try:
+        run_worker(config, stop=stop, watch_folders=True)
+    finally:
+        stop.set()
+        ai.join(STOP_GRACE)
 
 
 def _supervise(settings: Settings, stopping: threading.Event) -> None:

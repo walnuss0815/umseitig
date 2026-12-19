@@ -1,10 +1,11 @@
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Engine, and_, delete, or_, select, update
+from sqlalchemy import ColumnElement, Engine, and_, delete, not_, or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.models import Job
@@ -25,6 +26,9 @@ BACKOFF = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=25))
 LEASE = timedelta(seconds=60)
 HEARTBEAT_SECONDS = 20
 KEEP_FINISHED = timedelta(days=7)
+# model jobs run on a loop of their own, so a slow or offline model never holds up imports,
+# previews or exports
+AI_TYPES = ("ai.*",)
 
 
 @dataclass(frozen=True)
@@ -70,7 +74,34 @@ def enqueue(
     return job.id
 
 
-def claim(engine: Engine, worker: str, now: datetime) -> ClaimedJob | None:
+def _type_in(patterns: Sequence[str]) -> ColumnElement[bool]:
+    return or_(
+        *(
+            Job.type.startswith(p[:-1], autoescape=True) if p.endswith("*") else Job.type == p
+            for p in patterns
+        )
+    )
+
+
+def claim(
+    engine: Engine,
+    worker: str,
+    now: datetime,
+    *,
+    types: Sequence[str] | None = None,
+    exclude_types: Sequence[str] | None = None,
+    skip_readers: Collection[str] = (),
+) -> ClaimedJob | None:
+    """Takes the next job. `types` and `exclude_types` list job types, a trailing `*` matching a
+    prefix; a job whose payload names one of `skip_readers` as its `reader` is left alone."""
+    wanted: list[ColumnElement[bool]] = []
+    if types:
+        wanted.append(_type_in(types))
+    if exclude_types:
+        wanted.append(not_(_type_in(exclude_types)))
+    if skip_readers:
+        reader = Job.payload["reader"].as_string()
+        wanted.append(or_(reader.is_(None), reader.not_in(list(skip_readers))))
     pick = (
         select(Job.id)
         .where(
@@ -79,6 +110,7 @@ def claim(engine: Engine, worker: str, now: datetime) -> ClaimedJob | None:
                 and_(Job.state == "running", Job.lease_until < now),
             ),
             Job.attempts < MAX_ATTEMPTS,
+            *wanted,
         )
         .order_by(Job.priority, Job.run_after)
         .limit(1)

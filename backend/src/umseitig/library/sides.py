@@ -9,6 +9,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from umseitig.ai.origin import set_origin
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession, lock_rows
 from umseitig.library.history import log_change
@@ -130,6 +131,7 @@ def edit_side(side_id: uuid.UUID, body: SideEditIn, user: Editor, db: DbSession)
                 db, photo.id, f"{side.kind}.{attribute}", getattr(side, attribute), new, user.id
             )
             setattr(side, attribute, new)
+            set_origin(db, photo.id, f"{side.kind}.{attribute}", "manual", user.id)
         photo.version += 1
         if changes:
             rerender(db, side, crop_changed="crop" in changes, turned="crop" not in changes)

@@ -441,6 +441,114 @@ class DuplicatePair(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
 
 
+READER_SLOTS = ("reader_1", "reader_2")
+READING_TASKS = ("back", "front", "envelope", "orientation")
+SUGGESTION_FIELDS = (
+    "date",
+    "back_text",
+    "names",
+    "place",
+    "caption",
+    "rotation",
+    "period",
+    "notes",
+)
+SUGGESTION_ORIGINS = ("model", "album_period", "rule")
+SUGGESTION_STATES = ("open", "accepted", "edited", "ignored", "auto_saved", "undone", "replaced")
+FIELD_ORIGINS = ("manual", "accepted", "auto", "merged")
+
+
+class AiReader(Base):
+    __tablename__ = "ai_reader"
+    __table_args__ = (enum_check("slot", READER_SLOTS, "ck_ai_reader_slot"),)
+
+    id: Mapped[uuid.UUID] = id_column()
+    slot: Mapped[str] = mapped_column(String, unique=True)
+    url: Mapped[str] = mapped_column(String)
+    model: Mapped[str] = mapped_column(String)
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    external_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # the AI loop leaves this reader's jobs alone until then
+    next_try_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_error: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+
+class Reading(Base):
+    """What a model returned for one side, unchanged. Rows are only added."""
+
+    __tablename__ = "reading"
+    __table_args__ = (
+        enum_check("task", READING_TASKS, "ck_reading_task"),
+        CheckConstraint(
+            "reader_slot IS NULL OR reader_slot IN ('reader_1','reader_2')",
+            name="ck_reading_reader_slot",
+        ),
+        Index("ix_reading_side_id_task", "side_id", "task"),
+    )
+
+    id: Mapped[uuid.UUID] = id_column()
+    side_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo_side.id"))
+    task: Mapped[str] = mapped_column(String)
+    # empty for tasks no reader does, such as the orientation classifier
+    reader_slot: Mapped[str | None] = mapped_column(String)
+    model: Mapped[str] = mapped_column(String)
+    model_version: Mapped[str | None] = mapped_column(String)
+    prompt_version: Mapped[str] = mapped_column(String)
+    edit_version: Mapped[int] = mapped_column(Integer)
+    raw_response: Mapped[str | None] = mapped_column(String)
+    # null when the answer did not match the schema, see `error`
+    result: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
+    error: Mapped[str | None] = mapped_column(String)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class Suggestion(Base):
+    __tablename__ = "suggestion"
+    __table_args__ = (
+        CheckConstraint("(photo_id IS NULL) <> (album_id IS NULL)", name="ck_suggestion_target"),
+        enum_check("field", SUGGESTION_FIELDS, "ck_suggestion_field"),
+        enum_check("origin", SUGGESTION_ORIGINS, "ck_suggestion_origin"),
+        enum_check("state", SUGGESTION_STATES, "ck_suggestion_state"),
+        Index("ix_suggestion_photo_id_state", "photo_id", "state"),
+        Index("ix_suggestion_album_id_state", "album_id", "state"),
+    )
+
+    id: Mapped[uuid.UUID] = id_column()
+    photo_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photo.id"))
+    album_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("album.id"))
+    side_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photo_side.id"))
+    field: Mapped[str] = mapped_column(String)
+    value: Mapped[Any] = mapped_column(JSON(none_as_null=True))
+    value_key: Mapped[str] = mapped_column(String)
+    origin: Mapped[str] = mapped_column(String)
+    reading_ids: Mapped[Any] = mapped_column(JSON, default=list)
+    state: Mapped[str] = mapped_column(String, default="open")
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+
+class FieldOrigin(Base):
+    """Who set the current value of a photo field; only `auto` values may be replaced."""
+
+    __tablename__ = "field_origin"
+    __table_args__ = (enum_check("origin", FIELD_ORIGINS, "ck_field_origin_origin"),)
+
+    photo_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo.id"), primary_key=True)
+    field: Mapped[str] = mapped_column(String, primary_key=True)
+    origin: Mapped[str] = mapped_column(String)
+    suggestion_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("suggestion.id"))
+    set_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    set_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
 class ExportTarget(Base):
     __tablename__ = "export_target"
     __table_args__ = (enum_check("type", ("folder", "immich"), "ck_export_target_type"),)

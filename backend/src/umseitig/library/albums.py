@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from umseitig.ai.rows import delete_ai_rows
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession, lock_rows
 from umseitig.imports.schemas import AlbumName
@@ -343,6 +344,7 @@ def delete_album(album_id: uuid.UUID, user: Editor, db: DbSession, request: Requ
     photos = lock_rows(db, Photo, members)
     _record(db, user, photos, _memberships(db, photos), album.id, adding=False)
     envelope = db.get(PhotoSide, album.envelope_side_id) if album.envelope_side_id else None
+    delete_ai_rows(db, album_ids=[album.id], side_ids=[envelope.id] if envelope else [])
     for clear in (
         update(Photo).where(Photo.origin_album_id == album.id).values(origin_album_id=None),
         update(ImportSession).where(ImportSession.album_id == album.id).values(album_id=None),

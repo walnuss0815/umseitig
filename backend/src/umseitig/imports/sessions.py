@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import Engine, and_, delete, select, update
 from sqlalchemy.orm import Session
 
+from umseitig.ai.rows import delete_ai_rows
 from umseitig.analysis.pairs import delete_pairs
 from umseitig.analysis.schedule import schedule_search
 from umseitig.auth.deps import Role
@@ -218,6 +219,7 @@ def delete_photos(db: Session, photo_ids: Any) -> None:
     """Deletes photos and what hangs on them; their sides must be detached or deleted already."""
     for table in (ChangeLog, PhotoTag, AlbumPhoto):
         db.execute(delete(table).where(table.photo_id.in_(photo_ids)))
+    delete_ai_rows(db, photo_ids=list(photo_ids))
     delete_pairs(db, photo_ids)
     db.execute(delete(Photo).where(Photo.id.in_(photo_ids)))
 

@@ -10,6 +10,7 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from umseitig.ai.readers import waiting_slots
 from umseitig.analysis import front as _front  # noqa: F401  (registers analysis.front)
 from umseitig.analysis import pairs as _pairs  # noqa: F401  (registers duplicates.search)
 from umseitig.analysis.schedule import schedule_search
@@ -87,6 +88,28 @@ def _run(engine: Engine, name: str, job: queue.ClaimedJob) -> None:
         _finish(job, lambda: queue.complete(engine, job.id, name))
 
 
+def _work(
+    engine: Engine,
+    name: str,
+    stop: threading.Event,
+    idle_sleep: float,
+    pick: Callable[[datetime], queue.ClaimedJob | None],
+    before: Callable[[datetime], None] = lambda _: None,
+) -> None:
+    while not stop.is_set():
+        now = _now()
+        try:
+            before(now)
+            job = pick(now)
+        except Exception:
+            log.exception("job queue unavailable")
+            job = None
+        if job is None:
+            stop.wait(idle_sleep)
+        else:
+            _run(engine, name, job)
+
+
 def run_worker(
     settings: Settings,
     *,
@@ -95,6 +118,7 @@ def run_worker(
     name: str | None = None,
     watch_folders: bool = False,
 ) -> None:
+    """Runs every job except the model jobs, see `run_ai_worker`."""
     stop = stop or threading.Event()
     name = name or f"{socket.gethostname()}:{os.getpid()}"
     engine = make_engine(settings.database_url)
@@ -104,6 +128,13 @@ def run_worker(
     beating = threading.Event()
     pulse = threading.Thread(target=heartbeat.run, args=(engine, name, beating), daemon=True)
     pulse.start()
+
+    def purge(now: datetime) -> None:
+        nonlocal last_purge
+        if last_purge is None or now - last_purge >= PURGE_EVERY:
+            queue.purge_finished(engine, now)
+            last_purge = now
+
     try:
         try:
             with Session(engine) as db, db.begin():
@@ -122,24 +153,44 @@ def run_worker(
             log.exception("could not schedule the duplicate search")
         if watch_folders:
             watcher.start()
-        while not stop.is_set():
-            now = _now()
-            try:
-                if last_purge is None or now - last_purge >= PURGE_EVERY:
-                    queue.purge_finished(engine, now)
-                    last_purge = now
-                job = queue.claim(engine, name, now)
-            except Exception:
-                log.exception("job queue unavailable")
-                job = None
-            if job is None:
-                stop.wait(idle_sleep)
-            else:
-                _run(engine, name, job)
+        _work(
+            engine,
+            name,
+            stop,
+            idle_sleep,
+            lambda now: queue.claim(engine, name, now, exclude_types=queue.AI_TYPES),
+            purge,
+        )
     finally:
         if watcher.is_alive():
             stop.set()
             watcher.join(10)
         beating.set()
         pulse.join(10)
+        engine.dispose()
+
+
+def run_ai_worker(
+    settings: Settings,
+    *,
+    stop: threading.Event | None = None,
+    idle_sleep: float = 1.0,
+    name: str | None = None,
+) -> None:
+    """Runs the model jobs only, on a loop of its own so that they never hold up the other jobs.
+
+    Jobs of a reader that is unreachable stay queued until its `next_try_at`.
+    """
+    stop = stop or threading.Event()
+    name = name or f"{socket.gethostname()}:{os.getpid()}:ai"
+    engine = make_engine(settings.database_url)
+
+    def pick(now: datetime) -> queue.ClaimedJob | None:
+        with Session(engine) as db:
+            waiting = waiting_slots(db, now)
+        return queue.claim(engine, name, now, types=queue.AI_TYPES, skip_readers=waiting)
+
+    try:
+        _work(engine, name, stop, idle_sleep, pick)
+    finally:
         engine.dispose()
