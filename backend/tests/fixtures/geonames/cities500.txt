@@ -1,0 +1,12 @@
+3081368	Wrocław	Wroclaw		51.1	17.03333	P	PPLA	PL		72				674079			Europe/Berlin	2024-01-01
+5124180	Lindenhurst	Lindenhurst		40.68	-73.37	P	PPL	US		NY				26919			Europe/Berlin	2024-01-01
+5898000	Breslau	Breslau		43.47	-80.43	P	PPL	CA		08				1800			Europe/Berlin	2024-01-01
+2864118	Neustadt	Neustadt		50.5	8.2	P	PPL	DE		05				14200			Europe/Berlin	2024-01-01
+2864119	Neustadt	Neustadt		51.1	13.7	P	PPL	AT		13				12500			Europe/Berlin	2024-01-01
+2864120	Neustadt	Neustadt		49.3	11.1	P	PPL	DE		02				9800			Europe/Berlin	2024-01-01
+2864121	Neustadt	Neustadt		52.5	9.4	P	PPL	DE		06				9000			Europe/Berlin	2024-01-01
+702550	Lviv	Lviv		49.84	24.02	P	PPLA	UA		15				717273			Europe/Berlin	2024-01-01
+2867714	München	Munchen		48.13743	11.57549	P	PPLA	DE		02				1260391			Europe/Berlin	2024-01-01
+2886242	Köln	Koln		50.93333	6.95	P	PPLA3	DE		07				1005775			Europe/Berlin	2024-01-01
+2808424	Weißenfels	Weissenfels		51.2	11.97	P	PPL	DE		14				41000			Europe/Berlin	2024-01-01
+2918000	Groß-Gerau	Gross-Gerau		49.92	8.48	P	PPL	DE		05				25000			Europe/Berlin	2024-01-01

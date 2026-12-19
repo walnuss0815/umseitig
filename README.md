@@ -4,7 +4,7 @@ Umseitig is a self-hosted web app that imports scanned paper photos together wit
 
 Status: under development. Releases: not yet; `edge` images are built from main.
 
-License: Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+License: Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Place names come from [GeoNames](https://www.geonames.org/) (CC BY 4.0, changed: filtered and converted to SQLite, see NOTICE).
 
 Support: Umseitig is maintained by one person in spare time. Issues are read, but answers can take a while.
 
@@ -111,6 +111,16 @@ Some servers can also forward requests to cloud models: Jan and similar apps lis
 Results of a general model on handwriting are often wrong in detail, so nothing is saved without a review, and dates are never saved automatically unless an admin turns that on.
 
 To run the real-model test on your own scans (it prints only measurements): `UMSEITIG_TEST_MODEL_URL=http://127.0.0.1:8080/v1 pytest tests/test_ai_real_model.py -s` in `backend`, with `UMSEITIG_TEST_BACKS_DIR` naming a folder of back scans and a `back_text.md` with the typed text (`## <file name>` above each text).
+
+### Place database
+
+Place lookup (including historical names such as Breslau for Wrocław) reads a SQLite file built from GeoNames. The "Places" workflow (`.github/workflows/places.yaml`, run by hand and monthly) publishes it as a release asset `places-YYYY-MM-DD.sqlite` together with its sha256. Images are built with that asset through the build arguments `PLACES_URL` and `PLACES_SHA256`:
+
+```sh
+docker build --build-arg PLACES_URL=<asset url> --build-arg PLACES_SHA256=<sha256> .
+```
+
+Without both arguments, which is the case until the first release exists, the image has no place database and lookups simply find nothing. To use your own file, mount it and point `UMSEITIG_PLACES_DB` at it.
 
 ## Software in the image
 

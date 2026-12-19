@@ -51,6 +51,7 @@ def test_env_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (s.stable_seconds, s.decode_timeout_seconds) == (30, 300)
     assert s.base_url is None
     assert s.trusted_proxies == []
+    assert s.places_db == Path("/app/data/places.sqlite")
 
 
 def test_database_url_default(tmp_path: Path) -> None:

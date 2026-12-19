@@ -1,0 +1,36 @@
+name: Places
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 1 * *"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GEONAMES: https://download.geonames.org/export/dump
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download GeoNames
+        run: |
+          curl -fsSL --retry 3 -O "$GEONAMES/cities500.zip" -O "$GEONAMES/alternateNamesV2.zip" -O "$GEONAMES/admin1CodesASCII.txt"
+          unzip -q cities500.zip
+          unzip -q alternateNamesV2.zip alternateNamesV2.txt
+      - name: Build places database
+        run: |
+          date=$(date -u +%F)
+          echo "DATE=$date" >> "$GITHUB_ENV"
+          python3 backend/scripts/build_places.py cities500.txt alternateNamesV2.txt "places-$date.sqlite" --admin1 admin1CodesASCII.txt --date "$date"
+          sha256sum "places-$date.sqlite" | tee "places-$date.sqlite.sha256"
+      - name: Publish release asset
+        run: |
+          gh release create "places-$DATE" "places-$DATE.sqlite" "places-$DATE.sqlite.sha256" \
+            --title "Places $DATE" \
+            --notes "Place database built from GeoNames (cities500, alternateNamesV2) on $DATE. Contains data from GeoNames (https://www.geonames.org/), licensed under CC BY 4.0. Changed: reduced to places with at least 500 inhabitants and selected name languages, converted to SQLite."

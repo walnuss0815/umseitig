@@ -16,3 +16,8 @@ Image orientation model
 ONNX Runtime
   onnxruntime, Copyright (c) Microsoft Corporation, MIT License.
   https://github.com/microsoft/onnxruntime
+
+Place names come from GeoNames (https://www.geonames.org/), licensed under
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: reduced to
+places with at least 500 inhabitants and selected name languages, and
+converted to a SQLite database.

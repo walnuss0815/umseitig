@@ -1,0 +1,18 @@
+1	3081368	de	Breslau				1		
+2	3081368	pl	Wrocław						
+3	5124180		Breslau						
+4	702550	de	Lemberg				1		
+5	702550	pl	Lwów				1		
+6	702550	uk	Львів						
+7	702550	ru	Лемберг				1		
+8	702550	link	https://en.wikipedia.org/wiki/Lviv						
+9	702550	iata	LWO						
+10	702550	link	https://de.wikipedia.org/wiki/Lemberg				1		
+11	2867714	en	Munich						
+12	2867714	it	Monaco di Baviera						
+13	2886242	en	Cologne						
+14	2886242	de	Köln						
+15	9999999	de	Unbekannt						
+16	2867714	ja	ミュンヘン						
+17	2886242	de	Cöln				1		
+18	2886242	de	Cöln						

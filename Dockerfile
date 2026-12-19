@@ -17,6 +17,23 @@ RUN uv sync --locked --no-dev --no-editable --no-install-project
 COPY backend/src ./src
 RUN uv sync --locked --no-dev --no-editable
 
+# Place database: a release asset of the "Places" workflow. Build with
+#   --build-arg PLACES_URL=<asset url> --build-arg PLACES_SHA256=<its sha256>
+# Without them (no release yet) /app/data stays empty and the app runs without places: lookups
+# find nothing. Setting only one of the two fails the build.
+FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS places
+ARG PLACES_URL=
+ARG PLACES_SHA256=
+RUN mkdir /out && python - <<'EOF'
+import hashlib, os, urllib.request
+url, want = os.environ["PLACES_URL"], os.environ["PLACES_SHA256"]
+if url or want:
+    data = urllib.request.urlopen(url, timeout=120).read()
+    got = hashlib.sha256(data).hexdigest()
+    assert got == want, f"places sha256 {got} != {want}"
+    open("/out/places.sqlite", "wb").write(data)
+EOF
+
 FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libimage-exiftool-perl \
@@ -36,6 +53,7 @@ ADD --checksum=sha256:df53b42101d5b9eaf9acbfb88b82aed9ea491118c2f81b981571f971ce
     /app/models/orientation.onnx
 COPY --from=py /app/.venv /app/.venv
 COPY --from=web /web/build /app/static
+COPY --from=places /out /app/data
 USER 1000:1000
 VOLUME ["/data", "/import", "/export"]
 EXPOSE 8080

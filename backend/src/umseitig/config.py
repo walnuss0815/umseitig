@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     model_name: str | None = None
     # the image has it; without the file no rotation is suggested
     orientation_model: Path = Path("/app/models/orientation.onnx")
+    places_db: Path = Path("/app/data/places.sqlite")  # absent: place lookup finds nothing
 
     @classmethod
     def settings_customise_sources(

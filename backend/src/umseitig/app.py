@@ -22,6 +22,7 @@ from umseitig.library import albums, duplicate_routes, photo_routes, photos, tag
 from umseitig.library import routes as library_routes
 from umseitig.library import sides as side_routes
 from umseitig.metrics import Metrics, RequestMetrics
+from umseitig.places import routes as place_routes
 from umseitig.spa import default_static_dir, mount_spa
 from umseitig.users import routes as user_routes
 
@@ -66,5 +67,6 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(run_routes.router)
     app.include_router(export_archive.router)
     app.include_router(ai_routes.router)
+    app.include_router(place_routes.router)
     mount_spa(app, settings.static_dir or default_static_dir())
     return app

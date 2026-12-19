@@ -785,6 +785,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Places */
+        get: operations["search_places_api_v1_places_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions": {
         parameters: {
             query?: never;
@@ -1521,6 +1538,29 @@ export interface components {
              */
             side_id: string;
         };
+        /** Candidate */
+        Candidate: {
+            /** Admin1 */
+            admin1: string | null;
+            /** Country */
+            country: string;
+            /** Feature Code */
+            feature_code: string;
+            /** Historic */
+            historic: boolean;
+            /** Latitude */
+            latitude: number;
+            /** Longitude */
+            longitude: number;
+            /** Matched Name */
+            matched_name: string;
+            /** Name */
+            name: string;
+            /** Place Id */
+            place_id: number;
+            /** Population */
+            population: number;
+        };
         /** ChangedOut */
         ChangedOut: {
             /** Changed */
@@ -1977,6 +2017,13 @@ export interface components {
             longitude?: number | null;
             /** Name */
             name?: string | null;
+        };
+        /** PlacesOut */
+        PlacesOut: {
+            /** Candidates */
+            candidates: components["schemas"]["Candidate"][];
+            /** Clear */
+            clear: boolean;
         };
         /** PreflightIn */
         PreflightIn: {
@@ -4207,6 +4254,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_places_api_v1_places_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacesOut"];
                 };
             };
             /** @description Validation Error */
