@@ -138,6 +138,10 @@ def render_previews(
     )
 
 
+def render_dedupe_key(side: PhotoSide) -> str:
+    return f"preview:{side.id}:{side.edit_version}"
+
+
 def enqueue_render(db: Session, side: PhotoSide) -> None:
     """Queues the render of the side's current edit version, once per version."""
     file = db.get_one(SourceFile, side.source_file_id)
@@ -154,7 +158,7 @@ def enqueue_render(db: Session, side: PhotoSide) -> None:
             "crop": side.crop,
         },
         priority=Priority.PREVIEW,
-        dedupe_key=f"preview:{side.id}:{side.edit_version}",
+        dedupe_key=render_dedupe_key(side),
     )
 
 

@@ -533,25 +533,32 @@ def test_a_viewer_does_not_queue_anything(
     assert scene.db.scalars(select(Job)).all() == []
 
 
-def test_crop_corners_are_rotated_to_start_at_the_top_left() -> None:
-    canonical = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
-    assert validate_quad([[1, 0], [1, 1], [0, 1], [0, 0]]) == canonical
-    assert validate_quad([[1, 1], [0, 1], [0, 0], [1, 0]]) == canonical
-    assert validate_quad(canonical) == canonical
+def test_crop_corners_are_kept_as_sent() -> None:
+    turned = [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]
+    assert validate_quad(turned) == turned
+    with pytest.raises(ValueError, match="clockwise"):
+        validate_quad([[0, 0], [0, 1], [1, 1], [1, 0]])
 
 
-def test_patch_with_rotated_corners_renders_like_the_canonical_order(
+def test_the_first_corner_is_the_top_left_of_the_output(
     scene: Scene, login_as: Callable[[str], TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(previews, "get_settings", lambda: scene.settings)
     client = login_as("editor")
     _, front, _ = scene.photo()
-    rotated = [RIGHT_HALF[1], RIGHT_HALF[2], RIGHT_HALF[3], RIGHT_HALF[0]]
-    response = patch(client, front, {"crop": rotated, "version": 1})
-    assert response.json()["crop"] == RIGHT_HALF
+    turned = [[1, 0], [1, 1], [0, 1], [0, 0]]
+    response = patch(client, front, {"crop": turned, "version": 1})
+    assert (response.status_code, response.json()["crop"]) == (200, turned)
     previews.render_job(scene.db.scalars(select(Job)).one().payload)
-    assert size_of(scene.path(front, 1)) == (200, 300)
-    assert color_at(scene.path(front, 1), 100, 150)[2] > 200
+    path = scene.path(front, 1)
+    assert size_of(path) == (300, 400)  # the 400 x 300 image turned by 90 degrees
+    assert color_at(path, 150, 50)[2] > 200  # the blue right half is now on top
+    assert color_at(path, 150, 350)[0] > 200  # and the red left half at the bottom
+
+
+def test_the_crop_field_documents_the_corner_order() -> None:
+    description = sides.SideEditIn.model_json_schema()["properties"]["crop"]["description"]
+    assert "top-left" in description and "clockwise" in description
 
 
 def test_a_fallback_survives_the_newest_file_being_deleted_meanwhile(
@@ -620,3 +627,55 @@ def test_crop_uses_the_page_of_a_multi_page_source(scene: Scene) -> None:
     scene.render(front, 1, crop=RIGHT_HALF)
     assert size_of(scene.path(front, 1)) == (200, 300)
     assert color_at(scene.path(front, 1), 100, 150)[2] > 200  # page 1, not the green page 0
+
+
+def raw_job_states(scene: Scene, side: PhotoSide) -> list[str]:
+    scene.db.expire_all()
+    return [j.state for j in scene.db.scalars(select(Job).where(Job.type == "previews.render"))]
+
+
+@pytest.mark.parametrize("state", ["running", "done"])
+def test_raw_does_not_queue_again_after_a_job_of_any_state(
+    scene: Scene, login_as: Callable[[str], TestClient], state: str
+) -> None:
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    assert client.get(f"/api/v1/sides/{front.id}/raw").status_code == 404
+    job = scene.db.scalars(select(Job)).one()
+    job.state = state
+    scene.db.commit()
+    response = client.get(f"/api/v1/sides/{front.id}/raw")
+    assert (response.status_code, response.json()) == (404, {"detail": "preview_pending"})
+    assert raw_job_states(scene, front) == [state]
+
+
+def test_raw_reports_a_failed_render_without_queueing_it_again(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    client.get(f"/api/v1/sides/{front.id}/raw")
+    job = scene.db.scalars(select(Job)).one()
+    job.state, job.error = "failed", "boom"
+    scene.db.commit()
+    for _ in range(2):
+        response = client.get(f"/api/v1/sides/{front.id}/raw")
+        assert (response.status_code, response.json()) == (404, {"detail": "preview_failed"})
+    assert raw_job_states(scene, front) == ["failed"]
+
+
+def test_raw_survives_two_requests_queueing_at_once(
+    scene: Scene, login_as: Callable[[str], TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+
+    def lose_the_race(db: Session, side: PhotoSide) -> None:
+        # the other request's job appears between the lookup and the insert
+        for _ in range(2):
+            db.add(Job(type="previews.render", dedupe_key=f"preview:{side.id}:0", state="queued"))
+            db.flush()
+
+    monkeypatch.setattr(sides, "enqueue_render", lose_the_race)
+    response = client.get(f"/api/v1/sides/{front.id}/raw")
+    assert (response.status_code, response.json()) == (404, {"detail": "preview_pending"})

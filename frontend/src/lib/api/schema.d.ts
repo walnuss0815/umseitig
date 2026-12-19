@@ -1465,7 +1465,10 @@ export interface components {
         };
         /** SideEditIn */
         SideEditIn: {
-            /** Crop */
+            /**
+             * Crop
+             * @description Four [x, y] corners in 0..1 of the upright image, in clockwise order. The first is the top-left of the cropped result, then top-right, bottom-right, bottom-left; it need not be the top-left of the photo (a skewed or turned photo starts elsewhere). null clears the crop.
+             */
             crop?: number[][] | null;
             /**
              * Rotation

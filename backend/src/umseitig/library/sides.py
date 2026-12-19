@@ -6,19 +6,21 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
 from umseitig.library.history import log_change
-from umseitig.models import Album, Photo, PhotoSide, User
+from umseitig.models import Album, Job, Photo, PhotoSide, User
 from umseitig.storage.previews import (
     enqueue_render,
     existing_versions,
     preview_relpaths,
     raw_relpath,
+    render_dedupe_key,
 )
 
 router = APIRouter(prefix="/api/v1/sides")
@@ -32,8 +34,7 @@ FILE_SUFFIX = {"400": "400.webp", "2048": "2048.webp"}
 
 
 def validate_quad(corners: list[list[float]]) -> list[list[float]]:
-    """Four normalized corners, clockwise; returned starting at the top-left one (smallest x + y)
-    so the render can rely on top-left, top-right, bottom-right, bottom-left."""
+    """Four normalized corners in clockwise order, kept as sent."""
     if len(corners) != 4 or any(len(c) != 2 for c in corners):
         raise ValueError("a crop is four [x, y] corners")
     if any(not 0 <= v <= 1 for c in corners for v in c):
@@ -56,13 +57,20 @@ def validate_quad(corners: list[list[float]]) -> list[list[float]]:
     )
     if area <= MIN_CROP_AREA:
         raise ValueError("the crop must cover more than 1 % of the image")
-    start = min(range(4), key=lambda i: (sum(corners[i]), corners[i][1]))
-    return corners[start:] + corners[:start]
+    return corners
 
 
 class SideEditIn(BaseModel):
     rotation: Literal[0, 90, 180, 270] = 0
-    crop: list[list[float]] | None = None
+    crop: list[list[float]] | None = Field(
+        None,
+        description=(
+            "Four [x, y] corners in 0..1 of the upright image, in clockwise order. The first is"
+            " the top-left of the cropped result, then top-right, bottom-right, bottom-left;"
+            " it need not be the top-left of the photo (a skewed or turned photo starts"
+            " elsewhere). null clears the crop."
+        ),
+    )
     version: int
 
     @field_validator("crop")
@@ -229,8 +237,22 @@ def side_raw(side_id: uuid.UUID, user: Editor, db: DbSession, request: Request) 
     side = _visible_side(db, user, side_id)
     found = _read(request.app.state.settings.data_dir / raw_relpath(side.id))
     if found is None:
-        # a side from before raw copies existed: the next render writes one
-        enqueue_render(db, side)
-        db.commit()  # the 404 below would roll the job back
+        # a side from before raw copies existed: a render writes one, but only one is ever
+        # queued per edit version, so a failed render is not retried on every reload
+        latest = db.scalar(
+            select(Job)
+            .where(Job.dedupe_key == render_dedupe_key(side))
+            .order_by(Job.created_at.desc(), Job.id.desc())
+            .limit(1)
+        )
+        if latest is not None and latest.state == "failed":
+            raise HTTPException(status_code=404, detail="preview_failed")
+        if latest is None:
+            try:
+                with db.begin_nested():
+                    enqueue_render(db, side)
+            except IntegrityError:
+                pass  # another request queued it first
+            db.commit()  # the 404 below would roll the job back
         raise HTTPException(status_code=404, detail="preview_pending")
     return _respond(request, found, IMMUTABLE)
