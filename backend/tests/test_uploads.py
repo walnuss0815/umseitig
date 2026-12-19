@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -12,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from tests.photos.generate import generate_files
 from umseitig.config import Settings
-from umseitig.imports import upload_routes
+from umseitig.imports import importer, upload_routes
 from umseitig.models import Album, ImportLoad, ImportSession, Photo, PhotoSide, SourceFile
+from umseitig.storage import originals
 from umseitig.storage.previews import preview_relpaths, render_previews
 
 HEADERS = {"X-Umseitig": "1"}
@@ -166,8 +168,8 @@ def test_upload_heic_fails_that_file(
         pairing_mode="fronts_only",
     )
     body = response.json()
-    assert [(f["name"], f["error"]) for f in body["failed_files"]] == [
-        ("b.heic", "HEIC is not supported yet")
+    assert [(f["name"], f["error"], f["code"]) for f in body["failed_files"]] == [
+        ("b.heic", "HEIC is not supported yet", "heic_unsupported")
     ]
     assert body["state"] == "checking" and len(body["loads"][0]["pairs"]) == 1
 
@@ -185,8 +187,8 @@ def test_upload_size_limit(
         pairing_mode="fronts_only",
     )
     body = response.json()
-    assert [(f["name"], f["error"]) for f in body["failed_files"]] == [
-        ("big.jpg", "file is larger than the size limit")
+    assert [(f["name"], f["error"], f["code"]) for f in body["failed_files"]] == [
+        ("big.jpg", "file is larger than the size limit", "too_large")
     ]
     assert not list((settings.data_dir / "tmp").iterdir())
 
@@ -485,15 +487,28 @@ def test_multipart_without_session_is_refused_unread(client: TestClient, path: s
 
 
 @pytest.mark.parametrize("path", ["/api/v1/uploads", f"/api/v1/photos/{UUID(int=1)}/back"])
+def test_multipart_with_a_made_up_session_is_refused_unread(client: TestClient, path: str) -> None:
+    headers = {
+        "X-Umseitig": "1",
+        "Content-Length": "10",
+        "Content-Type": "multipart/form-data",
+        "Cookie": "umseitig_session=x",
+    }
+    status, body = call_asgi(client, path, headers)
+    assert (status, json.loads(body)) == (401, {"detail": "not_authenticated"})
+
+
+@pytest.mark.parametrize("path", ["/api/v1/uploads", f"/api/v1/photos/{UUID(int=1)}/back"])
 @pytest.mark.parametrize("length", [None, str(1024 * 1024 * 50 + 1)])
 def test_multipart_size_is_capped_unread(
-    client: TestClient, settings: Settings, path: str, length: str | None
+    editor_client: TestClient, settings: Settings, path: str, length: str | None
 ) -> None:
     settings.max_file_mb = 1
-    headers = {"X-Umseitig": "1", "Cookie": "umseitig_session=x"}
+    token = editor_client.cookies["umseitig_session"]
+    headers = {"X-Umseitig": "1", "Cookie": f"umseitig_session={token}"}
     if length is not None:
         headers["Content-Length"] = length
-    status, body = call_asgi(client, path, headers)
+    status, body = call_asgi(editor_client, path, headers)
     assert (status, json.loads(body)) == (413, {"detail": "too_large"})
 
 
@@ -507,3 +522,179 @@ def test_add_back_to_loose_photo_stays_sessionless(
     added = add_back(editor_client, photo.id, test_photos["back"][0].read_bytes()).json()
     new = db.get_one(SourceFile, db.get_one(PhotoSide, UUID(added["back"]["id"])).source_file_id)
     assert (new.session_id, new.load_number) == (None, None)
+
+
+def three_scans(client: TestClient, photos: dict[str, list[Path]]) -> dict[str, Any]:
+    """Scan order F1 B1 F2: one pair, and F2 waits as a back, so the session is in the check."""
+    sources = [photos["front"][0], photos["back"][0], photos["front"][1]]
+    body: dict[str, Any] = upload(
+        client, [(f"s{n}.jpg", p.read_bytes()) for n, p in enumerate(sources)]
+    ).json()
+    assert body["state"] == "checking"
+    return body
+
+
+def shift_body(pair: dict[str, Any], version: int) -> dict[str, Any]:
+    return {"side_id": pair["front"]["id"], "photo_id": pair["photo_id"], "version": version}
+
+
+def no_dangling_sides(db: Session) -> list[PhotoSide]:
+    db.expire_all()
+    return list(
+        db.scalars(
+            select(PhotoSide).where(PhotoSide.kind == "pending", PhotoSide.discarded_at.is_(None))
+        )
+    )
+
+
+def test_shift_after_adding_a_back_to_a_photo_without_one(
+    editor_client: TestClient, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    (pair,) = three_scans(editor_client, test_photos)["loads"][0]["pairs"]
+    request = {"photo_id": pair["photo_id"], "version": pair["version"]}
+    assert editor_client.post("/api/v1/pairs/no-back", json=request).status_code == 200
+    added = add_back(editor_client, UUID(pair["photo_id"]), test_photos["back"][1].read_bytes())
+    assert added.status_code == 200
+    response = editor_client.post(
+        "/api/v1/pairs/shift", json=shift_body(pair, added.json()["version"])
+    )
+    assert response.status_code == 200
+    assert no_dangling_sides(db) == []
+    new = db.get_one(PhotoSide, UUID(added.json()["back"]["id"]))
+    assert (new.kind, new.photo_id, new.discarded_at) == ("back", None, None)
+
+
+def test_shift_after_replacing_a_back_keeps_every_scan_in_view(
+    editor_client: TestClient, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    (pair,) = three_scans(editor_client, test_photos)["loads"][0]["pairs"]
+    added = add_back(editor_client, UUID(pair["photo_id"]), test_photos["back"][1].read_bytes())
+    assert added.status_code == 200
+    new = db.get_one(PhotoSide, UUID(added.json()["back"]["id"]))
+    assert new.position is None  # an added back is no part of the scan order
+    response = editor_client.post(
+        "/api/v1/pairs/shift", json=shift_body(pair, added.json()["version"])
+    )
+    assert response.status_code == 200
+    assert no_dangling_sides(db) == []
+
+
+def full_disk_on_call(monkeypatch: pytest.MonkeyPatch, number: int) -> None:
+    real = originals.store_original
+    calls = 0
+
+    def store(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == number:
+            raise OSError(errno.ENOSPC, "No space left on device", "/secret/path")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(importer, "store_original", store)
+
+
+def test_error_while_importing_fails_that_upload_only(
+    editor_client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    full_disk_on_call(monkeypatch, 2)
+    names = ("a.jpg", "b.jpg", "c.jpg")
+    response = upload(
+        editor_client,
+        [(n, test_photos["front"][i].read_bytes()) for i, n in enumerate(names)],
+        pairing_mode="fronts_only",
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["state"] == "checking" and body["pending_files"] == 0
+    assert [(f["name"], f["error"], f["code"]) for f in body["failed_files"]] == [
+        ("b.jpg", "damaged or unreadable file", "unreadable")
+    ]
+    assert "/secret/path" not in response.text
+    assert len(body["loads"][0]["pairs"]) == 2
+    assert {r.state for r in db.scalars(select(SourceFile))} == {"imported", "failed"}
+    assert not list((settings.data_dir / "tmp").iterdir())
+
+
+def test_error_while_importing_a_back_fails_that_back(
+    editor_client: TestClient,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    photo_id, _ = uploaded_photo(editor_client, test_photos)
+    full_disk_on_call(monkeypatch, 1)
+    response = add_back(editor_client, photo_id, test_photos["back"][0].read_bytes())
+    assert (response.status_code, response.json()) == (
+        422,
+        {"detail": "damaged or unreadable file"},
+    )
+    db.expire_all()
+    assert {r.state for r in db.scalars(select(SourceFile))} == {"imported", "failed"}
+    assert db.get_one(Photo, photo_id).version == 1
+
+
+def test_uploads_are_not_hashed_again_for_a_delete_that_the_route_does(
+    editor_client: TestClient, monkeypatch: pytest.MonkeyPatch, test_photos: dict[str, list[Path]]
+) -> None:
+    hashed: list[Path] = []
+    real = originals.sha256_file
+
+    def counting(path: Path) -> str:
+        hashed.append(path)
+        return real(path)
+
+    monkeypatch.setattr(importer, "sha256_file", counting)
+    photo_id, _ = uploaded_photo(editor_client, test_photos)
+    assert add_back(editor_client, photo_id, test_photos["back"][0].read_bytes()).status_code == 200
+    assert hashed == []
+
+
+def test_add_back_that_fixes_the_load_settles_the_session(
+    editor_client: TestClient, db: Session, test_photos: dict[str, list[Path]]
+) -> None:
+    opened = upload(
+        editor_client, [("s0.jpg", test_photos["front"][0].read_bytes())], pairing_mode="two_page"
+    ).json()
+    assert opened["state"] == "checking"
+    assert [w["code"] for w in opened["loads"][0]["warnings"]] == ["odd_pages"]
+    (pair,) = opened["loads"][0]["pairs"]
+    added = add_back(editor_client, UUID(pair["photo_id"]), test_photos["back"][0].read_bytes())
+    assert added.status_code == 200
+    body = session_of(editor_client, opened)
+    assert (body["state"], body["loads"][0]["warnings"]) == ("closed", [])
+    assert all(p.visible for p in db.scalars(select(Photo)))
+
+
+def test_refused_back_leaves_no_warning_on_the_load(
+    editor_client: TestClient, files: dict[str, Path], test_photos: dict[str, list[Path]]
+) -> None:
+    opened = three_scans(editor_client, test_photos)
+    (pair,) = opened["loads"][0]["pairs"]
+    before = [w["code"] for w in opened["loads"][0]["warnings"]]
+    refused = add_back(editor_client, UUID(pair["photo_id"]), files["heic_header"].read_bytes())
+    assert refused.status_code == 422
+    body = session_of(editor_client, opened)
+    assert [w["code"] for w in body["loads"][0]["warnings"]] == before
+    assert "failed_file" not in before
+    assert len(body["failed_files"]) == 1  # the refusal is still listed
+
+
+def test_back_added_to_a_loose_photo_can_be_attached_again(
+    editor_client: TestClient,
+    db: Session,
+    make_user: Callable[..., Any],
+    test_photos: dict[str, list[Path]],
+) -> None:
+    _, photo = make_side(db, make_user("editor", username="owner").id)
+    added = add_back(editor_client, photo.id, test_photos["back"][0].read_bytes()).json()
+    request = {"photo_id": str(photo.id), "version": added["version"]}
+    assert editor_client.post("/api/v1/pairs/no-back", json=request).status_code == 200
+    attach = {**request, "version": added["version"] + 1, "side_id": added["back"]["id"]}
+    response = editor_client.post("/api/v1/pairs/attach", json=attach)
+    assert response.status_code == 200
+    db.expire_all()
+    assert db.get_one(PhotoSide, UUID(added["back"]["id"])).photo_id == photo.id

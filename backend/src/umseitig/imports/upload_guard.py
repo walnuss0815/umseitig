@@ -1,11 +1,14 @@
 import re
+from datetime import UTC, datetime
 
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from umseitig.auth.sessions import COOKIE_NAME
+from umseitig.auth.sessions import COOKIE_NAME, resolve_session
 
 MULTIPART_POST = re.compile(r"/api/v1/(uploads|photos/[^/]+/back)")
 FILES_PER_REQUEST = 50  # headroom over one file for several of them plus the form fields
@@ -27,7 +30,7 @@ class UploadGuard:
             and scope["method"] == "POST"
             and MULTIPART_POST.fullmatch(scope["path"])
         ):
-            refusal = self._refusal(scope)
+            refusal = await run_in_threadpool(self._refusal, scope)
             if refusal is not None:
                 await refusal(scope, receive, send)
                 return
@@ -35,7 +38,10 @@ class UploadGuard:
 
     @staticmethod
     def _refusal(scope: Scope) -> JSONResponse | None:
-        if COOKIE_NAME not in HTTPConnection(scope).cookies:
+        token = HTTPConnection(scope).cookies.get(COOKIE_NAME)
+        with Session(scope["app"].state.engine) as db:  # read only, nothing is committed
+            user = resolve_session(db, token, datetime.now(UTC)) if token else None
+        if user is None:
             return JSONResponse({"detail": "not_authenticated"}, status_code=401)
         limit = scope["app"].state.settings.max_file_mb * 1024 * 1024 * FILES_PER_REQUEST
         length = Headers(scope=scope).get("content-length", "")

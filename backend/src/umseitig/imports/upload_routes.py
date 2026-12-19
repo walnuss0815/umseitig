@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,8 @@ from sqlalchemy import select, update
 from umseitig.auth.deps import Role, require_role
 from umseitig.config import Settings
 from umseitig.db import DbSession
-from umseitig.imports.importer import import_path
+from umseitig.imports.folders import UNREADABLE
+from umseitig.imports.importer import _fail, import_path
 from umseitig.imports.schemas import AlbumName, PairingMode, SessionOut, SideOut
 from umseitig.imports.sessions import (
     _lock_session,
@@ -31,6 +33,7 @@ from umseitig.models import (
 )
 from umseitig.storage.previews import preview_relpaths
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1")
 
 Editor = Annotated[User, Depends(require_role(Role.editor))]
@@ -76,6 +79,21 @@ def _new_file(
     )
 
 
+def _import(request: Request, row_id: uuid.UUID, path: Path) -> None:
+    """Imports one upload; whatever goes wrong fails that row, so the session can still settle.
+
+    The route deletes the temp file itself.
+    """
+    engine, settings = request.app.state.engine, request.app.state.settings
+    try:
+        import_path(engine, settings, row_id, path, delete_source=False, enqueue_pairing=False)
+    except Exception:
+        log.exception("importing upload %s failed", row_id)
+        _fail(
+            engine, settings, row_id, path, UNREADABLE, delete_source=False, enqueue_pairing=False
+        )
+
+
 @router.post("/uploads", status_code=201)
 def upload_files(
     files: Annotated[list[UploadFile], File(alias="files[]")],
@@ -117,14 +135,7 @@ def upload_files(
         db.add_all(rows)
         db.commit()  # the importer works on its own connection
         for row, path in zip(rows, paths, strict=True):
-            import_path(
-                request.app.state.engine,
-                settings,
-                row.id,
-                path,
-                delete_source=True,
-                enqueue_pairing=False,
-            )
+            _import(request, row.id, path)
     finally:
         for path in paths:
             path.unlink(missing_ok=True)
@@ -205,14 +216,7 @@ def add_back(
         row.added_back = True
         db.add(row)
         db.commit()  # the importer works on its own connection
-        import_path(
-            request.app.state.engine,
-            settings,
-            row.id,
-            path,
-            delete_source=True,
-            enqueue_pairing=False,
-        )
+        _import(request, row.id, path)
     finally:
         path.unlink(missing_ok=True)
     db.refresh(row)  # the importer changed it on another connection
@@ -222,9 +226,10 @@ def add_back(
     if len(sides) != 1:
         _reject(db, sides, user, 422, "one_page_only", row.session_id)
     side = sides[0]
+    session = None
     if row.session_id is not None:
         # the lock of the import check, so a mode switch finishes before this attaches or after
-        _lock_session(db, row.session_id)
+        session = _lock_session(db, row.session_id)
     # compare and set, so a change made while the file was importing is not overwritten
     current = db.scalar(select(Photo.version).where(Photo.id == photo_id))
     expected = version if version is not None else current
@@ -240,14 +245,15 @@ def add_back(
     )
     if new_version is None:
         _reject(db, sides, user, 409, "version_conflict", row.session_id)
-    position = None
     for old in db.scalars(
         select(PhotoSide).where(PhotoSide.photo_id == photo_id, PhotoSide.kind == "back")
     ):
-        old.photo_id, position = None, old.position
+        old.photo_id = None
     db.flush()  # one back per photo: the old one must be free first
-    side.kind, side.photo_id, side.position = "back", photo_id, position
+    side.kind, side.photo_id = "back", photo_id  # no position: it is no part of the scan order
     db.flush()
+    if session is not None:
+        _settle(db, session)  # the back may be the repair the load was waiting for
     return BackOut(
         photo_id=photo_id,
         version=new_version,
