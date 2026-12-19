@@ -1,9 +1,9 @@
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, object_session
@@ -84,33 +84,41 @@ def resolve_tags(db: Session, names: list[str]) -> list[Tag]:
     return list(found.values())
 
 
+def join_album(db: Session, album_id: uuid.UUID, photo_ids: Sequence[uuid.UUID]) -> None:
+    """Appends the photos to the album in the given order. The caller holds the album's lock."""
+    top = db.scalar(select(func.max(AlbumPhoto.position)).where(AlbumPhoto.album_id == album_id))
+    db.add_all(
+        AlbumPhoto(album_id=album_id, photo_id=photo_id, position=position)
+        for position, photo_id in enumerate(photo_ids, start=0 if top is None else top + 1)
+    )
+
+
+def leave_album(db: Session, album_id: uuid.UUID, photo_ids: Sequence[uuid.UUID]) -> None:
+    """Takes the photos out of the album. A cover may only be a photo in the album, so one that
+    is a side of these photos is cleared, and the album's version moves with it."""
+    db.execute(
+        delete(AlbumPhoto).where(
+            AlbumPhoto.album_id == album_id, AlbumPhoto.photo_id.in_(photo_ids)
+        )
+    )
+    sides = select(PhotoSide.id).where(PhotoSide.photo_id.in_(photo_ids))
+    db.execute(
+        update(Album)
+        .where(Album.id == album_id, Album.cover_side_id.in_(sides))
+        .values(cover_side_id=None, version=Album.version + 1)
+    )
+
+
 def _set_albums(photo: Photo, album_ids: list[Any]) -> None:
     db = _db(photo)
     wanted = {uuid.UUID(str(a)) for a in album_ids}
     if wanted - set(db.scalars(select(Album.id).where(Album.id.in_(wanted)))):
         raise LookupError("album does not exist")
-    rows = {
-        r.album_id: r for r in db.scalars(select(AlbumPhoto).where(AlbumPhoto.photo_id == photo.id))
-    }
-    sides = select(PhotoSide.id).where(PhotoSide.photo_id == photo.id)
-    for album_id, row in rows.items():
-        if album_id not in wanted:
-            db.delete(row)
-            # a cover may only be a photo that is in the album
-            db.execute(
-                update(Album)
-                .where(Album.id == album_id, Album.cover_side_id.in_(sides))
-                .values(cover_side_id=None, version=Album.version + 1)
-            )
-    for album_id in sorted(wanted - rows.keys()):
-        last = db.scalar(
-            select(func.max(AlbumPhoto.position)).where(AlbumPhoto.album_id == album_id)
-        )
-        db.add(
-            AlbumPhoto(
-                album_id=album_id, photo_id=photo.id, position=0 if last is None else last + 1
-            )
-        )
+    current = set(db.scalars(select(AlbumPhoto.album_id).where(AlbumPhoto.photo_id == photo.id)))
+    for album_id in sorted(current - wanted):
+        leave_album(db, album_id, [photo.id])
+    for album_id in sorted(wanted - current):
+        join_album(db, album_id, [photo.id])
     db.flush()
 
 

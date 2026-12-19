@@ -15,11 +15,14 @@ from umseitig.imports.sessions import update_session, update_unsessioned
 from umseitig.models import (
     Album,
     AlbumPhoto,
+    ChangeLog,
     ImportLoad,
     ImportSession,
     Photo,
     PhotoSide,
+    PhotoTag,
     SourceFile,
+    Tag,
     User,
 )
 
@@ -230,6 +233,25 @@ def test_shift_fixes_a_missing_back(api: TestClient, db: Session, owner: User) -
         ("s2", "s3"),
         ("s4", "s5"),
     ]
+
+
+def test_shift_drops_the_edits_of_the_photos_it_replaces(
+    api: TestClient, db: Session, owner: User
+) -> None:
+    seed(db, owner, ["s1", "s2", "s3", "s4", "s5"])
+    edited = photo_of(db, "s2")
+    tag = Tag(name="x", name_key="x")
+    db.add(tag)
+    db.flush()
+    edited.tags = [tag]
+    db.add(ChangeLog(photo_id=edited.id, field="caption", old_value=None, new_value="c"))
+    db.commit()
+    edited_id = edited.id
+    assert api.post("/api/v1/pairs/shift", json=act(db, "s2")).status_code == 200
+    db.expire_all()
+    assert db.get(Photo, edited_id) is None
+    assert db.scalars(select(ChangeLog)).all() == []
+    assert db.scalars(select(PhotoTag)).all() == []
 
 
 def test_swap_keeps_parity_for_a_shift(api: TestClient, db: Session, owner: User) -> None:

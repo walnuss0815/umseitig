@@ -12,7 +12,7 @@ from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
 from umseitig.imports.schemas import AlbumName
 from umseitig.library.dates import parse_date, period_of
-from umseitig.library.history import log_change
+from umseitig.library.history import join_album, leave_album, log_change
 from umseitig.models import (
     Album,
     AlbumPhoto,
@@ -404,15 +404,7 @@ def add_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSession)
     photos = _lock_shown(db, body.photo_ids)
     before = _memberships(db, photos)
     added = [p for p in photos if str(album.id) not in before[p.id]]
-    position = db.scalars(
-        select(func.coalesce(func.max(AlbumPhoto.position), -1)).where(
-            AlbumPhoto.album_id == album.id
-        )
-    ).one()
-    db.add_all(
-        AlbumPhoto(album_id=album.id, photo_id=p.id, position=position + n)
-        for n, p in enumerate(added, start=1)
-    )
+    join_album(db, album.id, [p.id for p in added])
     _record(db, user, added, before, album.id, adding=True)
     return ChangedOut(changed=len(added))
 
@@ -423,17 +415,6 @@ def remove_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSessi
     photos = _lock_shown(db, body.photo_ids)
     before = _memberships(db, photos)
     removed = [p for p in photos if str(album.id) in before[p.id]]
-    db.execute(
-        delete(AlbumPhoto).where(
-            AlbumPhoto.album_id == album.id, AlbumPhoto.photo_id.in_([p.id for p in removed])
-        )
-    )
+    leave_album(db, album.id, [p.id for p in removed])
     _record(db, user, removed, before, album.id, adding=False)
-    if album.cover_side_id is not None and db.scalar(
-        select(PhotoSide.id).where(
-            PhotoSide.id == album.cover_side_id, PhotoSide.photo_id.in_([p.id for p in removed])
-        )
-    ):
-        album.cover_side_id = None
-        album.version += 1
     return ChangedOut(changed=len(removed))

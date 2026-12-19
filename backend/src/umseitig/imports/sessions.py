@@ -6,7 +6,7 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import Engine, and_, delete, func, select, update
+from sqlalchemy import Engine, and_, delete, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role
@@ -34,6 +34,7 @@ from umseitig.imports.schemas import (
 )
 from umseitig.jobs.queue import Priority, RetryLater, enqueue
 from umseitig.jobs.registry import register
+from umseitig.library.history import join_album
 from umseitig.models import (
     Album,
     AlbumPhoto,
@@ -186,12 +187,6 @@ def _write(
         sides[side_id].kind = "envelope"
         sides[side_id].position = n
     position = {side_id: n for n, side_id in enumerate(result.order)}
-    next_position = 0
-    if album_id is not None:
-        top = db.scalar(
-            select(func.max(AlbumPhoto.position)).where(AlbumPhoto.album_id == album_id)
-        )
-        next_position = 0 if top is None else top + 1
     photos = [
         Photo(
             id=uuid.uuid7(),
@@ -203,17 +198,24 @@ def _write(
     ]
     db.add_all(photos)
     db.flush()  # the mapper does not know the foreign keys, so the photos go in first
-    for n, (pair, photo) in enumerate(zip(result.pairs, photos, strict=True)):
+    for pair, photo in zip(result.pairs, photos, strict=True):
         front = sides[pair.front]
         front.kind, front.photo_id, front.position = "front", photo.id, position[pair.front]
         if pair.back is not None:
             back = sides[pair.back]
             back.kind, back.photo_id, back.position = "back", photo.id, position[pair.back]
-        if album_id is not None:
-            db.add(AlbumPhoto(album_id=album_id, photo_id=photo.id, position=next_position + n))
+    if album_id is not None:
+        join_album(db, album_id, [p.id for p in photos])
     for side_id in result.waiting_backs:
         sides[side_id].kind, sides[side_id].position = "back", position[side_id]
     db.flush()
+
+
+def delete_photos(db: Session, photo_ids: Any) -> None:
+    """Deletes photos and what hangs on them; their sides must be detached or deleted already."""
+    for table in (ChangeLog, PhotoTag, AlbumPhoto):
+        db.execute(delete(table).where(table.photo_id.in_(photo_ids)))
+    db.execute(delete(Photo).where(Photo.id.in_(photo_ids)))
 
 
 def _reset(db: Session, file_ids: Any, *, keep_envelope: bool = False) -> None:
@@ -230,10 +232,7 @@ def _reset(db: Session, file_ids: Any, *, keep_envelope: bool = False) -> None:
     db.execute(
         update(PhotoSide).where(side_filter).values(kind="pending", photo_id=None, position=None)
     )
-    # hidden photos can have been edited or tagged by now
-    for table in (ChangeLog, PhotoTag, AlbumPhoto):
-        db.execute(delete(table).where(table.photo_id.in_(photo_ids)))
-    db.execute(delete(Photo).where(Photo.id.in_(photo_ids)))
+    delete_photos(db, photo_ids)
 
 
 def _pair_load_rows(

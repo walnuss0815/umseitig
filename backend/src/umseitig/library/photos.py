@@ -8,11 +8,11 @@ from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import and_, exists, or_, select, update
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from umseitig.db import lock_rows
 from umseitig.imports.schemas import AlbumRef, OwnerRef
-from umseitig.jobs.queue import Priority, enqueue
 from umseitig.library.dates import parse_date
 from umseitig.library.history import (
     TEXT_FIELDS,
@@ -43,10 +43,10 @@ from umseitig.models import (
     Photo,
     PhotoSide,
     PhotoTag,
-    SourceFile,
     User,
 )
 from umseitig.models import now as utcnow
+from umseitig.storage.previews import rerender
 
 PAGE = 120
 REJECTED = ("invalid_date", "future", "unrecognised")
@@ -247,30 +247,10 @@ def history(db: Session, photo_id: uuid.UUID) -> list[HistoryOut]:
 # --- writing ---------------------------------------------------------------------------------
 
 
-def _lock(db: Session, model: Any, ids: Iterable[uuid.UUID]) -> dict[Any, Any]:
-    """Rows locked in ascending id order, read after the lock so they are current."""
-    wanted = sorted(set(ids))
-    if db.get_bind().dialect.name == "sqlite":  # only a write takes SQLite's lock
-        db.execute(
-            update(model)
-            .where(model.id.in_(wanted))
-            .values(version=model.version, updated_at=model.updated_at)
-            .execution_options(synchronize_session=False)
-        )
-    rows = db.scalars(
-        select(model)
-        .where(model.id.in_(wanted))
-        .order_by(model.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    return {row.id: row for row in rows}
-
-
 def lock_albums(db: Session, required: Iterable[uuid.UUID], also: Iterable[uuid.UUID] = ()) -> None:
     """Albums come before photos in the lock order; `also` may be gone, `required` may not."""
     wanted = set(required)
-    found = set(_lock(db, Album, wanted | set(also)))
+    found = {a.id for a in lock_rows(db, Album, wanted | set(also))}
     if wanted - found:
         raise refuse(422, "album_not_found", album_ids=_ids(wanted - found))
 
@@ -280,7 +260,7 @@ def usable(photo: Photo | None) -> bool:
 
 
 def lock_photos(db: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, Photo]:
-    return _lock(db, Photo, ids)
+    return {p.id: p for p in lock_rows(db, Photo, ids)}
 
 
 def write_field(
@@ -291,26 +271,6 @@ def write_field(
     new = field_value(photo, field)
     log_change(db, photo.id, field, old, new, user_id, batch)
     return bool(old != new)
-
-
-def rerender(db: Session, side: PhotoSide) -> None:
-    side.edit_version += 1
-    file = db.get_one(SourceFile, side.source_file_id)
-    enqueue(
-        db,
-        "previews.render",
-        {
-            "relpath": file.stored_relpath,
-            "side_id": str(side.id),
-            "edit_version": side.edit_version,
-            "media_type": file.media_type,
-            "page_index": side.page_index,
-            "rotation": side.rotation,
-            "crop": side.crop,
-        },
-        priority=Priority.PREVIEW,
-        dedupe_key=f"preview:{side.id}:{side.edit_version}",
-    )
 
 
 def _date_value(db: Session, photo: Photo, text: str | None) -> dict[str, Any]:
@@ -467,9 +427,7 @@ def _undo(
         if attribute:
             side = side_of(photo, kind)
             if side is not None:
-                if attribute == "crop":
-                    side.crop_origin = "manual"
-                rerender(db, side)
+                rerender(db, side, crop_changed=attribute == "crop")
     if failed:
         raise refuse(409, "changed_since", photo_ids=_ids(failed))
     for photo_id in undone:
@@ -485,7 +443,7 @@ def _lock_albums_of(db: Session, changes: list[ChangeLog]) -> None:
         for album in [*(c.old_value or []), *(c.new_value or [])]
     }
     if wanted:
-        _lock(db, Album, wanted)
+        lock_rows(db, Album, wanted)
 
 
 def undo_change(db: Session, user: User, photo_id: uuid.UUID, change_id: uuid.UUID) -> PhotoOut:

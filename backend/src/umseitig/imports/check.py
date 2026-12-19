@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.imports.schemas import (
@@ -27,6 +27,7 @@ from umseitig.imports.sessions import (
     _settle,
     _show_clean,
     _side_out,
+    delete_photos,
     load_rows,
     session_out,
 )
@@ -420,8 +421,7 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
     for s in affected:
         s.kind, s.photo_id = "pending", None
     db.flush()
-    db.execute(delete(AlbumPhoto).where(AlbumPhoto.photo_id.in_(doomed)))
-    db.execute(delete(Photo).where(Photo.id.in_(doomed)))
+    delete_photos(db, doomed)
 
     end = 0
     if session.album_id is not None:

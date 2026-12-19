@@ -10,21 +10,27 @@ from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.config import get_settings
-from umseitig.db import make_engine
+from umseitig.db import lock_rows, make_engine
 from umseitig.imports.check import _lock_file
-from umseitig.imports.sessions import _lock_session, _pair_load_rows, _reset, _settle, _show_clean
+from umseitig.imports.sessions import (
+    _lock_session,
+    _pair_load_rows,
+    _reset,
+    _settle,
+    _show_clean,
+    delete_photos,
+)
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
+from umseitig.library.history import join_album
 from umseitig.models import (
     Album,
     AlbumPhoto,
-    ChangeLog,
     ImportLoad,
     ImportSession,
     Job,
     Photo,
     PhotoSide,
-    PhotoTag,
     SourceFile,
 )
 from umseitig.models import now as utcnow
@@ -43,36 +49,12 @@ def days_left(at: datetime, now: datetime) -> int:
     return max(0, math.ceil((at + RETENTION - now).total_seconds() / 86400))
 
 
-def _lock_rows(
-    db: Session, model: type[Photo] | type[PhotoSide] | type[Album], ids: Collection[UUID]
-) -> list[Any]:
-    """The rows, locked in id order; SQLite ignores row locks, so it takes its write lock first."""
-    if not ids:
-        return []
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(
-            update(model)
-            .where(model.id.in_(ids))
-            .values(id=model.id, updated_at=model.updated_at)
-            .execution_options(synchronize_session=False)
-        )
-    return list(
-        db.scalars(
-            select(model)
-            .where(model.id.in_(ids))
-            .order_by(model.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    )
-
-
 def _locked(
     db: Session, photo_ids: Sequence[UUID], side_ids: Sequence[UUID]
 ) -> tuple[list[Photo], list[PhotoSide], Problem | None]:
     """The rows asked for, if they all are in the trash; else what is wrong, with the ids."""
-    photos = {p.id: p for p in _lock_rows(db, Photo, photo_ids)}
-    sides = {s.id: s for s in _lock_rows(db, PhotoSide, side_ids)}
+    photos = {p.id: p for p in lock_rows(db, Photo, photo_ids)}
+    sides = {s.id: s for s in lock_rows(db, PhotoSide, side_ids)}
     with_front = set(
         db.scalars(
             select(PhotoSide.photo_id).where(
@@ -102,14 +84,7 @@ def _standalone(
     db.flush()
     side.kind, side.photo_id = "front", photo.id
     if album_id is not None:
-        top = db.scalar(
-            select(AlbumPhoto.position)
-            .where(AlbumPhoto.album_id == album_id)
-            .order_by(AlbumPhoto.position.desc())
-        )
-        db.add(
-            AlbumPhoto(album_id=album_id, photo_id=photo.id, position=0 if top is None else top + 1)
-        )
+        join_album(db, album_id, [photo.id])
     if session is None:
         db.flush()
         _show_clean(db, [file.id])
@@ -219,11 +194,11 @@ def purge(
     near |= set(side_ids)
     albums = set(db.scalars(select(AlbumPhoto.album_id).where(AlbumPhoto.photo_id.in_(photo_ids))))
     albums |= set(db.scalars(select(Album.id).where(Album.cover_side_id.in_(near))))
-    _lock_rows(db, Album, albums)
+    lock_rows(db, Album, albums)
     if strict and (problem := _locked(db, sorted(photo_ids), sorted(side_ids))[2]):
         return problem
-    photos = [p.id for p in _lock_rows(db, Photo, photo_ids) if due(p.deleted_at)]
-    sides = {s.id for s in _lock_rows(db, PhotoSide, side_ids) if due(s.discarded_at)}
+    photos = [p.id for p in lock_rows(db, Photo, photo_ids) if due(p.deleted_at)]
+    sides = {s.id for s in lock_rows(db, PhotoSide, side_ids) if due(s.discarded_at)}
     sides |= set(db.scalars(select(PhotoSide.id).where(PhotoSide.photo_id.in_(photos))))
     file_ids = set(db.scalars(select(PhotoSide.source_file_id).where(PhotoSide.id.in_(sides))))
     sha256s = {
@@ -236,8 +211,6 @@ def purge(
         .where(Album.cover_side_id.in_(sides))
         .values(cover_side_id=None, version=Album.version + 1)
     )
-    for table in (ChangeLog, PhotoTag, AlbumPhoto):
-        db.execute(delete(table).where(table.photo_id.in_(photos)))
     db.execute(
         delete(Job).where(
             Job.type == "previews.render",
@@ -246,7 +219,7 @@ def purge(
         )
     )
     db.execute(delete(PhotoSide).where(PhotoSide.id.in_(sides)))
-    db.execute(delete(Photo).where(Photo.id.in_(photos)))
+    delete_photos(db, photos)
     still_used = select(PhotoSide.source_file_id).where(PhotoSide.source_file_id.in_(file_ids))
     db.execute(
         delete(SourceFile).where(SourceFile.id.in_(file_ids), SourceFile.id.not_in(still_used))
