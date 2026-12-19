@@ -28,6 +28,14 @@ test('a 422 on another field stays the generic validation text', () => {
 	expect(m.error_validation()).not.toMatch(/8|Passw/);
 });
 
+test('a 422 with a translated code gives its text, with an unknown code the validation text', () => {
+	expect(errorText({ detail: 'future' }, unprocessable)).toBe(m.error_future());
+	expect(errorText({ detail: 'something_new' }, unprocessable)).toBe(m.error_validation());
+	expect(errorText({ detail: 'something_new' }, new Response(null, { status: 400 }))).toBe(
+		m.error_unknown()
+	);
+});
+
 test('the username pattern matches the backend rule', () => {
 	const pattern = new RegExp(`^(?:${USERNAME_PATTERN})$`, 'v');
 	expect(pattern.test('anna_k-1')).toBe(true);
