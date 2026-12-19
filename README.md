@@ -29,6 +29,8 @@ docker compose up -d
 
 Open the base URL (by default http://localhost:8080) and create the first admin account. Alternatively create it on the command line (only works while there are no users): `docker compose exec umseitig umseitig create-admin --username <name> --display-name <name>`; it asks for the password, or reads `UMSEITIG_ADMIN_PASSWORD`.
 
+Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address. Without it every client shares the proxy's address, so failed logins from anyone slow down logins for everyone.
+
 To update: `git pull && docker compose pull && docker compose up -d` (or `docker compose up -d --build` to build from source).
 
 The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) with a read-only root filesystem. `data` holds the database and photos, `import` is the folder scanned photos are read from. All settings are listed in `.env.example`.
@@ -38,3 +40,5 @@ To import scans, open Import and choose Start listening, then scan into `import/
 ## Development
 
 To keep photos out of commits, install the guard as a pre-commit hook (needs `file`): `ln -s ../../scripts/check-no-photos.sh .git/hooks/pre-commit`.
+
+The frontend pins pnpm through `packageManager` (10.33.0). With a newer pnpm locally, run it with `npm_config_manage_package_manager_versions=false` or use corepack.
