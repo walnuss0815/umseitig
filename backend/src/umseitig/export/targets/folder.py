@@ -1,6 +1,7 @@
 import errno
 import hashlib
 import os
+import re
 import secrets
 import shutil
 import threading
@@ -15,6 +16,8 @@ from umseitig.export.targets.base import SendResult, TargetError, TargetUnreacha
 from umseitig.models import ExportItem, ExportTarget
 
 STALE_AFTER = 3600  # seconds a dot-tmp file may be old before the next run removes it
+# what `send` names its temporary files: .<file name>.<12 hex>.tmp
+OUR_TMP = re.compile(r"\..+\.jpg\.[0-9a-f]{12}\.tmp", re.IGNORECASE)
 MAX_TRIES = 10_000
 NO_HARD_LINKS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV}
 ERROR_CODES = {
@@ -85,6 +88,8 @@ class FolderTarget:
     def prepare_album(self, name: str) -> Path:
         folder = self.base / sanitize(name)
         folder.mkdir(parents=True, exist_ok=True)
+        if not folder.resolve().is_relative_to(self.root.resolve()):
+            raise TargetError("folder_outside_export_dir", folder.name)
         if folder not in self._cleaned:
             self._cleaned.add(folder)
             self._remove_stale(folder)
@@ -94,7 +99,7 @@ class FolderTarget:
         limit = time.time() - STALE_AFTER
         for path in folder.glob(".*.tmp"):
             try:
-                if path.is_file() and path.stat().st_mtime < limit:
+                if OUR_TMP.fullmatch(path.name) and path.is_file() and path.stat().st_mtime < limit:
                     path.unlink()
             except OSError:
                 continue  # somebody else removed it, or it is not ours to remove
@@ -134,11 +139,19 @@ class FolderTarget:
             try:
                 self._link(tmp, final)
             except FileExistsError:
-                if _sha256(final) == built.sha256:
+                if self._same_bytes(final, built):
                     return final, False
                 continue
             return final, True
         raise TargetError("no_free_name", item.file_name)
+
+    @staticmethod
+    def _same_bytes(path: Path, built: BuiltFile) -> bool:
+        try:
+            # a file of another size cannot be the same bytes, so most are not read at all
+            return path.stat().st_size == built.size and _sha256(path) == built.sha256
+        except OSError:
+            return False  # a dangling link or unreadable file: the name is simply taken
 
     def _link(self, tmp: Path, final: Path) -> None:
         try:
@@ -147,9 +160,10 @@ class FolderTarget:
         except OSError as error:
             if error.errno not in NO_HARD_LINKS:
                 raise
-        # no hard links here (SMB, FAT, some FUSE mounts): check, then rename under a folder lock
-        # shortcut: another process writing the same folder can still win the gap between the
-        # check and the rename and be overwritten; use a filesystem with hard links to close it
+        # no hard links here (SMB, FAT, some FUSE mounts): check, then rename
+        # shortcut: the lock only orders the threads of this process, and a rename replaces what
+        # is there; a file that another process or a person puts under this name between the
+        # check and the rename is overwritten. Use a filesystem with hard links to rule that out.
         with _lock_for(final.parent):
             if final.exists():
                 raise FileExistsError(errno.EEXIST, "exists", str(final))

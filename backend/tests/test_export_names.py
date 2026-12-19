@@ -70,3 +70,29 @@ def test_renumbered() -> None:
     # digits in the album name are not mistaken for the number
     assert renumbered("{album}{number}.jpg", "Urlaub 2001.jpg", "Urlaub 2", 1) == "Urlaub 2002.jpg"
     assert renumbered(DEFAULT_PATTERN, "something else.jpg", "A", 1) is None
+
+
+def test_a_name_that_is_not_raised_stays_as_it_is() -> None:
+    assert renumbered(DEFAULT_PATTERN, "whatever.jpg", "A", 0) == "whatever.jpg"
+
+
+def test_renumbering_works_when_the_album_was_cut_short() -> None:
+    album = "ä" * 100
+    name = file_name_for("{album}_{number}.jpg", date=None, number=1, album=album)
+    assert name != f"{album}_001.jpg"
+    assert renumbered("{album}_{number}.jpg", name, album, 2) == name.replace("_001", "_003")
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        " {number}.jpg",
+        ".{number}.jpg",
+        "{date}..{number}.jpg",
+        "{date}\n{number}.jpg",
+        "Ke\u0301{number}.jpg",
+    ],
+)
+def test_patterns_the_name_cleaning_would_change_are_refused(pattern: str) -> None:
+    with pytest.raises(ValueError, match="pattern"):
+        check_pattern(pattern)

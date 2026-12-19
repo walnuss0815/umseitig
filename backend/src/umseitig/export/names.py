@@ -41,6 +41,8 @@ def check_pattern(pattern: str) -> None:
         raise ValueError("pattern needs one {number} and may only use {date}, {number}, {album}")
     if not pattern.lower().endswith(".jpg") or "/" in pattern or "\\" in pattern:
         raise ValueError("pattern must be a file name ending in .jpg")
+    if _clean(pattern) != pattern:
+        raise ValueError("pattern must not start with a space or dot, hold .. or odd characters")
 
 
 def _date_part(date: datetime | None) -> str:
@@ -61,23 +63,27 @@ def file_name_for(pattern: str, *, date: datetime | None, number: int, album: st
     return name
 
 
-def renumbered(pattern: str, name: str, album: str, extra: int) -> str | None:
-    """`name` with its number raised by `extra`, or None when `name` does not fit the pattern."""
+def _matcher(pattern: str, album: str) -> re.Pattern[str]:
     parts = {
         "date": rf"(?:\d{{4}}-\d{{2}}-\d{{2}}|{UNDATED})",
         "number": rf"(?P<number>\d{{{NUMBER_WIDTH},}})",
-        "album": re.escape(sanitize(album)),
+        "album": album,
     }
     expression, last = "", 0
     for found in _PLACEHOLDER.finditer(pattern):
-        expression += (
-            re.escape(pattern[last : found.start()]) + parts[found[1]]
-        )  # check_pattern allowed only these
+        expression += re.escape(pattern[last : found.start()]) + parts[found[1]]
         last = found.end()
-    match = re.fullmatch(expression + re.escape(pattern[last:]), name)
-    if match is None:
-        return None
-    number = int(match["number"]) + extra
-    return (
-        name[: match.start("number")] + f"{number:0{NUMBER_WIDTH}d}" + name[match.end("number") :]
-    )
+    return re.compile(expression + re.escape(pattern[last:]))
+
+
+def renumbered(pattern: str, name: str, album: str, extra: int) -> str | None:
+    """`name` with its number raised by `extra`, or None when `name` does not fit the pattern."""
+    if extra == 0:
+        return name
+    # the album as it is, or anything when the name had to cut it short
+    for part in (re.escape(sanitize(album)), ".*?"):
+        if match := _matcher(pattern, part).fullmatch(name):
+            number = int(match["number"]) + extra
+            first, last = match.span("number")
+            return name[:first] + f"{number:0{NUMBER_WIDTH}d}" + name[last:]
+    return None

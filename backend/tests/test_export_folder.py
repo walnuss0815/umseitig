@@ -10,6 +10,7 @@ import pytest
 from umseitig.config import Settings
 from umseitig.export.build import BuiltFile
 from umseitig.export.names import DEFAULT_PATTERN
+from umseitig.export.targets import folder as folder_module
 from umseitig.export.targets import open_target
 from umseitig.export.targets.base import TargetError, TargetUnreachable
 from umseitig.export.targets.folder import FolderTarget
@@ -197,3 +198,52 @@ def test_subfolder_through_a_link_out_of_the_export_dir_is_refused(
 def test_nothing_to_send_without_a_file(target: FolderTarget) -> None:
     with pytest.raises(TargetError):
         target.send(None, item(), target.prepare_album("Urlaub"))
+
+
+def test_a_file_of_another_size_is_not_hashed(
+    target: FolderTarget, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"different size")
+    (folder / "1974-06-14_002.jpg").write_bytes(b"same size!")  # as long as b"jpeg bytes"
+    hashed: list[Path] = []
+    real = folder_module._sha256
+
+    def spy(path: Path) -> str:
+        hashed.append(path)
+        return real(path)
+
+    monkeypatch.setattr(folder_module, "_sha256", spy)
+    result = target.send(built(tmp_path), item(), folder)
+    assert result.file_name == "1974-06-14_003.jpg"
+    assert hashed == [folder / "1974-06-14_002.jpg"]
+
+
+def test_only_our_own_stale_files_are_removed(
+    target: FolderTarget, root: Path, settings: Settings
+) -> None:
+    folder = target.prepare_album("Urlaub")
+    old = time.time() - 2 * 3600
+    ours = folder / f".{NAME}.0123456789ab.tmp"
+    others = [folder / ".mine.tmp", folder / f".{NAME}.tmp", folder / f"{NAME}.0123456789ab.tmp"]
+    for path in [ours, *others]:
+        path.write_bytes(b"x")
+        os.utime(path, (old, old))
+    FolderTarget(
+        settings.model_copy(update={"export_dir": root}),
+        ExportTarget(settings={"subfolder": "kids"}),
+    ).prepare_album("Urlaub")
+    assert not ours.exists()
+    assert all(path.exists() for path in others)
+
+
+def test_an_album_folder_that_is_a_link_out_is_refused(
+    target: FolderTarget, root: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target.base.mkdir(parents=True, exist_ok=True)
+    (target.base / "Urlaub").symlink_to(outside)
+    with pytest.raises(TargetError, match="folder_outside_export_dir"):
+        target.prepare_album("Urlaub")
+    assert list(outside.iterdir()) == []
