@@ -16,3 +16,5 @@
 16	2867714	ja	ミュンヘン						
 17	2886242	de	Cöln				1		
 18	2886242	de	Cöln						
+19	702550	de	Löwenstadt			1			
+20	702550	de	Leopolis			1	1		

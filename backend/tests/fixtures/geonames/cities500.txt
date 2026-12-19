@@ -10,3 +10,4 @@
 2886242	Köln	Koln		50.93333	6.95	P	PPLA3	DE		07				1005775			Europe/Berlin	2024-01-01
 2808424	Weißenfels	Weissenfels		51.2	11.97	P	PPL	DE		14				41000			Europe/Berlin	2024-01-01
 2918000	Groß-Gerau	Gross-Gerau		49.92	8.48	P	PPL	DE		05				25000			Europe/Berlin	2024-01-01
+2808000	Wüstenrot	Wustenrot		49.07	9.4	P	PPL	DE		01				6700			Europe/Berlin	2024-01-01

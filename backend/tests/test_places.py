@@ -67,6 +67,17 @@ def test_breslau_is_wroclaw_and_clear(places_db: Path) -> None:
     assert is_clear(found)
 
 
+def test_unknown_admin1_is_none(places_db: Path) -> None:
+    assert [c.admin1 for c in lookup("Neustadt", db_path=places_db)] == [
+        None,
+        None,
+        "Bavaria",
+        None,
+    ]
+    with sqlite3.connect(places_db) as conn:
+        assert conn.execute("SELECT admin1 FROM place WHERE id = 2808000").fetchone() == (None,)
+
+
 def test_neustadt_is_not_clear(places_db: Path) -> None:
     found = lookup("Neustadt", db_path=places_db)
     assert [c.population for c in found] == [14200, 12500, 9800, 9000]
@@ -94,8 +105,16 @@ def test_umlaut_folding(places_db: Path, q: str) -> None:
     assert names(places_db, q) == ["München"]
 
 
-def test_ue_is_not_folded(places_db: Path) -> None:
-    assert lookup("Muenchen", db_path=places_db) == []
+@pytest.mark.parametrize(
+    ("q", "name"), [("Wuestenrot", "Wüstenrot"), ("MUENCHEN", "München"), ("Koeln", "Köln")]
+)
+def test_ae_oe_ue_spellings_are_found(places_db: Path, q: str, name: str) -> None:
+    (found,) = lookup(q, db_path=places_db)
+    assert (found.name, found.matched_name, found.historic) == (name, name, False)
+
+
+def test_ae_oe_ue_spelling_keeps_historic_flag(places_db: Path) -> None:
+    assert [(c.name, c.historic) for c in lookup("Coeln", db_path=places_db)] == [("Köln", True)]
 
 
 @pytest.mark.parametrize("q", ["Weißenfels", "weissenfels", "WEISSENFELS"])
@@ -207,8 +226,8 @@ def test_api_needs_editor(
 def test_build_keeps_only_wanted_names(places_db: Path) -> None:
     with sqlite3.connect(places_db) as conn:
         rows = conn.execute("SELECT name FROM place_name WHERE place_id = 702550").fetchall()
-        assert sorted(r[0] for r in rows) == ["Lemberg", "Lviv", "Lwów", "Лемберг"]
-        assert conn.execute("SELECT count(*) FROM place").fetchone() == (12,)
+        assert sorted(r[0] for r in rows) == ["Lemberg", "Leopolis", "Lviv", "Lwów", "Лемберг"]
+        assert conn.execute("SELECT count(*) FROM place").fetchone() == (13,)
         # one row per place and normalised name; historic wins when both kinds exist
         assert conn.execute(
             "SELECT count(*), max(historic) FROM place_name"
