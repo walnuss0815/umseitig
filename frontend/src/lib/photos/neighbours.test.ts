@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterParams, findNeighbours } from './neighbours.js';
+import { findNeighbours } from './neighbours.js';
 
 // ids "0".."n-1" in pages of `size`, cursors are the offset of the next page
 function pages(n: number, size: number) {
@@ -57,12 +57,5 @@ describe('findNeighbours', () => {
 
 	it('gives up when a request failed', async () => {
 		expect(await findNeighbours(() => Promise.resolve(null), '1')).toBeNull();
-	});
-});
-
-describe('filterParams', () => {
-	it('keeps only the grid filters', () => {
-		const kept = filterParams(new URLSearchParams('album_id=a&x=1&undated=true&tag_id='));
-		expect(kept.toString()).toBe('album_id=a&undated=true');
 	});
 });

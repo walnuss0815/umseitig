@@ -2,19 +2,6 @@ type Page = { items: { id: string }[]; next_cursor: string | null };
 
 export type Neighbours = { prev: string | null; next: string | null };
 
-// The grid links to a photo with its filters in the query; the photo page keeps them for the
-// links to the neighbours and for the page requests below.
-export const FILTER_KEYS = ['album_id', 'tag_id', 'undated', 'crop_check'] as const;
-
-export function filterParams(params: URLSearchParams): URLSearchParams {
-	const kept = new URLSearchParams();
-	for (const key of FILTER_KEYS) {
-		const value = params.get(key);
-		if (value) kept.set(key, value);
-	}
-	return kept;
-}
-
 // shortcut: walks the grid pages from the start until it meets the photo (500 per page, so about
 // four requests for 2,000 photos); move this to a backend "neighbours" endpoint if libraries
 // grow past `maxPages` pages
