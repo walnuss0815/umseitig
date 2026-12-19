@@ -186,6 +186,56 @@ def test_preview_job_leaves_nothing_when_the_side_is_purged_meanwhile(
     assert not list((settings.data_dir / "previews").rglob("*-0-*"))
 
 
+def test_preview_job_swallows_a_failed_render_of_a_purged_side(
+    settings: Settings,
+    engine: Engine,
+    db: Session,
+    test_photos: dict[str, list[Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(previews, "get_settings", lambda: settings)
+    stored = store_original(settings.data_dir, test_photos["front"][0], max_bytes=MAX)
+    side = make_side(make_source(db))
+    db.add(side)
+    db.commit()
+    side_id = side.id
+
+    def purge_then_fail(
+        data_dir: Path, relpath: str, side_id: UUID, version: int, **_: object
+    ) -> None:
+        for path in preview_relpaths(side_id, version).values():
+            (data_dir / path).parent.mkdir(parents=True, exist_ok=True)
+            (data_dir / path).write_bytes(b"x")
+        db.delete(db.get_one(PhotoSide, side_id))
+        db.commit()
+        raise RuntimeError("FileNotFoundError: the original is gone")
+
+    monkeypatch.setattr(previews, "render_previews", purge_then_fail)
+    previews.render_job({"relpath": stored.relpath, "side_id": str(side_id), "edit_version": 0})
+    assert not list((settings.data_dir / "previews").rglob("*-0-*"))
+
+
+def test_preview_job_still_fails_when_the_side_exists(
+    settings: Settings,
+    engine: Engine,
+    db: Session,
+    test_photos: dict[str, list[Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(previews, "get_settings", lambda: settings)
+    stored = store_original(settings.data_dir, test_photos["front"][0], max_bytes=MAX)
+    side = make_side(make_source(db))
+    db.add(side)
+    db.commit()
+
+    def fail(*_: object, **__: object) -> None:
+        raise RuntimeError("unreadable")
+
+    monkeypatch.setattr(previews, "render_previews", fail)
+    with pytest.raises(RuntimeError, match="unreadable"):
+        previews.render_job({"relpath": stored.relpath, "side_id": str(side.id), "edit_version": 0})
+
+
 @pytest.mark.parametrize(
     ("kind", "media_type", "page_index"),
     [("pdf_2page", "application/pdf", 1), ("tiff_3page", "image/tiff", 2)],

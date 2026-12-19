@@ -213,18 +213,25 @@ def render_job(payload: dict[str, Any]) -> None:
         with Session(engine) as db:
             if db.get(PhotoSide, side_id) is None:  # purged while the job waited
                 return
-        render_previews(
-            settings.data_dir,
-            payload["relpath"],
-            side_id,
-            payload["edit_version"],
-            max_pixels=settings.max_megapixels * 1_000_000,
-            media_type=payload.get("media_type", "image/jpeg"),
-            page_index=payload.get("page_index", 0),
-            rotation=payload.get("rotation", 0),
-            crop=payload.get("crop"),
-            timeout=settings.decode_timeout_seconds,
-        )
+        try:
+            render_previews(
+                settings.data_dir,
+                payload["relpath"],
+                side_id,
+                payload["edit_version"],
+                max_pixels=settings.max_megapixels * 1_000_000,
+                media_type=payload.get("media_type", "image/jpeg"),
+                page_index=payload.get("page_index", 0),
+                rotation=payload.get("rotation", 0),
+                crop=payload.get("crop"),
+                timeout=settings.decode_timeout_seconds,
+            )
+        except Exception:
+            with Session(engine) as db:
+                gone = db.get(PhotoSide, side_id) is None
+            # the side was purged during the render and took the original or the folder with it
+            if not gone:
+                raise
         with Session(engine) as db:  # a purge during the render must not leave its output behind
             delete_unreferenced_files(db, settings.data_dir, set(), {side_id})
     finally:
