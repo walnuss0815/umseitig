@@ -9,9 +9,6 @@ field that holds a value although `change_log` has no entry for it. Nothing but 
 a value until now, so the second kind has a person behind it too, only without a known user.
 """
 
-import uuid
-from datetime import UTC, datetime
-
 import sqlalchemy as sa
 from alembic import op
 
@@ -30,7 +27,6 @@ ORIGIN_FIELDS = (
     "front.rotation",
     "back.rotation",
 )
-BATCH = 1000
 
 when = sa.DateTime(timezone=True)
 change_log = sa.table(
@@ -63,25 +59,37 @@ field_origin = sa.table(
 )
 
 
-def _aware(stamp: datetime) -> datetime:
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
-
-
 def _backfill() -> None:
     conn = op.get_bind()
-    found: dict[tuple[uuid.UUID, str], tuple[uuid.UUID | None, datetime]] = {}
-    changes = conn.execute(
+    columns = ["photo_id", "field", "origin", "set_by", "set_at"]
+    changes = (
         sa.select(
             change_log.c.photo_id,
             change_log.c.field,
             change_log.c.changed_by,
             change_log.c.changed_at,
+            sa.func.row_number()
+            .over(
+                partition_by=(change_log.c.photo_id, change_log.c.field),
+                order_by=(change_log.c.changed_at.desc(), change_log.c.id.desc()),
+            )
+            .label("newest"),
         )
         .where(change_log.c.changed_by.is_not(None), change_log.c.field.in_(ORIGIN_FIELDS))
-        .order_by(change_log.c.changed_at, change_log.c.id)
+        .subquery()
     )
-    for photo_id, field, user_id, changed_at in changes:
-        found[photo_id, field] = (user_id, _aware(changed_at))  # the last change wins
+    conn.execute(
+        sa.insert(field_origin).from_select(
+            columns,
+            sa.select(
+                changes.c.photo_id,
+                changes.c.field,
+                sa.literal_column("'manual'"),
+                changes.c.changed_by,
+                changes.c.changed_at,
+            ).where(changes.c.newest == 1),
+        )
+    )
     held = {
         "date": sa.or_(photo.c.date_value.is_not(None), photo.c.date_text.is_not(None)),
         "back_text": photo.c.back_text.is_not(None),
@@ -89,17 +97,22 @@ def _backfill() -> None:
         "caption": photo.c.caption.is_not(None),
         "place": sa.or_(photo.c.place_name.is_not(None), photo.c.latitude.is_not(None)),
     }
-    for field, condition in held.items():
-        for photo_id, updated_at in conn.execute(
-            sa.select(photo.c.id, photo.c.updated_at).where(condition)
-        ):
-            found.setdefault((photo_id, field), (None, _aware(updated_at)))
-    rows = [
-        {"photo_id": p, "field": f, "origin": "manual", "set_by": by, "set_at": at}
-        for (p, f), (by, at) in found.items()
+    without_origin = [
+        sa.select(
+            photo.c.id,
+            sa.literal_column(f"'{field}'"),
+            sa.literal_column("'manual'"),
+            sa.cast(sa.null(), sa.Uuid()),
+            photo.c.updated_at,
+        ).where(
+            condition,
+            ~sa.exists().where(
+                field_origin.c.photo_id == photo.c.id, field_origin.c.field == field
+            ),
+        )
+        for field, condition in held.items()
     ]
-    for start in range(0, len(rows), BATCH):
-        conn.execute(sa.insert(field_origin), rows[start : start + BATCH])
+    conn.execute(sa.insert(field_origin).from_select(columns, sa.union_all(*without_origin)))
 
 
 def _check(column: str, values: tuple[str, ...], name: str) -> sa.CheckConstraint:
