@@ -59,7 +59,7 @@ def file_name_for(pattern: str, *, date: datetime | None, number: int, album: st
     name = render(album)
     if (over := len(name.encode()) - MAX_NAME_BYTES) > 0:
         # the album gives way: the number and the extension must survive
-        name = render(_clip(album, max(len(album.encode()) - over, 0)))
+        name = render(_clip(album, max(len(album.encode()) - over, 0)).rstrip(" ."))
     return name
 
 

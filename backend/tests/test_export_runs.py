@@ -420,6 +420,7 @@ def test_restart_does_not_duplicate_files(
     # the worker died after the file was linked but before the item was saved
     lost = items(db, run["id"])[1]
     lost.state, lost.remote_id, lost.file_name = "waiting", None, "1974-06-16_002.jpg"
+    db.get(ExportRun, uuid.UUID(run["id"])).state = "running"  # type: ignore[union-attr]
     db.commit()
     assert run_all(engine, settings, run["id"]) == 1
     assert exported(settings) == before
@@ -778,7 +779,7 @@ def test_target_going_away_during_an_item_waits_and_undoes_the_attempt(
     ] * 2
     db.expire_all()
     waiting = db.get(ExportRun, uuid.UUID(run["id"]))
-    assert waiting is not None and (waiting.state, waiting.error) == ("running", "share_gone")
+    assert waiting is not None and (waiting.state, waiting.error) == ("waiting", "share_gone")
     monkeypatch.undo()
     assert job.run_batch(engine, settings, uuid.UUID(run["id"])) is False
     assert [i.state for i in items(db, run["id"])] == ["done", "done"]
@@ -798,3 +799,24 @@ def test_a_bad_request_does_not_echo_what_was_sent(admin_client: TestClient) -> 
     assert response.status_code == 422
     assert secret not in response.text
     assert response.json()["detail"][0]["loc"] == ["body", "api_key"]
+
+
+def test_a_reclaimed_job_of_an_ended_run_does_nothing(
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    run = start(editor, target, [make.photo().id]).json()
+    assert job.run_batch(engine, settings, uuid.UUID(run["id"])) is False
+    before = exported(settings)
+    [item] = items(db, run["id"])
+    item.state = "waiting"
+    db.commit()
+    assert job.run_batch(engine, settings, uuid.UUID(run["id"])) is False
+    assert items(db, run["id"])[0].state == "waiting"
+    assert exported(settings) == before
+    db.expire_all()
+    assert db.get(ExportRun, uuid.UUID(run["id"])).state == "done"  # type: ignore[union-attr]

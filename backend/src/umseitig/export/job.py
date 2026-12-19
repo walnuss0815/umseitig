@@ -88,7 +88,7 @@ def _process(
 
 
 def _wait(db: Session, run: ExportRun, code: str, delay: timedelta) -> NoReturn:
-    run.error = code
+    run.state, run.error = "waiting", code
     db.commit()
     raise RetryLater(delay)
 
@@ -144,8 +144,8 @@ def run_batch(engine: Engine, settings: Settings, run_id: uuid.UUID) -> bool:
     started = time.monotonic()
     with Session(engine) as db:
         run = db.get(ExportRun, run_id)
-        if run is None:
-            return False
+        if run is None or run.state in ("done", "failed"):
+            return False  # a job that was reclaimed after its run ended; a retry reopens a run
         client = _client(db, settings, run)
         if client is not None:
             run.error = None

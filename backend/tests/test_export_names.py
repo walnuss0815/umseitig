@@ -96,3 +96,9 @@ def test_renumbering_works_when_the_album_was_cut_short() -> None:
 def test_patterns_the_name_cleaning_would_change_are_refused(pattern: str) -> None:
     with pytest.raises(ValueError, match="pattern"):
         check_pattern(pattern)
+
+
+def test_a_shortened_album_does_not_end_in_a_dot() -> None:
+    album = "x" * 141 + "." + "y" * 100
+    name = file_name_for("{album}_{number}.jpg", date=None, number=1, album=album)
+    assert name == "x" * 141 + "_001.jpg"
