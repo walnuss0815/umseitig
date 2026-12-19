@@ -1,0 +1,83 @@
+import uuid
+from collections.abc import Callable
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tests.test_albums import add_photo
+from umseitig.models import ChangeLog, Photo, PhotoTag, Tag
+
+
+@pytest.fixture
+def editor(login_as: Callable[[str], TestClient]) -> TestClient:
+    return login_as("editor")
+
+
+def test_create_and_list_with_counts(editor: TestClient, db: Session) -> None:
+    oma = editor.post("/api/v1/tags", json={"name": " Oma "})
+    assert oma.status_code == 201
+    assert oma.json()["name"] == "Oma"
+    zoo = editor.post("/api/v1/tags", json={"name": "zoo"}).json()
+    photo, _ = add_photo(db)
+    hidden, _ = add_photo(db, visible=False)
+    trashed, _ = add_photo(db, deleted=True)
+    for p in (photo, hidden, trashed):
+        db.add(PhotoTag(photo_id=p.id, tag_id=uuid.UUID(oma.json()["id"])))
+    db.commit()
+    tags = editor.get("/api/v1/tags").json()
+    assert [(t["name"], t["photo_count"]) for t in tags] == [("Oma", 1), ("zoo", 0)]
+    assert tags[1]["id"] == zoo["id"]
+
+
+def test_names_are_unique_ignoring_case(editor: TestClient) -> None:
+    assert editor.post("/api/v1/tags", json={"name": "Strasse"}).status_code == 201
+    for name in ("strasse", "  STRASSE ", "Straße"):
+        response = editor.post("/api/v1/tags", json={"name": name})
+        assert (response.status_code, response.json()["detail"]) == (409, "tag_exists")
+    assert editor.post("/api/v1/tags", json={"name": "  "}).status_code == 422
+    assert len(editor.get("/api/v1/tags").json()) == 1
+
+
+def test_rename(editor: TestClient, db: Session) -> None:
+    first = editor.post("/api/v1/tags", json={"name": "Alt"}).json()
+    other = editor.post("/api/v1/tags", json={"name": "Anders"}).json()
+    photo, _ = add_photo(db)
+    db.add(PhotoTag(photo_id=photo.id, tag_id=uuid.UUID(first["id"])))
+    db.commit()
+    assert editor.patch(f"/api/v1/tags/{first['id']}", json={"name": "alt"}).json()["name"] == "alt"
+    response = editor.patch(f"/api/v1/tags/{first['id']}", json={"name": "ANDERS"})
+    assert (response.status_code, response.json()["detail"]) == (409, "tag_exists")
+    assert editor.patch(f"/api/v1/tags/{uuid.uuid4()}", json={"name": "x"}).status_code == 404
+    db.expire_all()
+    assert db.get_one(Tag, uuid.UUID(first["id"])).name_key == "alt"
+    assert db.get_one(Tag, uuid.UUID(other["id"])).name == "Anders"
+    assert db.scalars(select(ChangeLog)).all() == []
+    assert db.get_one(Photo, photo.id).version == 1
+
+
+def test_delete_removes_the_links_only(editor: TestClient, db: Session) -> None:
+    tag = editor.post("/api/v1/tags", json={"name": "Weg"}).json()
+    photo, _ = add_photo(db)
+    db.add(PhotoTag(photo_id=photo.id, tag_id=uuid.UUID(tag["id"])))
+    db.commit()
+    assert editor.delete(f"/api/v1/tags/{tag['id']}").status_code == 204
+    db.expire_all()
+    assert db.scalars(select(Tag)).all() == []
+    assert db.scalars(select(PhotoTag)).all() == []
+    assert db.get(Photo, photo.id) is not None
+    assert editor.delete(f"/api/v1/tags/{tag['id']}").status_code == 404
+
+
+def test_viewer_reads_and_editor_writes(
+    client: TestClient, login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    tag = Tag(name="T", name_key="t")
+    db.add(tag)
+    db.commit()
+    login_as("viewer")
+    assert client.get("/api/v1/tags").status_code == 200
+    assert client.post("/api/v1/tags", json={"name": "x"}).status_code == 403
+    assert client.patch(f"/api/v1/tags/{tag.id}", json={"name": "x"}).status_code == 403
+    assert client.delete(f"/api/v1/tags/{tag.id}").status_code == 403

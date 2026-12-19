@@ -121,6 +121,17 @@ _DECADE = re.compile(r"['’]?(\d{2}|\d{4})(?:er(?:[\s-]+jahre)?|s)")
 _YEAR_ONLY = re.compile(_YEAR)
 
 
+def _range_years(m: re.Match[str]) -> tuple[int, int]:
+    start, end = int(m[1]), int(m[2])
+    if len(m[2]) == 2:
+        end += start // 100 * 100 + (100 if end <= start % 100 else 0)
+    return start, end
+
+
+def _normalise(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text).lower().split())
+
+
 def _noon(day: date) -> datetime:
     return datetime.combine(day, time(12))
 
@@ -204,9 +215,7 @@ def _interpret(s: str, period: Period | None, today: date) -> tuple[datetime, Pr
             raise _Reject("unrecognised")
         return _noon(make(year)), precision, True
     if m := _RANGE.fullmatch(s):
-        start, end = int(m[1]), int(m[2])
-        if len(m[2]) == 2:
-            end += start // 100 * 100 + (100 if end <= start % 100 else 0)
+        start, end = _range_years(m)
         if end <= start:
             raise _Reject("unrecognised")
         if end > today.year:
@@ -223,7 +232,7 @@ def _interpret(s: str, period: Period | None, today: date) -> tuple[datetime, Pr
 
 
 def parse_date(text: str, *, today: date, period: Period | None = None) -> ParsedDate:
-    s = " ".join(unicodedata.normalize("NFC", text).lower().split())
+    s = _normalise(text)
     if not s:
         return ParsedDate(None, None, False, text, None, None)
     try:
@@ -238,3 +247,31 @@ def parse_date(text: str, *, today: date, period: Period | None = None) -> Parse
     if value.date() > today:
         return ParsedDate(None, None, False, text, "future", None)
     return ParsedDate(value, precision, approximate, text, None, None)
+
+
+def _last_day_within(start: date, months: int) -> date:
+    month = start.month - 1 + months
+    return date(start.year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+
+
+def period_of(parsed: ParsedDate) -> Period:
+    """The days a successfully parsed date covers: its unit, or the whole written range."""
+    if parsed.value is None or parsed.precision is None:
+        raise ValueError("only a parsed date has a period")
+    start = parsed.value.date()
+    s = _normalise(parsed.text)
+    if m := _APPROX.match(s):
+        s = s[m.end() :]
+    if m := _RANGE.fullmatch(s):
+        return Period(start, date(_range_years(m)[1], 12, 31))
+    match parsed.precision:
+        case "month":
+            return Period(start, _last_day_within(start, 1))
+        case "season":
+            return Period(start, _last_day_within(start, 3))
+        case "year":
+            return Period(start, date(start.year, 12, 31))
+        case "decade":
+            return Period(start, date(start.year + 9, 12, 31))
+        case _:
+            return Period(start, start)

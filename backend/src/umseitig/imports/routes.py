@@ -10,7 +10,6 @@ from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
 from umseitig.imports.folders import folder_error_code
 from umseitig.imports.schemas import (
-    AlbumRef,
     ImportStatus,
     ModeIn,
     SessionIn,
@@ -109,12 +108,6 @@ def list_sessions(_: Editor, db: DbSession, state: str | None = None) -> list[Se
             raise HTTPException(status_code=422, detail="invalid_state")
         query = query.where(ImportSession.state.in_(wanted))
     return [session_summary(db, s) for s in db.scalars(query)]
-
-
-@router.get("/albums")
-def list_albums(_: Editor, db: DbSession) -> list[AlbumRef]:
-    albums = db.scalars(select(Album).order_by(Album.name))
-    return [AlbumRef(id=a.id, name=a.name) for a in albums]
 
 
 @router.get("/import/status")

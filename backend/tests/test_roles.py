@@ -10,10 +10,10 @@ from sqlalchemy.orm import Session
 from umseitig.app import create_app
 from umseitig.auth.deps import public
 from umseitig.config import Settings
-from umseitig.models import ImportSession, User
+from umseitig.models import Album, ImportSession, Tag, User
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 33
+ROUTE_COUNT = 42
 START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
@@ -35,7 +35,17 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("POST", "/api/v1/sessions", START_BODY, "editor"),
     ("GET", "/api/v1/sessions", None, "editor"),
     ("GET", "/api/v1/sessions/{session}", None, "editor"),
-    ("GET", "/api/v1/albums", None, "editor"),
+    ("GET", "/api/v1/albums", None, "viewer"),
+    ("POST", "/api/v1/albums", {"name": "New"}, "editor"),
+    ("GET", "/api/v1/albums/{album}", None, "viewer"),
+    ("PATCH", "/api/v1/albums/{album}", {"name": "Changed", "version": 1}, "editor"),
+    ("POST", "/api/v1/albums/{album}/photos", {"photo_ids": []}, "editor"),
+    ("DELETE", "/api/v1/albums/{album}/photos", {"photo_ids": []}, "editor"),
+    ("DELETE", "/api/v1/albums/{album}", None, "editor"),
+    ("GET", "/api/v1/tags", None, "viewer"),
+    ("POST", "/api/v1/tags", {"name": "New"}, "editor"),
+    ("PATCH", "/api/v1/tags/{tag}", {"name": "Changed"}, "editor"),
+    ("DELETE", "/api/v1/tags/{tag}", None, "editor"),
     ("GET", "/api/v1/import/status", None, "editor"),
     ("GET", "/api/v1/import/check", None, "editor"),
     ("POST", "/api/v1/dates/parse", {"text": "14.6.74"}, "viewer"),
@@ -87,13 +97,14 @@ def test_role_matrix(
     session = ImportSession(
         user_id=target.id, kind="folder", pairing_mode="two_page", expects_envelope=False
     )
-    db.add(session)
+    album, tag = Album(name="Album"), Tag(name="Tag", name_key="tag")
+    db.add_all([session, album, tag])
     db.commit()
     if actor != "anonymous":
         login_as(actor)
     response = client.request(
         method,
-        path.format(id=target.id, session=session.id),
+        path.format(id=target.id, session=session.id, album=album.id, tag=tag.id),
         json=body,
         headers={"X-Umseitig": "1"},
     )
