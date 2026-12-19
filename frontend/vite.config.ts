@@ -17,6 +17,7 @@ export default defineConfig({
 			adapter: adapter({ fallback: 'index.html' })
 		}),
 
+		// Keep these options in sync with the `paraglide` script in package.json.
 		paraglideVitePlugin({
 			project: './project.inlang',
 			outdir: './src/lib/paraglide',
