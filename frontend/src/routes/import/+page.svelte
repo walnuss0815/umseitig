@@ -9,6 +9,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { sessionStateText } from '#lib/import/labels.js';
+	import { loadPairingMode, savePairingMode, type PairingMode } from '#lib/import/pairingMode.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -39,7 +40,7 @@
 
 	let album = $state(NEW);
 	let albumName = $state('');
-	let mode = $state('two_page');
+	let mode = $state<string>(loadPairingMode());
 	let envelope = $state(false);
 	let error = $state('');
 	let busy = $state(false);
@@ -48,6 +49,7 @@
 		event.preventDefault();
 		busy = true;
 		error = '';
+		savePairingMode(mode as PairingMode);
 		const {
 			data: session,
 			error: err,

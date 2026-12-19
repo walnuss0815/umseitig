@@ -9,6 +9,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { errorText } from '#lib/errors.js';
+	import { loadPairingMode, savePairingMode, type PairingMode } from '#lib/import/pairingMode.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -29,7 +30,7 @@
 
 	let album = $state(NEW);
 	let albumName = $state('');
-	let mode = $state('two_page');
+	let mode = $state<string>(loadPairingMode());
 	let files = $state<File[]>([]);
 	let dragging = $state(false);
 	let error = $state('');
@@ -45,6 +46,7 @@
 		event.preventDefault();
 		busy = true;
 		error = '';
+		savePairingMode(mode as PairingMode);
 		let session: SessionOut | undefined;
 		try {
 			const result = await api.POST('/uploads', {
@@ -92,6 +94,7 @@
 				{/if}
 				<OptionSelect label={m.import_mode()} options={modes} bind:value={mode} />
 				<label
+					data-drop-target
 					class="grid min-h-32 cursor-pointer place-items-center gap-2 rounded-lg border-2 border-dashed p-4 text-center focus-within:ring-3 focus-within:ring-ring/50 {dragging
 						? 'border-primary bg-muted'
 						: ''}"

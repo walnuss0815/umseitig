@@ -13,12 +13,18 @@
 		type SideOut
 	} from '#lib/api/client.js';
 	import AddBackButton from '#lib/components/import/AddBackButton.svelte';
+	import ConfirmDialog from '#lib/components/import/ConfirmDialog.svelte';
+	import ModeSwitch from '#lib/components/import/ModeSwitch.svelte';
 	import PairCard from '#lib/components/import/PairCard.svelte';
+	import SelectAll from '#lib/components/import/SelectAll.svelte';
+	import SelectBox from '#lib/components/import/SelectBox.svelte';
+	import SelectionBar from '#lib/components/import/SelectionBar.svelte';
 	import SidePreview from '#lib/components/import/SidePreview.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { warningText } from '#lib/import/labels.js';
+	import { Selection, type BulkAction, type Selectable } from '#lib/import/selection.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -44,6 +50,16 @@
 	let attaching = $state<Item | null>(null);
 	let heading: HTMLElement | undefined;
 
+	const selection = new Selection();
+	// A pending "discard" of several images, waiting for the confirm dialog.
+	let plan = $state<{
+		title: string;
+		confirm: string;
+		photos: number;
+		backs: number;
+		run: () => unknown;
+	} | null>(null);
+
 	const unsessioned = $derived(check?.unsessioned ?? { waiting_backs: [], warnings: [] });
 	const nothing = $derived(
 		(check?.sessions.length ?? 0) === 0 &&
@@ -62,6 +78,21 @@
 		}
 		return groups;
 	});
+
+	const pairCard = (pair: PairOut): Selectable => ({
+		id: pair.photo_id,
+		item: { photo_id: pair.photo_id, version: pair.version }
+	});
+	const backCard = (side: SideOut): Selectable => ({ id: side.id, item: { side_id: side.id } });
+	const loadCards = (load: LoadOut) => [
+		...load.pairs.map(pairCard),
+		...load.waiting_backs.map(backCard)
+	];
+	const unsessionedCards = $derived(unsessioned.waiting_backs.map(backCard));
+	const cardOf = (item: Item) => (item.photo ? pairCard(item.photo) : backCard(item.side));
+	const orderOf = (item: Item) => (item.load ? loadCards(item.load) : unsessionedCards);
+	const canSwitch = (session: SessionOut) =>
+		data.user?.role === 'admin' || data.user?.id === session.owner.id;
 
 	const canSwap = (item: Item) => item.photo?.back != null;
 	const canAttach = (item: Item) =>
@@ -94,6 +125,7 @@
 
 	// Reloads the check and puts focus back on the photo or its neighbour.
 	async function reload(id: string) {
+		selection.clear();
 		const index = cards().findIndex((card) => card.dataset.card === id);
 		await invalidate('app:import-check');
 		await tick();
@@ -174,10 +206,64 @@
 		return run('', () => api.POST('/loads/confirm', { body: { file_id: fileId } }));
 	}
 
+	function bulk(action: BulkAction) {
+		const items = selection.items;
+		return run(selection.first, async () => {
+			const result = await api.POST('/pairs/bulk', { body: { action, items } });
+			if (result.data) toast.success(m.bulk_done({ count: result.data.changed }));
+			return result;
+		});
+	}
+
+	function planDiscard(
+		title: string,
+		confirm: string,
+		photos: number,
+		backs: number,
+		run: () => unknown
+	) {
+		plan = { title, confirm, photos, backs, run };
+	}
+
+	function planSelected() {
+		const photos = selection.photos;
+		planDiscard(
+			m.discard_selected_title(),
+			m.check_discard(),
+			photos,
+			selection.count - photos,
+			() => bulk('discard')
+		);
+	}
+
+	function planAll(session: SessionOut, load?: LoadOut) {
+		const loads = load ? [load] : session.loads;
+		planDiscard(
+			m.discard_all_title(),
+			m.discard_all(),
+			loads.reduce((sum, l) => sum + l.pairs.length, 0),
+			loads.reduce((sum, l) => sum + l.waiting_backs.length, 0),
+			() =>
+				run('', () =>
+					api.POST('/loads/discard-all', { body: { session_id: session.id, number: load?.number } })
+				)
+		);
+	}
+
+	function clearSelection() {
+		selection.clear();
+		heading?.focus();
+	}
+
 	function onKey(event: KeyboardEvent, item: Item) {
 		if (event.ctrlKey || event.altKey || event.metaKey || busy) return;
 		if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return;
 		const key = event.key.toLowerCase();
+		if (key === 'x') {
+			selection.toggle(cardOf(item), orderOf(item));
+			event.preventDefault();
+			return;
+		}
 		const step = { arrowright: 1, j: 1, arrowleft: -1, k: -1 }[key];
 		if (step) {
 			const all = cards();
@@ -276,8 +362,14 @@
 		class="rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 		onkeydown={(event) => onKey(event, item)}
 	>
-		<PairCard {pair}>
+		<PairCard {pair} onBackAdded={() => reload(item.id)}>
 			{#snippet actions()}
+				<SelectBox
+					{selection}
+					card={cardOf(item)}
+					order={orderOf(item)}
+					file={pair.front.file_name}
+				/>
 				{#if flagged(item.load, item)}{@render flag()}{/if}
 				{@render buttons(item)}
 			{/snippet}
@@ -302,6 +394,7 @@
 			alt={m.session_pair_back({ file: item.side.file_name })}
 		/>
 		<p class="truncate text-xs text-muted-foreground">{item.side.file_name}</p>
+		<SelectBox {selection} card={cardOf(item)} order={orderOf(item)} file={item.side.file_name} />
 		{#if flagged(item.load, item)}{@render flag()}{/if}
 		{@render buttons(item)}
 	</div>
@@ -340,17 +433,49 @@
 					· {session.owner.display_name}
 				</p>
 			</div>
+			<ModeSwitch
+				{session}
+				canSwitch={session.state === 'checking' && canSwitch(session)}
+				withSelect
+				onSwitched={() => reload('')}
+			/>
+			{#if session.loads.length > 0}
+				<div>
+					<Button
+						variant="outline"
+						class="h-11 px-3"
+						disabled={busy}
+						onclick={() => planAll(session)}
+					>
+						{m.discard_all_session()}
+					</Button>
+				</div>
+			{/if}
 			{#each session.loads as load (load.number)}
+				{@const cards = loadCards(load)}
 				<section class="grid gap-3" aria-labelledby="load-{session.id}-{load.number}">
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<h3 id="load-{session.id}-{load.number}" class="font-semibold">
 							{m.session_load({ number: load.number })}
 						</h3>
-						{#if load.warnings.length > 0}
-							<Button class="h-11 px-3" disabled={busy} onclick={() => confirm(session, load)}>
-								{m.check_looks_right()}
-							</Button>
-						{/if}
+						<div class="flex flex-wrap items-center gap-2">
+							{#if cards.length > 0}
+								<SelectAll {selection} {cards} />
+								<Button
+									variant="outline"
+									class="h-11 px-3"
+									disabled={busy}
+									onclick={() => planAll(session, load)}
+								>
+									{m.discard_all()}
+								</Button>
+							{/if}
+							{#if load.warnings.length > 0}
+								<Button class="h-11 px-3" disabled={busy} onclick={() => confirm(session, load)}>
+									{m.check_looks_right()}
+								</Button>
+							{/if}
+						</div>
 					</div>
 					{#if load.warnings.length > 0}
 						<ul class="list-inside list-disc rounded-lg border border-amber-500 p-3 text-sm">
@@ -388,6 +513,9 @@
 		<section class="grid gap-3" aria-labelledby="unsessioned">
 			<h2 id="unsessioned" class="text-lg font-semibold">{m.check_unsessioned()}</h2>
 			<p class="text-sm text-muted-foreground">{m.check_unsessioned_hint()}</p>
+			{#if unsessionedCards.length > 0}
+				<SelectAll {selection} cards={unsessionedCards} />
+			{/if}
 			{#each looseGroups as group, index (group.fileId ?? `none-${index}`)}
 				<div
 					class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500 p-3 text-sm"
@@ -422,13 +550,36 @@
 				<kbd class="rounded border px-1.5 font-mono">j k</kbd>
 			</dt>
 			<dd>{m.check_key_move()}</dd>
+			<dt><kbd class="rounded border px-1.5 font-mono">x</kbd></dt>
+			<dd>{m.check_key_select()}</dd>
 			{#each shortcuts as shortcut (shortcut.key)}
 				<dt><kbd class="rounded border px-1.5 font-mono">{shortcut.key}</kbd></dt>
 				<dd>{shortcut.label()}</dd>
 			{/each}
 		</dl>
 	</section>
+
+	<SelectionBar
+		count={selection.count}
+		{busy}
+		onaction={(action: BulkAction) => (action === 'discard' ? planSelected() : bulk(action))}
+		onclear={clearSelection}
+	/>
 </div>
+
+<ConfirmDialog
+	open={plan !== null}
+	title={plan?.title ?? ''}
+	description={plan ? m.discard_many_text({ photos: plan.photos, backs: plan.backs }) : ''}
+	confirm={plan?.confirm ?? ''}
+	destructive
+	onconfirm={() => {
+		const next = plan;
+		plan = null;
+		next?.run();
+	}}
+	oncancel={() => (plan = null)}
+/>
 
 <Dialog.Root open={discarding !== null} onOpenChange={(open) => !open && (discarding = null)}>
 	<Dialog.Content>

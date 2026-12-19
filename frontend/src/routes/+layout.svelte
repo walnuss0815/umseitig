@@ -11,8 +11,17 @@
 	$effect(() => {
 		document.documentElement.lang = $locale;
 	});
+
+	// A file dropped beside a drop target would make the browser open it and leave the app.
+	function guardDrop(event: DragEvent) {
+		if (!event.dataTransfer?.types.includes('Files')) return;
+		if ((event.target as Element).closest?.('[data-drop-target]')) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = 'none';
+	}
 </script>
 
+<svelte:window ondragover={guardDrop} ondrop={guardDrop} />
 <ModeWatcher />
 <Toaster />
 {#key $locale}

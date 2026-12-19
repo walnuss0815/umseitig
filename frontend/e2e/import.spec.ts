@@ -458,8 +458,361 @@ test('upload into an existing album and add a back', async () => {
 	await input.setInputFiles(scan('back-1.png', 'back-b.png'));
 	await expect(files(pair).nth(1)).toHaveText('back-b.png');
 	// the replaced back is not lost, it waits
-	await expect(page.getByText('back-a.jpg')).toHaveCount(1);
+	await expect(page.getByText('back-a.jpg', { exact: true })).toHaveCount(1);
 	await expect(page.getByRole('heading', { name: m.session_waiting_backs })).toBeVisible();
+});
+
+// Three pairs and a leftover image in scan order, which raises a warning.
+const sevenScans = () => [
+	scan('front-0.jpg', 's1.jpg'),
+	scan('back-0.jpg', 's2.jpg'),
+	scan('front-1.png', 's3.png'),
+	scan('back-1.png', 's4.png'),
+	scan('front-2.tif', 's5.tif'),
+	scan('back-2.tif', 's6.tif'),
+	scan('crooked-0.jpg', 's7.jpg')
+];
+
+// Single-page files, as a scanner writing one file per side produces them.
+const singles = () => [
+	scan('front-0.jpg', 's1.jpg'),
+	scan('back-0.jpg', 's2.jpg'),
+	scan('front-1.png', 's3.png'),
+	scan('back-1.png', 's4.png')
+];
+
+const checkbox = (scope: Locator | Page, file: string) =>
+	scope.getByLabel(m.select_file.replace('{file}', file), { exact: true });
+const bar = () => page.getByRole('region', { name: m.select_bar });
+const selected = (count: number) =>
+	page.getByRole('status').filter({ hasText: m.select_count.replace('{count}', String(count)) });
+const counts = (text: string, photos: number, backs: number) =>
+	text.replace('{photos}', String(photos)).replace('{backs}', String(backs));
+
+async function dragFiles(target: Locator, type: string, ...dropped: ReturnType<typeof scan>[]) {
+	const dataTransfer = await target.page().evaluateHandle(
+		(list) => {
+			const data = new DataTransfer();
+			for (const file of list) {
+				const bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
+				data.items.add(new File([bytes], file.name, { type: file.mimeType }));
+			}
+			return data;
+		},
+		dropped.map((file) => ({
+			name: file.name,
+			mimeType: file.mimeType,
+			base64: file.buffer.toString('base64')
+		}))
+	);
+	await target.dispatchEvent(type, { dataTransfer });
+}
+
+test('bulk: select with x and a shift range, keyboard only', async () => {
+	await page.setViewportSize(DESKTOP);
+	await upload(page, 'Select', m.import_mode_scan_order, sevenScans());
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Select', exact: true });
+	const pairs = session.getByTestId('pair');
+	await expect(pairs).toHaveCount(3);
+	await expect(session.getByTestId('waiting-back')).toHaveCount(1);
+	await expect(bar()).toHaveCount(0);
+
+	await pairs.nth(0).focus();
+	await page.keyboard.press('x');
+	await expect(checkbox(session, 's1.jpg')).toBeChecked();
+	await expect(selected(1)).toHaveCount(1);
+
+	await checkbox(session, 's5.tif').focus();
+	await page.keyboard.press('Shift+Space');
+	await expect(selected(3)).toHaveCount(1);
+	await expect(checkbox(session, 's3.png')).toBeChecked();
+
+	await pairs.nth(1).focus();
+	await page.keyboard.press('x');
+	await expect(checkbox(session, 's3.png')).not.toBeChecked();
+	await expect(selected(2)).toHaveCount(1);
+
+	await bar().getByRole('button', { name: m.select_clear }).click();
+	await expect(bar()).toHaveCount(0);
+	await expect(session.getByRole('checkbox', { checked: true })).toHaveCount(0);
+});
+
+test('bulk: a conflict reloads and clears the selection', async () => {
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Select', exact: true });
+	const pairs = session.getByTestId('pair');
+	await expect(pairs).toHaveCount(3);
+	await page.route('**/api/v1/pairs/bulk', (route) =>
+		route.fulfill({ status: 409, json: { detail: 'version_conflict' } })
+	);
+	await checkbox(session, 's1.jpg').check();
+	await checkbox(session, 's3.png').check();
+	await bar().getByRole('button', { name: m.check_discard, exact: true }).click();
+	await page
+		.getByRole('dialog', { name: m.discard_selected_title })
+		.getByRole('button', { name: m.check_discard, exact: true })
+		.click();
+	await expect(page.getByText(m.error_version_conflict)).toBeVisible();
+	await expect(bar()).toHaveCount(0);
+	await expect(checkbox(session, 's1.jpg')).not.toBeChecked();
+	await expect(pairs).toHaveCount(3);
+	await page.unroute('**/api/v1/pairs/bulk');
+});
+
+test('bulk: select all in a load and mark it as looks right', async () => {
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Select', exact: true });
+	let body: { action: string; items: Record<string, unknown>[] } | null = null;
+	await page.route('**/api/v1/pairs/bulk', async (route) => {
+		body = route.request().postDataJSON() as typeof body;
+		await route.continue();
+	});
+	await session.getByLabel(m.select_all, { exact: true }).check();
+	await expect(selected(4)).toHaveCount(1);
+	await bar().getByRole('button', { name: m.check_looks_right }).click();
+	await expect.poll(() => body?.action).toBe('looks_right');
+	const items = body!.items;
+	expect(items).toHaveLength(4);
+	expect(items.filter((i) => 'photo_id' in i && typeof i.version === 'number')).toHaveLength(3);
+	expect(items.filter((i) => 'side_id' in i && !('photo_id' in i))).toHaveLength(1);
+	await expect(bar()).toHaveCount(0);
+	await expect(page.getByText(new RegExp(m.bulk_done.replace('{count}', '\\d+')))).toBeVisible();
+	await expect(session.getByRole('checkbox', { checked: true })).toHaveCount(0);
+	await page.unroute('**/api/v1/pairs/bulk');
+});
+
+test('bulk: discard two of three pairs', async () => {
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Select', exact: true });
+	const pairs = session.getByTestId('pair');
+	await expect(pairs).toHaveCount(3);
+	await checkbox(session, 's1.jpg').check();
+	await checkbox(session, 's3.png').check();
+	await bar().getByRole('button', { name: m.check_discard, exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: m.discard_selected_title });
+	await expect(dialog.getByText(counts(m.discard_many_text, 2, 0))).toBeVisible();
+	await dialog.getByRole('button', { name: m.check_discard, exact: true }).click();
+	await expect(pairs).toHaveCount(1);
+	await expect(files(pairs.first()).first()).toHaveText('s5.tif');
+	await expect(session.getByTestId('waiting-back')).toHaveCount(1);
+	await expect(bar()).toHaveCount(0);
+});
+
+test('bulk: the selection bar is usable on a phone', async () => {
+	await page.setViewportSize(PHONE);
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Select', exact: true });
+	await checkbox(session, 's5.tif').check();
+	await checkbox(session, 's7.jpg').check();
+	await expect(bar()).toBeVisible();
+	await expect(selected(2)).toHaveCount(1);
+
+	const nav = await page.getByRole('navigation', { name: m.nav_main }).boundingBox();
+	const box = await bar().boundingBox();
+	expect(box!.y + box!.height).toBeLessThanOrEqual(nav!.y + 1);
+	expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+	for (const button of await bar().getByRole('button').all()) {
+		expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+	}
+	for (const file of ['s5.tif', 's7.jpg']) {
+		const label = await checkbox(session, file).locator('xpath=ancestor::label').boundingBox();
+		expect(label?.height, file).toBeGreaterThanOrEqual(44);
+	}
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+	await bar().getByRole('button', { name: m.select_clear }).click();
+	await expect(bar()).toHaveCount(0);
+});
+
+test('bulk: discard all of a session', async () => {
+	await page.setViewportSize(DESKTOP);
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Select', exact: true });
+	const sessionUrl = await session
+		.getByRole('link', { name: m.session_title })
+		.getAttribute('href');
+	let body: Record<string, unknown> | null = null;
+	await page.route('**/api/v1/loads/discard-all', async (route) => {
+		body = route.request().postDataJSON() as typeof body;
+		await route.continue();
+	});
+	await session.getByRole('button', { name: m.discard_all_session, exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: m.discard_all_title });
+	await expect(dialog.getByText(counts(m.discard_many_text, 1, 1))).toBeVisible();
+	await dialog.getByRole('button', { name: m.discard_all, exact: true }).click();
+	await expect(session).toHaveCount(0);
+	expect(Object.keys(body!)).toEqual(['session_id']);
+	await page.unroute('**/api/v1/loads/discard-all');
+
+	await page.goto(sessionUrl!);
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed);
+	await expect(page.getByTestId('photo-count')).toHaveText('0');
+});
+
+test('dropping files on a pair adds the back, elsewhere nothing happens', async () => {
+	await upload(page, 'Drops', m.import_mode_fronts_only, [
+		scan('front-0.jpg', 'one.jpg'),
+		scan('front-1.png', 'two.png'),
+		scan('front-2.tif', 'three.tif')
+	]);
+	await expect(page.getByTestId('photo-count')).toHaveText('3');
+	const url = page.url();
+	const pair = page.getByTestId('pair').first();
+	const target = pair.locator('[data-drop-target]');
+	let sent = 0;
+	await page.route('**/api/v1/photos/*/back', async (route) => {
+		sent += 1;
+		await route.continue();
+	});
+
+	await dragFiles(target, 'dragenter', scan('back-0.jpg', 'x.jpg'));
+	await expect(pair.getByText(m.drop_here)).toBeVisible();
+	await target.dispatchEvent('dragleave');
+	await expect(pair.getByText(m.drop_here)).toHaveCount(0);
+
+	await dragFiles(target, 'drop', scan('back-0.jpg', 'x.jpg'), scan('back-1.png', 'y.png'));
+	await expect(page.getByText(m.drop_one_file)).toBeVisible();
+	expect(sent).toBe(0);
+	await expect(files(pair).nth(1)).toHaveText('');
+
+	await dragFiles(target, 'drop', scan('back-0.jpg', 'dropped.jpg'));
+	await expect(files(pair).nth(1)).toHaveText('dropped.jpg');
+	expect(sent).toBe(1);
+	await page.unroute('**/api/v1/photos/*/back');
+
+	// the browser must not open a file dropped on empty space
+	const prevented = await page.evaluate(() => {
+		const dropFile = (type: string, data: DataTransfer) => {
+			const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data });
+			document.body.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		const withFile = new DataTransfer();
+		withFile.items.add(new File(['x'], 'x.jpg', { type: 'image/jpeg' }));
+		const withText = new DataTransfer();
+		withText.setData('text/plain', 'x');
+		return [dropFile('dragover', withFile), dropFile('drop', withFile), dropFile('drop', withText)];
+	});
+	expect(prevented).toEqual([true, true, false]);
+	expect(page.url()).toBe(url);
+});
+
+test('session view: select photos, discard them and discard all', async () => {
+	const pairs = page.getByTestId('pair');
+	await expect(pairs).toHaveCount(3);
+	await checkbox(page, 'three.tif').check();
+	await expect(selected(1)).toHaveCount(1);
+	await bar().getByRole('button', { name: m.check_discard, exact: true }).click();
+	await page
+		.getByRole('dialog', { name: m.discard_selected_title })
+		.getByRole('button', { name: m.check_discard, exact: true })
+		.click();
+	await expect(pairs).toHaveCount(2);
+	await expect(page.getByTestId('photo-count')).toHaveText('2');
+	await expect(bar()).toHaveCount(0);
+
+	await page.getByRole('button', { name: m.discard_all, exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: m.discard_all_title });
+	await expect(dialog.getByText(counts(m.discard_many_text, 2, 0))).toBeVisible();
+	await dialog.getByRole('button', { name: m.discard_all, exact: true }).click();
+	await expect(pairs).toHaveCount(0);
+	await expect(page.getByTestId('photo-count')).toHaveText('0');
+});
+
+test('dropping a file on a pair works in the import check', async () => {
+	await upload(page, 'Dropcheck', m.import_mode_scan_order, threeScans());
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Dropcheck', exact: true });
+	const pair = session.getByTestId('pair').first();
+	await dragFiles(pair.locator('[data-drop-target]'), 'drop', scan('back-1.png', 'new.png'));
+	await expect(files(pair).nth(1)).toHaveText('new.png');
+	await expect(pair).toBeFocused();
+
+	await session.getByRole('button', { name: m.discard_all_session, exact: true }).click();
+	await page
+		.getByRole('dialog', { name: m.discard_all_title })
+		.getByRole('button', { name: m.discard_all, exact: true })
+		.click();
+	await expect(session).toHaveCount(0);
+});
+
+test('a wrong pairing mode shows a hint and is switched in the import check', async () => {
+	await upload(page, 'Wrong mode', m.import_mode_two_page, singles());
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_checking);
+	await expect(page.getByText(m.mode_hint)).toBeVisible();
+	const sessionUrl = page.url();
+
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Wrong mode', exact: true });
+	await expect(session.getByText(m.mode_hint)).toBeVisible();
+	await expect(session.getByTestId('pair')).toHaveCount(4);
+	await session.getByLabel(m.import_mode, { exact: true }).click();
+	await page.getByRole('option', { name: m.import_mode_scan_order, exact: true }).click();
+	await session.getByRole('button', { name: m.mode_switch, exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: m.mode_switch_title });
+	await expect(dialog.getByText(m.mode_switch_reset)).toBeVisible();
+	await dialog.getByRole('button', { name: m.mode_switch, exact: true }).click();
+	await expect(session).toHaveCount(0);
+
+	await page.goto(sessionUrl);
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed);
+	await expect(page.getByTestId('photo-count')).toHaveText('2');
+	await expect(page.getByText(m.mode_hint)).toHaveCount(0);
+});
+
+test('the hint switches the mode from the session view', async () => {
+	await upload(page, 'Wrong mode 2', m.import_mode_two_page, singles());
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_checking);
+	await page.getByRole('button', { name: m.mode_use_scan_order, exact: true }).click();
+	await page
+		.getByRole('dialog', { name: m.mode_switch_title })
+		.getByRole('button', { name: m.mode_switch, exact: true })
+		.click();
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed);
+	await expect(page.getByText(m.mode_hint)).toHaveCount(0);
+});
+
+test('the hint asks to stop first while listening', async () => {
+	await page.route(/\/api\/v1\/sessions\/[0-9a-f-]+$/, async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as Record<string, unknown>;
+		body.mode_hint = 'single_page_files';
+		await route.fulfill({ response, json: body });
+	});
+	await page.goto('/import');
+	await page.getByLabel(m.import_album_name, { exact: true }).fill('Listening hint');
+	await page.getByRole('button', { name: m.import_start }).click();
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_active);
+	await expect(page.getByText(m.mode_hint_wait)).toBeVisible();
+	await expect(page.getByRole('button', { name: m.mode_use_scan_order })).toHaveCount(0);
+	await page.unroute(/\/api\/v1\/sessions\/[0-9a-f-]+$/);
+	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed, {
+		timeout: 20_000
+	});
+});
+
+test('the start form and the upload page remember the last mode', async () => {
+	await page.evaluate(() => localStorage.removeItem('umseitig.pairingMode'));
+	await page.goto('/import');
+	const mode = page.getByLabel(m.import_mode, { exact: true });
+	await expect(mode).toHaveText(m.import_mode_scan_order);
+	await pick(page, m.import_mode, m.import_mode_two_page);
+	await page.getByLabel(m.import_album_name, { exact: true }).fill('Remember');
+	await page.getByRole('button', { name: m.import_start }).click();
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_active);
+	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed, {
+		timeout: 20_000
+	});
+
+	await page.goto('/import');
+	await expect(mode).toHaveText(m.import_mode_two_page);
+	await page.goto('/import/upload');
+	await expect(mode).toHaveText(m.import_mode_two_page);
+	await upload(page, 'Remember upload', m.import_mode_fronts_only, [scan('front-0.jpg', 'a.jpg')]);
+	await page.goto('/import');
+	await expect(mode).toHaveText(m.import_mode_fronts_only);
 });
 
 test('viewers have no import entry', async ({ browser }, testInfo) => {
