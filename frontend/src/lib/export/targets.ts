@@ -1,3 +1,4 @@
+import { api, type CheckResult } from '#lib/api/client.js';
 import { errorText } from '#lib/errors.js';
 import { m } from '#lib/paraglide/messages.js';
 
@@ -14,7 +15,7 @@ export type PatternProblem = 'placeholders' | 'number' | 'extension' | 'characte
 // Mirrors `check_pattern` of the backend (export/names.py), so that the form tells at once.
 export function patternProblem(pattern: string): PatternProblem | null {
 	const names = [...pattern.matchAll(PLACEHOLDER)].map((found) => found[1]);
-	if (pattern.length > MAX_PATTERN) return 'length';
+	if (new TextEncoder().encode(pattern).length > MAX_PATTERN) return 'length';
 	if (!names.every((name) => PLACEHOLDERS.includes(name))) return 'placeholders';
 	if (names.filter((name) => name === 'number').length !== 1) return 'number';
 	if (!pattern.toLowerCase().endsWith('.jpg') || /[/\\]/.test(pattern)) return 'extension';
@@ -73,24 +74,14 @@ export function patternExample(pattern: string, album: string): string {
 	return pattern.replace(PLACEHOLDER, (found, name: string) => values[name] ?? found);
 }
 
-// shortcut: typed by hand until the API schema has `POST /targets/{id}/check` (Immich task);
-// replace it with `api.POST('/targets/{target_id}/check', …)` after the merge.
-export type TargetCheck = {
-	ok: boolean;
-	version?: string | null;
-	missing_permissions: string[];
-	error?: string | null;
-};
+export type TargetCheck = CheckResult;
 
 export async function checkTarget(id: string): Promise<TargetCheck | string> {
 	try {
-		const response = await fetch(`/api/v1/targets/${id}/check`, {
-			method: 'POST',
-			credentials: 'same-origin',
-			headers: { 'X-Umseitig': '1' }
+		const { data, error, response } = await api.POST('/targets/{target_id}/check', {
+			params: { path: { target_id: id } }
 		});
-		if (response.ok) return (await response.json()) as TargetCheck;
-		return errorText(await response.json().catch(() => undefined), response);
+		return data ?? errorText(error, response);
 	} catch {
 		return m.error_unknown();
 	}

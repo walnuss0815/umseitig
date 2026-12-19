@@ -53,3 +53,4 @@ export type TargetOut = components['schemas']['TargetOut'];
 export type RunOut = components['schemas']['RunOut'];
 export type RunDetail = components['schemas']['RunDetail'];
 export type PreflightOut = components['schemas']['PreflightOut'];
+export type CheckResult = components['schemas']['CheckResult'];

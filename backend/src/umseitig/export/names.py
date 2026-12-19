@@ -11,6 +11,7 @@ PATTERN_PLACEHOLDERS = ("date", "number", "album")
 NO_ALBUM = {"de": "Ohne Album", "en": "No album"}
 UNDATED = "undated"
 MAX_NAME_BYTES = 150
+MAX_PATTERN_BYTES = 100
 NUMBER_WIDTH = 3
 
 _UNSAFE = re.compile(r'[/\\\x00-\x1f\x7f-\x9f:*?"<>|]')  # control characters, what Windows refuses
@@ -39,6 +40,8 @@ def album_for(
 
 
 def check_pattern(pattern: str) -> None:
+    if len(pattern.encode()) > MAX_PATTERN_BYTES:
+        raise ValueError(f"pattern may hold at most {MAX_PATTERN_BYTES} bytes")
     names = _PLACEHOLDER.findall(pattern)
     if not set(names) <= set(PATTERN_PLACEHOLDERS) or names.count("number") != 1:
         raise ValueError("pattern needs one {number} and may only use {date}, {number}, {album}")

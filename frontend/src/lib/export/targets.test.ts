@@ -23,6 +23,7 @@ test('a pattern needs one number, known placeholders and a .jpg name', () => {
 	expect(patternProblem(' {number}.jpg')).toBe('characters');
 	expect(patternProblem('a..{number}.jpg')).toBe('characters');
 	expect(patternProblem(`${'a'.repeat(100)}{number}.jpg`)).toBe('length');
+	expect(patternProblem(`${'ä'.repeat(45)}{number}.jpg`)).toBe('length'); // 57 characters, 102 bytes
 });
 
 test('the example fills the placeholders', () => {

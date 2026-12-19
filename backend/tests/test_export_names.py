@@ -270,3 +270,10 @@ def test_names_that_are_taken_stay_within_the_limit() -> None:
     names = assign_names([item(1, None, scanned=1), item(2, None, scanned=2)], "x" * 146 + ".jpg")
     assert [len(n.name.encode()) for n in names] == [150, 150]
     assert names[1].name.endswith("-2.jpg")
+
+
+def test_a_pattern_may_hold_100_bytes() -> None:
+    check_pattern("a" * 88 + "{number}.jpg")
+    for pattern in ("a" * 89 + "{number}.jpg", "ä" * 45 + "{number}.jpg"):  # the second: 57 chars
+        with pytest.raises(ValueError, match="pattern may hold at most 100 bytes"):
+            check_pattern(pattern)
