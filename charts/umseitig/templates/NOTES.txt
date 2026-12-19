@@ -15,17 +15,15 @@ and open http://localhost:8080 to create the first admin on the setup screen.
 
 baseUrl is empty: set it to the public address, it is required for OIDC and for Secure cookies.
 {{- end }}
-{{- if and (not (has "ReadWriteMany" .Values.persistence.accessModes)) }}
+{{- if not (has "ReadWriteMany" .Values.persistence.accessModes) }}
 
 /data is ReadWriteOnce: the worker is scheduled on the node of the app pod.
 {{- end }}
-{{- if not .Values.secret.metricsToken }}
-{{- if not .Values.secret.existingSecret }}
+{{- if and (not .Values.secret.metricsToken) (not .Values.secret.existingSecret) }}
 
 secret.metricsToken is empty: /metrics is open to everything that can reach the pod.
 {{- end }}
-{{- end }}
 {{- if .Values.models.enabled }}
 
-The model server downloads the model on its first start ({{ .Values.models.model.hf }}); the pod stays unready until then. On a CPU it is slow.
+The model server downloads {{ .Values.models.model.hf }} on its first start and stays unready until then. It requests {{ dig "requests" "memory" "no" .Values.models.resources }} memory and {{ dig "requests" "cpu" "no" .Values.models.resources }} CPU, and is slow on a CPU. Without it, set models.enabled=false and enter the address of another OpenAI-compatible server in the admin AI settings.
 {{- end }}

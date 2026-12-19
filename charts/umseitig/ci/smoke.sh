@@ -25,6 +25,8 @@ for _ in $(seq 60); do
 done
 curl -sf "$url/health/ready" >/dev/null || { echo "app not ready" >&2; cat "$state/port-forward.log" >&2; exit 1; }
 
+# prints a Python expression of the JSON on stdin, e.g. json 'd["needed"]'
+json() { python3 -c 'import json, sys; d = json.load(sys.stdin); print('"$1"')'; }
 api() { curl -sS --fail-with-body -H "X-Umseitig: 1" -b "$jar" -c "$jar" -H 'Content-Type: application/json' "$@"; }
 
 case $mode in
@@ -42,7 +44,7 @@ for _ in range(60):
               fill=tuple(random.randrange(256) for _ in range(3)))
 im.save(sys.stdout.buffer, "JPEG", quality=90)
 ' >"$state/photo.jpg"
-    [ "$(api "$url/api/v1/setup")" = '{"needed":true}' ]
+    [ "$(api "$url/api/v1/setup" | json 'd["needed"]')" = True ]
     api -X POST "$url/api/v1/setup" \
       -d "{\"username\":\"$user\",\"display_name\":\"CI Admin\",\"password\":\"$password\",\"language\":\"en\"}" >/dev/null
     curl -sS --fail-with-body -b "$jar" -c "$jar" -H "X-Umseitig: 1" -F 'files[]=@'"$state/photo.jpg"';type=image/jpeg' \
@@ -57,10 +59,10 @@ esac
 # the photo is listed once the import has run; the worker may take a moment
 for _ in $(seq 60); do
   api "$url/api/v1/photos" >"$state/photos.json"
-  [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["items"]))' "$state/photos.json")" -ge 1 ] && break
+  [ "$(json 'len(d["items"])' <"$state/photos.json")" -ge 1 ] && break
   sleep 1
 done
-id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][0]["id"])' "$state/photos.json")
+id=$(json 'd["items"][0]["id"]' <"$state/photos.json")
 
 # the worker renders the full-size file, which proves it shares /data with the app
 download_sha() {

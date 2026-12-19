@@ -48,6 +48,7 @@ podSecurityContext:
   runAsUser: 1000
   runAsGroup: 1000
   fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
   seccompProfile:
     type: RuntimeDefault
 securityContext:
@@ -57,19 +58,35 @@ securityContext:
     drop: [ALL]
 
 app:
+  # more than one needs persistence.accessModes with ReadWriteMany
   replicas: 1
-  resources: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
   nodeSelector: {}
   tolerations: []
 
 worker:
-  # the worker is always a single replica
-  resources: {}
+  # the worker is always a single replica; it decodes large scans, so it asks for more memory
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
   nodeSelector: {}
   tolerations: []
   # exec probe `umseitig worker --check-heartbeat`; switch off for images without it
   livenessProbe:
     enabled: true
+
+# the migration job that runs before each upgrade
+migrate:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+  nodeSelector: {}
+  tolerations: []
 
 service:
   type: ClusterIP
@@ -82,6 +99,9 @@ ingress:
   host: umseitig.example.com
   # name of a TLS Secret; empty serves plain HTTP
   tlsSecretName: ""
+  # with className nginx the annotation nginx.ingress.kubernetes.io/proxy-body-size is set to this
+  # (uploads are larger than the controller's 1m default) unless annotations already set it
+  proxyBodySize: 1g
 
 # /data: originals, previews and temporary uploads
 persistence:

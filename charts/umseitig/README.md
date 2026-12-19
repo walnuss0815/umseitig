@@ -4,12 +4,16 @@ Installs Umseitig with the app and the worker as separate Deployments, a migrati
 
 | Part | Kind | Command |
 |---|---|---|
-| `app` | Deployment, `Recreate` | `umseitig serve --no-worker`, probes `/health/live` and `/health/ready` |
+| `app` | Deployment, `Recreate`, one replica (more only with `ReadWriteMany`) | `umseitig serve --no-worker`, probes `/health/live` and `/health/ready` |
 | `worker` | Deployment, 1 replica, `Recreate` | `umseitig worker`, exec probe `umseitig worker --check-heartbeat` |
 | `migrate` | Job, `pre-upgrade` hook | `umseitig migrate` |
 | `models` | Deployment, Service, PVC (optional) | llama.cpp server with the model cache on a volume |
 
 On the first install the app migrates the empty database when it starts. On every upgrade the hook job migrates the database before the new pods start.
+
+- `helm upgrade --wait` also waits for the hook job. Pass a `--timeout` longer than the slowest migration (the job itself stops after 15 minutes); the default of 5 minutes is enough for small libraries.
+- **Rolling back after a migration is not supported.** `helm rollback` restores the old pods, but not the old database schema. Back up the database before an upgrade, and restore it to go back.
+- The job takes `migrate.resources`, `migrate.nodeSelector` and `migrate.tolerations`.
 
 ## Install
 
@@ -34,7 +38,7 @@ Open the service (or the ingress) and create the first admin on the setup screen
 
 ## Model server
 
-Switched on by default like in Compose (`models.enabled=false` turns it off). The app is configured through `UMSEITIG_MODEL_URL` (`http://<release>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.alias`). The model downloads on the first start into `models.persistence`; the pod stays unready until then. On a CPU, expect it to be slow.
+Switched on by default like in Compose (`models.enabled=false` turns it off). The chart sets `UMSEITIG_MODEL_URL` (`http://<release>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.alias`) on the app and the worker. Until the app reads them, enter `http://<release>-models:8080/v1` and the model name `gemma-4-e4b` in the admin AI settings. The model downloads on the first start into `models.persistence`; the pod stays unready until then. On a CPU, expect it to be slow.
 
 | Variant | `models.variant` | Image tag | GPU |
 |---|---|---|---|
@@ -42,13 +46,13 @@ Switched on by default like in Compose (`models.enabled=false` turns it off). Th
 | Vulkan (Intel, AMD) | `vulkan` | `server-vulkan-<release>` | request the device plugin's resource under `models.resources.limits` |
 | CUDA (NVIDIA) | `cuda` | `server-cuda-<release>` | `nvidia.com/gpu: 1` under `models.resources.limits`, usually `models.runtimeClassName: nvidia` |
 
-`models.nodeSelector`, `models.tolerations` and `models.extraArgs` (e.g. `--n-gpu-layers 99`) place the pod on a GPU node. The container runs as UID 1000 with a read-only root file system. To use another server, set `models.enabled=false` and add the address in the admin settings.
+`models.nodeSelector`, `models.tolerations` and `models.extraArgs` (e.g. `--n-gpu-layers 99`) place the pod on a GPU node. The container runs as UID 1000 with a read-only root file system. The default request is 2 CPUs and 8 GiB of memory (`models.resources`). To use another server, set `models.enabled=false` and add its address in the admin AI settings.
 
 ## Authentication and metrics
 
-Set `baseUrl`, `oidc.issuer` and `oidc.clientId`, and `secret.oidcClientSecret`, to enable OIDC; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. Set `secret.metricsToken` to protect `/metrics` with a bearer token; without it, the endpoint is open to everything that can reach the pod.
+Set `baseUrl`, `oidc.issuer` and `oidc.clientId`, and `secret.oidcClientSecret` (the client secret is only accepted through the Secret, `oidc.*` rejects it), to enable OIDC; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. Set `secret.metricsToken` to protect `/metrics` with a bearer token; without it, the endpoint is open to everything that can reach the pod.
 
-Behind an ingress, raise the upload size limit of the controller (for ingress-nginx: `nginx.ingress.kubernetes.io/proxy-body-size: 500m` under `ingress.annotations`) and set `trustedProxies` to the proxy's address range.
+Behind an ingress, set `trustedProxies` to the proxy's address range. With `ingress.className: nginx` the chart sets `nginx.ingress.kubernetes.io/proxy-body-size` to `ingress.proxyBodySize` (default `1g`); for other controllers raise the upload limit through `ingress.annotations`.
 
 ## Values
 

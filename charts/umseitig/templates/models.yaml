@@ -64,18 +64,21 @@ spec:
               path: /health
               port: http
             periodSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 720
           livenessProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 30
+            timeoutSeconds: 5
             failureThreshold: 5
           readinessProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             {{- toYaml $m.resources | nindent 12 }}
           securityContext:

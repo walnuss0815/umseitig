@@ -48,17 +48,20 @@ spec:
               path: /health/live
               port: http
             periodSeconds: 5
+            timeoutSeconds: 5
             failureThreshold: 120
           livenessProbe:
             httpGet:
               path: /health/live
               port: http
             periodSeconds: 10
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /health/ready
               port: http
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             {{- toYaml .Values.app.resources | nindent 12 }}
           securityContext:
@@ -98,7 +101,11 @@ metadata:
   name: {{ include "umseitig.fullname" . }}
   labels:
     {{- include "umseitig.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+  {{- $annotations := deepCopy .Values.ingress.annotations }}
+  {{- if and (eq .Values.ingress.className "nginx") .Values.ingress.proxyBodySize }}
+  {{- $annotations = merge $annotations (dict "nginx.ingress.kubernetes.io/proxy-body-size" .Values.ingress.proxyBodySize) }}
+  {{- end }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
