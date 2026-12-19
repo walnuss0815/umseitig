@@ -359,7 +359,16 @@ def test_a_known_pair_keeps_its_distance_and_state(
     path = save(fronts[1], tmp_path, "original.png")
     one, two = add_photo(db, settings, path), add_photo(db, settings, path)
     low, high = sorted((one.id, two.id))
-    db.add(DuplicatePair(photo_a=low, photo_b=high, kind="similar", distance=7, state="merged"))
+    db.add(
+        DuplicatePair(
+            photo_a=low,
+            photo_b=high,
+            kind="similar",
+            distance=7,
+            state="merged",
+            merged_keep=low,
+        )
+    )
     db.commit()
 
     assert find_pairs(db) == 0
@@ -577,6 +586,7 @@ def two_with_a_pair(db: Session, settings: Settings, tmp_path: Path) -> tuple[Ph
             distance=3,
             suggested_keep=low,
             state="merged",
+            merged_keep=low,
             merged_back_side_id=back.id,
             merged_displaced_back_side_id=back.id,
         )
@@ -836,6 +846,7 @@ def test_purge_clears_the_side_references_of_a_pair_that_stays(
             kind="similar",
             distance=3,
             state="merged",
+            merged_keep=low,
             merged_back_side_id=gone.id,
             merged_displaced_back_side_id=gone.id,
         )

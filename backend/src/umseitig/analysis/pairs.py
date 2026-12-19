@@ -166,7 +166,14 @@ def store(db: Session, found: list[Candidate], pairs: Found) -> int:
         statement = insert(DuplicatePair).values(rows[start : start + BATCH])
         done = db.execute(statement.on_conflict_do_nothing().returning(DuplicatePair.photo_a))
         added += len(done.all())
-    for pair in db.scalars(select(DuplicatePair).where(DuplicatePair.state == "open")):
+    # locked in key order, as a merge and a restore lock their pairs: photos first, pairs by key
+    open_pairs = (
+        select(DuplicatePair)
+        .where(DuplicatePair.state == "open")
+        .order_by(DuplicatePair.photo_a, DuplicatePair.photo_b)
+        .with_for_update()
+    )
+    for pair in db.scalars(open_pairs):
         if pair.photo_a in by_id and pair.photo_b in by_id:  # new analysis may change the pick
             pair.suggested_keep = suggested_keep(by_id[pair.photo_a], by_id[pair.photo_b])
     db.commit()

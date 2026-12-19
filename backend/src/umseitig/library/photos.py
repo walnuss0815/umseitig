@@ -2,7 +2,7 @@ import base64
 import binascii
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -101,22 +101,9 @@ def _quality(front: PhotoSide | None) -> QualityOut | None:
     )
 
 
-def photo_out(db: Session, photo: Photo, *, quality: bool = True) -> PhotoOut:
-    """`quality` is for editors; the viewer's detail leaves it out."""
-    sides = {
-        s.kind: s
-        for s in db.scalars(
-            select(PhotoSide)
-            .where(PhotoSide.photo_id == photo.id)
-            .execution_options(populate_existing=True)
-        )
-    }
-    albums = db.execute(
-        select(Album.id, Album.name)
-        .join(AlbumPhoto, AlbumPhoto.album_id == Album.id)
-        .where(AlbumPhoto.photo_id == photo.id)
-        .order_by(Album.name, Album.id)
-    )
+def _build(
+    photo: Photo, sides: dict[str, PhotoSide], albums: Iterable[Any], quality: bool
+) -> PhotoOut:
     return PhotoOut(
         id=photo.id,
         version=photo.version,
@@ -139,6 +126,34 @@ def photo_out(db: Session, photo: Photo, *, quality: bool = True) -> PhotoOut:
         deleted_at=photo.deleted_at,
         quality=_quality(sides.get("front")) if quality else None,
     )
+
+
+def photo_outs(db: Session, photos: Sequence[Photo], *, quality: bool = False) -> list[PhotoOut]:
+    """Several photos in two queries, tags apart; `quality` is for editors."""
+    ids = [p.id for p in photos]
+    sides: dict[uuid.UUID, dict[str, PhotoSide]] = {i: {} for i in ids}
+    for side in db.scalars(
+        select(PhotoSide)
+        .where(PhotoSide.photo_id.in_(ids), PhotoSide.kind.in_(("front", "back")))
+        .execution_options(populate_existing=True)
+    ):
+        if side.photo_id is not None:
+            sides[side.photo_id][side.kind] = side
+    albums: dict[uuid.UUID, list[Any]] = {i: [] for i in ids}
+    rows = db.execute(
+        select(AlbumPhoto.photo_id, Album.id, Album.name)
+        .join(Album, AlbumPhoto.album_id == Album.id)
+        .where(AlbumPhoto.photo_id.in_(ids))
+        .order_by(Album.name, Album.id)
+    )
+    for photo_id, album_id, name in rows:
+        albums[photo_id].append((album_id, name))
+    return [_build(p, sides[p.id], albums[p.id], quality) for p in photos]
+
+
+def photo_out(db: Session, photo: Photo, *, quality: bool = False) -> PhotoOut:
+    """`quality` is for editors; the viewer's detail leaves it out."""
+    return photo_outs(db, [photo], quality=quality)[0]
 
 
 def _encode(photo: Photo) -> str:
@@ -361,7 +376,8 @@ def _open(db: Session, photo_id: uuid.UUID, version: int) -> Photo:
     if photo is None or not usable(photo):
         raise refuse(404, "not_found")
     if photo.version != version:
-        raise refuse(409, "version_conflict", current=photo_out(db, photo).model_dump(mode="json"))
+        current = photo_out(db, photo, quality=True).model_dump(mode="json")
+        raise refuse(409, "version_conflict", current=current)
     return photo
 
 
@@ -379,7 +395,7 @@ def patch_photo(db: Session, user: User, photo_id: uuid.UUID, body: PhotoPatch) 
         edits["albums"] = body.albums
     photo = _open(db, photo_id, body.version)
     edit_photo(db, user, photo, edits, None)
-    return photo_out(db, photo)
+    return photo_out(db, photo, quality=True)
 
 
 def bulk_edit(db: Session, user: User, body: BulkIn) -> BulkResult:
@@ -495,7 +511,7 @@ def undo_change(db: Session, user: User, photo_id: uuid.UUID, change_id: uuid.UU
         _undo(db, user, photos, [change], None)
     except Refusal as error:
         raise refuse(error.status, error.body["detail"]) from None  # one photo: no id list
-    return photo_out(db, photos[photo_id])
+    return photo_out(db, photos[photo_id], quality=True)
 
 
 def undo_batch(db: Session, user: User, batch_id: uuid.UUID) -> BulkResult:

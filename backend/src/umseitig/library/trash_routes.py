@@ -28,6 +28,8 @@ class TrashPhoto(BaseModel):
     deleted_by: str | None
     days_left: int
     merged_into: uuid.UUID | None  # the keeper, when a merge put the photo here
+    # photos in the trash whose back this photo holds from a merge: deleting it takes the back
+    merged_back_pending: list[uuid.UUID]
 
 
 class TrashSide(BaseModel):
@@ -66,6 +68,7 @@ def list_trash(_: Editor, db: DbSession) -> TrashOut:
         .order_by(Photo.deleted_at.desc(), Photo.id)
     ).all()
     merges = duplicates.merged_into(db, [p for p, _, _ in photos])
+    pending = duplicates.pending_backs(db, [p.id for p, _, _ in photos])
     sides = db.execute(
         select(PhotoSide, SourceFile.session_id)
         .join(SourceFile, SourceFile.id == PhotoSide.source_file_id)
@@ -81,7 +84,8 @@ def list_trash(_: Editor, db: DbSession) -> TrashOut:
                 deleted_at=p.deleted_at,
                 deleted_by=name,
                 days_left=trash.days_left(p.deleted_at, now),
-                merged_into=duplicates.keeper_of(merges[p.id], p.id) if p.id in merges else None,
+                merged_into=duplicates.keeper_of(merges[p.id]) if p.id in merges else None,
+                merged_back_pending=pending.get(p.id, []),
             )
             for p, front, name in photos
             if p.deleted_at is not None

@@ -145,6 +145,7 @@ def restore(
         db, list(db.scalars(select(Photo).where(Photo.id.in_(list(photo_ids)))))
     )
     duplicates.lock_albums_for_undo(db, list(planned.values()))
+    planned_keys = {(i, duplicates.keeper_of(p)) for i, p in planned.items()}  # before the re-read
     files = {
         f.id: f
         for f in db.scalars(
@@ -159,11 +160,17 @@ def restore(
     ):
         (_lock_file if loose else _lock_session)(db, target)
     # the keepers are locked with the photos, in one ascending call
-    lock_rows(db, Photo, [*photo_ids, *(duplicates.keeper_of(p, i) for i, p in planned.items())])
+    lock_rows(db, Photo, [*photo_ids, *(keeper for _, keeper in planned_keys)])
     photos, sides, problem = _locked(db, photo_ids, side_ids)
     if problem:
         return problem, []
-    merges = duplicates.merged_into(db, photos)  # before deleted_at goes
+    merges = duplicates.merged_into(db, photos, lock=True)  # before deleted_at goes
+    changed = {(i, duplicates.keeper_of(p)) for i, p in merges.items()} ^ planned_keys
+    if changed:  # a merge or an undo ran while this one waited for its locks
+        return (409, "version_conflict", sorted({i for i, _ in changed}), []), []
+    ordered, waiting = duplicates.order_undo(db, merges, {p.id for p in photos})
+    if waiting:
+        return (409, "merged_since", waiting, []), []
     for photo in photos:
         photo.deleted_at = photo.deleted_by = None
         photo.version += 1
@@ -171,11 +178,7 @@ def restore(
         side.discarded_at = side.discarded_by = None
     db.flush()
     by_id = {p.id: p for p in photos}
-    kept = [
-        k
-        for loser_id, pair in sorted(merges.items())
-        if (k := duplicates.undo_merge(db, user, pair, by_id[loser_id]))
-    ]
+    kept = [k for i, pair in ordered if (k := duplicates.undo_merge(db, user, pair, by_id[i]))]
     db.flush()
     sessions = {
         s.id: s

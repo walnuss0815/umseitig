@@ -2,18 +2,20 @@ import base64
 import binascii
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, selectinload
 
-from umseitig.library.history import TEXT_FIELDS, field_value, side_of
+from umseitig.library.history import TEXT_FIELDS, field_value, side_of, tag_key
 from umseitig.library.photos import (
     _lock_albums_of,
     lock_albums,
     lock_photos,
     photo_out,
+    photo_outs,
     refuse,
     usable,
     write_field,
@@ -25,7 +27,7 @@ from umseitig.library.schemas import (
     MergeIn,
     MergeOut,
 )
-from umseitig.models import AlbumPhoto, ChangeLog, DuplicatePair, Photo, PhotoSide, User
+from umseitig.models import Album, AlbumPhoto, ChangeLog, DuplicatePair, Photo, PhotoSide, User
 from umseitig.models import now as utcnow
 
 PAGE = 50
@@ -70,7 +72,7 @@ def page(db: Session, *, cursor: str | None, limit: int) -> DuplicatePage:
     )
     if cursor:
         query = query.where(_after(cursor))
-    rows = db.execute(query).all()
+    rows = db.execute(query.options(selectinload(pa.tags), selectinload(pb.tags))).all()
     count = db.scalar(
         select(func.count())
         .select_from(DuplicatePair)
@@ -78,17 +80,18 @@ def page(db: Session, *, cursor: str | None, limit: int) -> DuplicatePage:
         .join(*joined[1])
         .where(shown)
     )
-    # shortcut: three queries per photo, batch them if a page of 50 gets slow
+    shown_rows = rows[:limit]
+    outs = iter(photo_outs(db, [p for _, a, b in shown_rows for p in (a, b)], quality=True))
     items = [
         DuplicateOut(
-            a=photo_out(db, a),
-            b=photo_out(db, b),
+            a=next(outs),
+            b=next(outs),
             kind=pair.kind,
             distance=pair.distance,
             rotation=pair.rotation,
             suggested_keep=pair.suggested_keep,
         )
-        for pair, a, b in rows[:limit]
+        for pair, _, _ in shown_rows
     ]
     more = len(rows) > limit
     return DuplicatePage(
@@ -149,12 +152,6 @@ def merge(db: Session, user: User, a: uuid.UUID, b: uuid.UUID, body: MergeIn) ->
     # the album rows come first; read unlocked, safe as in patch: a join bumps the photo's version
     lock_albums(db, (), _albums_of(db, other_id) - _albums_of(db, keep_id))
     photos = lock_photos(db, key)
-    if len(photos) != 2 or not all(usable(p) for p in photos.values()):
-        raise refuse(404, "not_found")
-    sent = {a: body.versions.a, b: body.versions.b}
-    stale = sorted(str(i) for i in key if photos[i].version != sent[i])
-    if stale:
-        raise refuse(409, "version_conflict", photo_ids=stale)
     pair = db.scalars(
         select(DuplicatePair)
         .where(DuplicatePair.photo_a == key[0], DuplicatePair.photo_b == key[1])
@@ -165,6 +162,12 @@ def merge(db: Session, user: User, a: uuid.UUID, b: uuid.UUID, body: MergeIn) ->
         raise refuse(404, "not_found")
     if pair.state != "open":
         raise refuse(409, "not_open")
+    if len(photos) != 2 or not all(usable(p) for p in photos.values()):
+        raise refuse(404, "not_found")
+    sent = {a: body.versions.a, b: body.versions.b}
+    stale = sorted(str(i) for i in key if photos[i].version != sent[i])
+    if stale:
+        raise refuse(409, "version_conflict", photo_ids=stale)
     keeper, other = photos[keep_id], photos[other_id]
 
     choices: dict[str, str] = {k: v for k, v in body.choices.items()}
@@ -204,44 +207,106 @@ def merge(db: Session, user: User, a: uuid.UUID, b: uuid.UUID, body: MergeIn) ->
         pair.merged_back_side_id, pair.merged_displaced_back_side_id = other_back.id, keeper_back.id
         moved = True
 
-    stamp = utcnow()  # the trash and the pair share it: that ties the photo to this merge
+    stamp = utcnow()
     if logged or moved:
         keeper.version += 1
     other.deleted_at, other.deleted_by, other.version = stamp, user.id, other.version + 1
-    pair.state, pair.merged_at = "merged", stamp
+    pair.state, pair.merged_at, pair.merged_keep = "merged", stamp, keeper.id
     pair.merged_batch_id = batch if logged else None
     db.flush()
-    return MergeOut(photo=photo_out(db, keeper), trashed_id=other.id, batch_id=pair.merged_batch_id)
+    return MergeOut(
+        photo=photo_out(db, keeper, quality=True),
+        trashed_id=other.id,
+        batch_id=pair.merged_batch_id,
+    )
 
 
 # --- undo ------------------------------------------------------------------------------------
 
 
-def keeper_of(pair: DuplicatePair, loser_id: uuid.UUID) -> uuid.UUID:
-    return pair.photo_b if pair.photo_a == loser_id else pair.photo_a
+def keeper_of(pair: DuplicatePair) -> uuid.UUID:
+    if pair.merged_keep is None:
+        raise RuntimeError("the pair is not merged")
+    return pair.merged_keep
 
 
-def merged_into(db: Session, photos: Sequence[Photo]) -> dict[uuid.UUID, DuplicatePair]:
-    """The merge that put each of these trashed photos there: the pair merged at its trash time."""
-    trashed = {p.id: p for p in photos if p.deleted_at is not None}
+def merged_into(
+    db: Session, photos: Sequence[Photo], *, lock: bool = False
+) -> dict[uuid.UUID, DuplicatePair]:
+    """The merged pair of each of these trashed photos that a merge put there.
+
+    The pair rows are read, and with `lock` locked, in key order.
+    """
+    trashed = {p.id for p in photos if p.deleted_at is not None}
     if not trashed:
         return {}
-    ids = list(trashed)
-    rows = db.scalars(
+    query = (
         select(DuplicatePair)
         .where(
             DuplicatePair.state == "merged",
-            or_(DuplicatePair.photo_a.in_(ids), DuplicatePair.photo_b.in_(ids)),
+            or_(DuplicatePair.photo_a.in_(trashed), DuplicatePair.photo_b.in_(trashed)),
         )
+        .order_by(DuplicatePair.photo_a, DuplicatePair.photo_b)
         .execution_options(populate_existing=True)
     )
     found: dict[uuid.UUID, DuplicatePair] = {}
-    for pair in rows:
+    for pair in db.scalars(query.with_for_update() if lock else query):
         for photo_id in (pair.photo_a, pair.photo_b):
-            photo = trashed.get(photo_id)
-            if photo is not None and photo.deleted_at == pair.merged_at:
+            if photo_id in trashed and photo_id != pair.merged_keep:
                 found[photo_id] = pair
     return found
+
+
+def _loser_of(pair: DuplicatePair) -> uuid.UUID:
+    return pair.photo_a if pair.merged_keep == pair.photo_b else pair.photo_b
+
+
+def pending_backs(
+    db: Session, keeper_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, list[uuid.UUID]]:
+    """Per keeper the photos whose back it still holds from a merge, so that deleting the keeper
+    for good would take the back of a photo in the trash with it."""
+    found: dict[uuid.UUID, list[uuid.UUID]] = {}
+    if not keeper_ids:
+        return found
+    rows = db.scalars(
+        select(DuplicatePair)
+        .join(PhotoSide, PhotoSide.id == DuplicatePair.merged_back_side_id)
+        .where(
+            DuplicatePair.state == "merged",
+            DuplicatePair.merged_keep.in_(keeper_ids),
+            PhotoSide.photo_id == DuplicatePair.merged_keep,
+            PhotoSide.kind == "back",
+        )
+        .order_by(DuplicatePair.photo_a, DuplicatePair.photo_b)
+    )
+    for pair in rows:
+        found.setdefault(keeper_of(pair), []).append(_loser_of(pair))
+    return found
+
+
+def order_undo(
+    db: Session, merges: dict[uuid.UUID, DuplicatePair], requested: Collection[uuid.UUID]
+) -> tuple[list[tuple[uuid.UUID, DuplicatePair]], list[uuid.UUID]]:
+    """The merges newest first, and the trashed photos of later merges that block them.
+
+    A merge is undone onto what the keeper is after the later merges, so those come first: the
+    trashed photo of a later merge of the same keeper must be in the same request.
+    """
+    start = datetime.min.replace(tzinfo=UTC)
+    ordered = sorted(merges.items(), key=lambda m: (m[1].merged_at or start, m[0]), reverse=True)
+    blocking: set[uuid.UUID] = set()
+    for _, pair in ordered:
+        keeper = keeper_of(pair)
+        later = db.scalars(
+            select(DuplicatePair).where(
+                DuplicatePair.state == "merged",
+                DuplicatePair.merged_at > pair.merged_at,
+                or_(DuplicatePair.photo_a == keeper, DuplicatePair.photo_b == keeper),
+            )
+        )
+        blocking |= {_loser_of(p) for p in later} - set(requested)
+    return ordered, sorted(blocking)
 
 
 def lock_albums_for_undo(db: Session, pairs: Sequence[DuplicatePair]) -> None:
@@ -275,38 +340,58 @@ def _bring_backs_back(
     return True, True
 
 
+def _set_after_undo(db: Session, field: str, change: ChangeLog, current: list[str]) -> list[str]:
+    """What the keeper has now, without what the merge added and with what it took away."""
+    old, new = change.old_value or [], change.new_value or []
+    if field == "tags":
+        keys = tag_key
+        added = {keys(n) for n in new} - {keys(n) for n in old}
+        removed = [n for n in old if keys(n) not in {keys(m) for m in new}]
+        return [n for n in current if keys(n) not in added] + removed
+    result = (set(current) - (set(new) - set(old))) | (set(old) - set(new))
+    ids = [uuid.UUID(i) for i in result]
+    return sorted(str(i) for i in db.scalars(select(Album.id).where(Album.id.in_(ids))))
+
+
 def undo_merge(db: Session, user: User, pair: DuplicatePair, loser: Photo) -> KeptChange | None:
     """Puts the keeper back as it was before the merge as far as it still is as the merge left it.
 
-    What the keeper has been given since stays, and is reported.
+    What the keeper has been given since stays, and is reported; tags and albums are sets, what
+    the merge added goes and the rest stays. The keeper may be in the trash or hidden by now, it
+    is undone all the same, so that a restored photo never lacks the back the merge took from it.
     """
-    keeper = db.get(Photo, keeper_of(pair, loser.id))
+    keeper = db.get(Photo, keeper_of(pair))
     if keeper is None:
         raise RuntimeError("a merged pair lost its keeper")
     kept: list[str] = []
     due, done = _bring_backs_back(db, pair, keeper, loser)
     if due and not done:
         kept.append("back")
-    changes = db.scalars(
-        select(ChangeLog)
-        .where(ChangeLog.batch_id == pair.merged_batch_id, ChangeLog.photo_id == keeper.id)
-        .order_by(ChangeLog.changed_at.desc(), ChangeLog.id.desc())
-        .execution_options(populate_existing=True)
-    )  # no batch id, no rows
+    changes: Sequence[ChangeLog] = []
+    if pair.merged_batch_id is not None:  # None would match every change the keeper ever had
+        changes = db.scalars(
+            select(ChangeLog)
+            .where(ChangeLog.batch_id == pair.merged_batch_id, ChangeLog.photo_id == keeper.id)
+            .order_by(ChangeLog.changed_at.desc(), ChangeLog.id.desc())
+            .execution_options(populate_existing=True)
+        ).all()
     batch = uuid.uuid4()
     undone = done
     for change in changes:
-        if field_value(keeper, change.field) != change.new_value:
+        current = field_value(keeper, change.field)
+        value: Any
+        if change.field in ("tags", "albums"):
+            value = _set_after_undo(db, change.field, change, current)
+        elif current == change.old_value:
+            continue
+        elif current != change.new_value:
             kept.append(change.field)
             continue
-        try:
-            write_field(db, keeper, change.field, change.old_value, user.id, batch)
-        except LookupError:  # an album that is gone
-            kept.append(change.field)
-            continue
-        undone = True
+        else:
+            value = change.old_value
+        undone |= write_field(db, keeper, change.field, value, user.id, batch)
     if undone:
         keeper.version += 1
-    pair.state, pair.merged_at, pair.merged_batch_id = "open", None, None
+    pair.state, pair.merged_at, pair.merged_batch_id, pair.merged_keep = "open", None, None, None
     pair.merged_back_side_id = pair.merged_displaced_back_side_id = None
     return KeptChange(photo_id=keeper.id, fields=sorted(kept)) if kept else None

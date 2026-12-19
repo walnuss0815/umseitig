@@ -43,6 +43,7 @@ def upgrade() -> None:
         sa.Column("merged_back_side_id", sa.Uuid(), nullable=True),
         sa.Column("merged_displaced_back_side_id", sa.Uuid(), nullable=True),
         sa.Column("merged_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("merged_keep", sa.Uuid(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("photo_a < photo_b", name="ck_duplicate_pair_order"),
         sa.CheckConstraint("kind IN ('identical','similar')", name="ck_duplicate_pair_kind"),
@@ -50,8 +51,17 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "state IN ('open','merged','not_duplicate')", name="ck_duplicate_pair_state"
         ),
+        sa.CheckConstraint(
+            "(state = 'merged') = (merged_keep IS NOT NULL)", name="ck_duplicate_pair_merged_keep"
+        ),
+        sa.CheckConstraint(
+            "merged_keep IN (photo_a, photo_b)", name="ck_duplicate_pair_merged_keep_in_pair"
+        ),
         sa.ForeignKeyConstraint(["photo_a"], ["photo.id"], name="fk_duplicate_pair_photo_a"),
         sa.ForeignKeyConstraint(["photo_b"], ["photo.id"], name="fk_duplicate_pair_photo_b"),
+        sa.ForeignKeyConstraint(
+            ["merged_keep"], ["photo.id"], name="fk_duplicate_pair_merged_keep"
+        ),
         sa.ForeignKeyConstraint(
             ["suggested_keep"], ["photo.id"], name="fk_duplicate_pair_suggested_keep"
         ),

@@ -2159,6 +2159,8 @@ export interface components {
             deleted_by: string | null;
             /** Edit Version */
             edit_version: number;
+            /** Merged Back Pending */
+            merged_back_pending: string[];
             /** Merged Into */
             merged_into: string | null;
             /**

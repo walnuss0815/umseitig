@@ -413,6 +413,12 @@ class DuplicatePair(Base):
         enum_check("kind", ("identical", "similar"), "ck_duplicate_pair_kind"),
         CheckConstraint("rotation IN (0,90,180,270)", name="ck_duplicate_pair_rotation"),
         enum_check("state", ("open", "merged", "not_duplicate"), "ck_duplicate_pair_state"),
+        CheckConstraint(
+            "(state = 'merged') = (merged_keep IS NOT NULL)", name="ck_duplicate_pair_merged_keep"
+        ),
+        CheckConstraint(
+            "merged_keep IN (photo_a, photo_b)", name="ck_duplicate_pair_merged_keep_in_pair"
+        ),
         Index("ix_duplicate_pair_state", "state"),
     )
 
@@ -430,6 +436,8 @@ class DuplicatePair(Base):
         ForeignKey("photo_side.id")
     )
     merged_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # the photo that stayed; the other one is in the trash because of this merge
+    merged_keep: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photo.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
 
 
