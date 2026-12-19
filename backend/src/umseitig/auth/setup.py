@@ -12,7 +12,7 @@ def users_exist(db: Session) -> bool:
 def create_first_admin(
     db: Session, username: str, display_name: str, password: str, language: str
 ) -> User | None:
-    """Returns None if any user exists. The check and the insert share one transaction."""
+    """Returns None if another user exists; the caller then has to roll back."""
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(7355608)"))
     if users_exist(db):
@@ -26,4 +26,7 @@ def create_first_admin(
     )
     db.add(user)
     db.flush()
+    # SQLite only takes its write lock at the flush, so a concurrent first setup is caught here
+    if len(db.scalars(select(User.id).limit(2)).all()) > 1:
+        return None
     return user

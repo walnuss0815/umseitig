@@ -22,6 +22,9 @@ def create_admin(username: str, display_name: str, language: str) -> int:
     username = normalise_username(username)
     if not valid_username(username):
         return fail("Invalid username: use 1-32 characters from a-z, 0-9, _ and -.")
+    display_name = display_name.strip()
+    if not 1 <= len(display_name) <= 100:
+        return fail("Display name must have 1-100 characters.")
     password = os.environ.get("UMSEITIG_ADMIN_PASSWORD")
     if password is None:
         password = getpass.getpass("Password: ")
@@ -33,7 +36,10 @@ def create_admin(username: str, display_name: str, language: str) -> int:
     try:
         with Session(engine) as db:
             user = create_first_admin(db, username, display_name, password, language)
-            db.commit()
+            if user is None:
+                db.rollback()
+            else:
+                db.commit()
     finally:
         engine.dispose()
     if user is None:

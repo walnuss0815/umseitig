@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from umseitig.auth.deps import Role, require_role
@@ -14,6 +14,7 @@ from umseitig.auth.passwords import (
     hash_password,
     verify_password,
 )
+from umseitig.auth.ratelimit import check_blocked, password_keys
 from umseitig.auth.sessions import COOKIE_NAME, end_user_sessions
 from umseitig.db import DbSession
 from umseitig.models import User
@@ -89,8 +90,13 @@ def update_me(body: ProfileIn, user: Viewer) -> UserOut:
 
 @router.post("/me/password", status_code=204)
 def change_own_password(body: OwnPasswordIn, request: Request, user: Viewer, db: DbSession) -> None:
+    limiter = request.app.state.login_limiter
+    keys = password_keys(request, user.username)
+    check_blocked(request, keys)
     if not user.password_hash or not verify_password(user.password_hash, body.current_password):
+        limiter.failed(keys)
         raise HTTPException(status_code=400, detail="wrong_password")
+    limiter.succeeded(keys)
     user.password_hash = hash_password(body.new_password)
     end_user_sessions(db, user.id, except_token=request.cookies.get(COOKIE_NAME))
 
@@ -145,6 +151,14 @@ def update_user(user_id: uuid.UUID, body: UserPatch, db: DbSession) -> UserOut:
         end_user_sessions(db, user.id)
     elif body.disabled is False:
         user.disabled_at = None
+    if ends_admin:
+        # SQLite only takes its write lock at the flush, so the recount sees every committed change
+        db.flush()
+        active_admins = select(func.count(User.id)).where(
+            User.role == Role.admin, User.disabled_at.is_(None)
+        )
+        if db.scalar(active_admins) == 0:
+            raise HTTPException(status_code=409, detail="last_admin")
     return UserOut.from_user(user)
 
 

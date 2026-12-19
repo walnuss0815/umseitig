@@ -9,6 +9,7 @@ from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.app import create_app
+from umseitig.auth import setup
 from umseitig.auth.sessions import COOKIE_NAME, create_session, resolve_session
 from umseitig.cli import main
 from umseitig.config import Settings, get_settings
@@ -215,3 +216,75 @@ def test_only_hash_stored(client: TestClient, make_user: Callable[..., User], db
     stored = db.scalars(select(LoginSession.token_hash)).one()
     assert token != stored
     assert stored == hashlib.sha256(token.encode()).hexdigest()
+
+
+def test_attacker_cannot_lock_out_the_owner(
+    client: TestClient, make_user: Callable[..., User]
+) -> None:
+    make_user("viewer", username="alice")
+    attacker = TestClient(client.app, base_url="https://testserver", client=("6.6.6.6", 1))
+    for _ in range(5):
+        wrong = attacker.post("/api/v1/auth/login", json={**CREDENTIALS, "password": "nope-nope"})
+        assert wrong.status_code == 401
+    assert attacker.post("/api/v1/auth/login", json=CREDENTIALS).status_code == 429
+    assert client.post("/api/v1/auth/login", json=CREDENTIALS).status_code == 200
+
+
+@pytest.fixture
+def racing_setup(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    # another request creates the first user between the existence check and the insert
+    real = setup.users_exist
+
+    def users_exist(db: Session) -> bool:
+        found = real(db)
+        with Session(engine) as other:
+            other.add(User(username="bob", display_name="Bob", role="admin", language="en"))
+            other.commit()
+        return found
+
+    monkeypatch.setattr(setup, "users_exist", users_exist)
+
+
+def test_setup_rejects_a_first_user_created_meanwhile(
+    client: TestClient, engine: Engine, racing_setup: None
+) -> None:
+    assert client.post("/api/v1/setup", json=SETUP).status_code == 409
+    with Session(engine) as other:
+        assert other.scalars(select(User.username)).all() == ["bob"]
+
+
+def test_create_admin_cli_rolls_back_a_lost_race(
+    settings: Settings,
+    engine: Engine,
+    racing_setup: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UMSEITIG_SECRET_KEY", "t" * 32)
+    monkeypatch.setenv("UMSEITIG_DATABASE_URL", settings.database_url)
+    monkeypatch.setenv("UMSEITIG_ADMIN_PASSWORD", "password123")
+    get_settings.cache_clear()
+    try:
+        assert main(["create-admin", "--username", "root", "--display-name", "Root"]) == 1
+    finally:
+        get_settings.cache_clear()
+    with Session(engine) as other:
+        assert other.scalars(select(User.username)).all() == ["bob"]
+
+
+@pytest.mark.parametrize("display_name", ["", "   ", "x" * 101])
+def test_create_admin_cli_checks_the_display_name(
+    settings: Settings,
+    engine: Engine,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    display_name: str,
+) -> None:
+    monkeypatch.setenv("UMSEITIG_SECRET_KEY", "t" * 32)
+    monkeypatch.setenv("UMSEITIG_DATABASE_URL", settings.database_url)
+    monkeypatch.setenv("UMSEITIG_ADMIN_PASSWORD", "password123")
+    get_settings.cache_clear()
+    try:
+        assert main(["create-admin", "--username", "root", "--display-name", display_name]) == 1
+    finally:
+        get_settings.cache_clear()
+    assert db.scalars(select(User)).all() == []

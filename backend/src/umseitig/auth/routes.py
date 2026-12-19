@@ -1,4 +1,3 @@
-import math
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -13,6 +12,7 @@ from umseitig.auth.passwords import (
     normalise_username,
     verify_password,
 )
+from umseitig.auth.ratelimit import check_blocked, password_keys
 from umseitig.auth.sessions import (
     COOKIE_NAME,
     clear_cookie,
@@ -58,12 +58,8 @@ def setup(body: SetupIn, request: Request, response: Response, db: DbSession) ->
 def login(body: LoginIn, request: Request, response: Response, db: DbSession) -> UserOut:
     limiter = request.app.state.login_limiter
     username = normalise_username(body.username)
-    keys = [f"user:{username}", f"ip:{request.client.host if request.client else 'unknown'}"]
-    wait = limiter.retry_after(keys)
-    if wait is not None:
-        raise HTTPException(
-            status_code=429, detail="rate_limited", headers={"Retry-After": str(math.ceil(wait))}
-        )
+    keys = password_keys(request, username)
+    check_blocked(request, keys)
     user = db.scalars(select(User).where(User.username == username)).first()
     stored = user.password_hash if user else None
     valid = verify_password(stored or DUMMY_HASH, body.password)

@@ -1,8 +1,15 @@
+import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine, update
+from sqlalchemy.orm import Session
 
 from umseitig.models import User
+from umseitig.users import routes
+from umseitig.users.routes import ProfileIn
 
 NEW_USER = {
     "username": "bob",
@@ -56,6 +63,37 @@ def test_last_admin_cannot_be_demoted_or_disabled(
     assert client.patch(f"/api/v1/users/{own}", json={"role": "editor"}).status_code == 200
 
 
+def test_last_admin_rule_holds_against_a_concurrent_change(
+    client: TestClient,
+    login_as: Callable[[str], TestClient],
+    make_user: Callable[..., User],
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if engine.dialect.name == "postgresql":
+        pytest.skip("PostgreSQL row locks make the concurrent write wait instead")
+    login_as("admin")
+    own = client.get("/api/v1/users/me").json()["id"]
+    second = make_user("admin", username="second")
+    real = routes._apply
+
+    def apply(user: User, body: ProfileIn) -> None:
+        # the other admin is disabled by someone else after this request counted two admins
+        with Session(engine) as other:
+            other.execute(
+                update(User).where(User.id == uuid.UUID(own)).values(disabled_at=datetime.now(UTC))
+            )
+            other.commit()
+        real(user, body)
+
+    monkeypatch.setattr(routes, "_apply", apply)
+    response = client.patch(f"/api/v1/users/{second.id}", json={"role": "editor"})
+    assert response.status_code == 409
+    assert response.json() == {"detail": "last_admin"}
+    with Session(engine) as other:
+        assert other.get(User, second.id).role == "admin"  # type: ignore[union-attr]
+
+
 def test_disabled_user_session_rejected(
     client: TestClient,
     login_as: Callable[[str], TestClient],
@@ -97,6 +135,21 @@ def test_own_password_change_ends_other_sessions(
     assert client.get("/api/v1/users/me").status_code == 200
     relogin = {"username": "alice", "password": "new-password123"}
     assert other.post("/api/v1/auth/login", json=relogin).status_code == 200
+
+
+def test_own_password_guesses_are_rate_limited(
+    client: TestClient, make_user: Callable[..., User]
+) -> None:
+    make_user("viewer", username="alice")
+    client.post("/api/v1/auth/login", json={"username": "alice", "password": "password123"})
+    client.headers["X-Umseitig"] = "1"
+    body = {"current_password": "password123", "new_password": "new-password123"}
+    for _ in range(5):
+        wrong = client.post("/api/v1/users/me/password", json={**body, "current_password": "no"})
+        assert wrong.status_code == 400
+    blocked = client.post("/api/v1/users/me/password", json=body)
+    assert blocked.status_code == 429
+    assert blocked.headers["Retry-After"] == "1"
 
 
 def test_profile_update_language(client: TestClient, login_as: Callable[[str], TestClient]) -> None:

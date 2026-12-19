@@ -1,9 +1,26 @@
 # shortcut: per-process counter, move to the database when app instances are scaled out in M7
+import math
 import threading
 import time
 from collections.abc import Callable
 
+from fastapi import HTTPException, Request
+
 MAX_KEYS = 10_000
+
+
+def password_keys(request: Request, username: str) -> list[str]:
+    # the user key includes the address, so a stranger guessing wrong cannot block the owner
+    ip = request.client.host if request.client else "unknown"
+    return [f"user:{username}@{ip}", f"ip:{ip}"]
+
+
+def check_blocked(request: Request, keys: list[str]) -> None:
+    wait = request.app.state.login_limiter.retry_after(keys)
+    if wait is not None:
+        raise HTTPException(
+            status_code=429, detail="rate_limited", headers={"Retry-After": str(math.ceil(wait))}
+        )
 
 
 class LoginLimiter:
