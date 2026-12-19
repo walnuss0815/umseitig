@@ -140,6 +140,7 @@
 					bind:text={typed}
 					known={tags.map((tag) => tag.name)}
 					label={m.tag_name()}
+					create={kind === 'tags_add'}
 				/>
 				<p class="text-sm text-muted-foreground">
 					{kind === 'tags_add' ? m.tag_hint_add() : m.tag_hint_remove()}

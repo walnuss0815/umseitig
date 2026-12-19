@@ -9,7 +9,8 @@
 		text = $bindable(''),
 		known,
 		label,
-		readonly = false
+		readonly = false,
+		create = true
 	}: {
 		tags: string[];
 		// what is typed and not yet added
@@ -17,6 +18,8 @@
 		known: string[];
 		label: string;
 		readonly?: boolean;
+		// whether a name that is not in `known` can be added
+		create?: boolean;
 	} = $props();
 
 	const id = $props.id();
@@ -33,14 +36,15 @@
 			.slice(0, 8)
 			.map((name) => ({ name, create: false }));
 		const exists = known.some((name) => key(name) === query) || taken(text);
-		return query && !exists ? [...found, { name: text.trim(), create: true }] : found;
+		return create && query && !exists ? [...found, { name: text.trim(), create: true }] : found;
 	});
 
 	function add(name: string) {
 		const clean = name.trim();
 		// a name that exists in another spelling keeps that spelling
 		const spelled = known.find((other) => key(other) === key(clean)) ?? clean;
-		if (clean && !taken(clean)) tags = [...tags, spelled];
+		if (clean && !taken(clean) && (create || known.some((other) => key(other) === key(clean))))
+			tags = [...tags, spelled];
 		text = '';
 		active = -1;
 	}

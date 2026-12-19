@@ -194,6 +194,7 @@ test('the next photo keeps the filters of the grid', async () => {
 	await expect(tiles(page)).toHaveCount(PAGE);
 	await tiles(page).first().getByRole('link').click();
 	await expect(page.getByTestId('photo-page')).toBeVisible();
+	await expect(page.getByTestId('previous')).toHaveCount(0);
 	await page.getByTestId('next').click();
 	await expect(page).toHaveURL(/undated=1/);
 	await expect(page.getByTestId('photo-page')).toBeVisible();
