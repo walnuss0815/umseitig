@@ -55,6 +55,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dates/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Parse */
+        post: operations["parse_api_v1_dates_parse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live": {
         parameters: {
             query?: never;
@@ -698,6 +715,28 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ParseIn */
+        ParseIn: {
+            /** Album Id */
+            album_id?: string | null;
+            /** Text */
+            text: string;
+        };
+        /** ParsedDate */
+        ParsedDate: {
+            /** Approximate */
+            approximate: boolean;
+            /** Error */
+            error: ("invalid_date" | "future" | "unrecognised" | "no_year") | null;
+            /** Precision */
+            precision: ("minute" | "day" | "month" | "season" | "year" | "decade") | null;
+            /** Suggestion */
+            suggestion: string | null;
+            /** Text */
+            text: string;
+            /** Value */
+            value: string | null;
+        };
         /** PasswordIn */
         PasswordIn: {
             /** New Password */
@@ -1015,6 +1054,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    parse_api_v1_dates_parse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParsedDate"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
