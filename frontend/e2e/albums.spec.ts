@@ -3,6 +3,7 @@ import {
 	HEADERS,
 	adminContext,
 	importAlbum,
+	listedPhotos,
 	messagesOf,
 	userContext,
 	type Messages
@@ -92,9 +93,8 @@ test('the envelope is the cover and never a tile of the grid', async () => {
 	expect(sources).toHaveLength(3);
 	for (const src of sources) expect(src).not.toContain(album.envelopeSideId);
 	// nor does the list of the API, with or without the album filter
-	for (const filter of [`album_id=${album.albumId}&`, '']) {
-		const listed = await editor.request.get(`/api/v1/photos?${filter}limit=500`);
-		expect(JSON.stringify(await listed.json())).not.toContain(album.envelopeSideId);
+	for (const filter of [`&album_id=${album.albumId}`, '']) {
+		expect(await listedPhotos(editor.request, filter)).not.toContain(album.envelopeSideId);
 	}
 	expect(await overflows(page)).toBe(false);
 	await page.close();
@@ -183,10 +183,24 @@ test('the cover is chosen from the photos, the envelope or automatic', async () 
 	await expect(page.getByRole('button', { name: m.album_use_cover })).toHaveCount(0);
 	await page.getByRole('button', { name: m.select_clear }).click();
 
+	const now = (kind: string) =>
+		page.getByTestId('cover-now').filter({
+			hasText: m.album_cover_now.replace('{kind}', kind)
+		});
 	await page.getByRole('button', { name: m.album_edit, exact: true }).click();
+	await expect(now(m.album_cover_photo)).toBeVisible();
 	await page.getByRole('button', { name: m.album_cover_envelope }).click();
 	await expect(headerImage(page)).toHaveAttribute('src', new RegExp(album.envelopeSideId));
 	expect((await detail(admin)).cover_side_id).toBe(album.envelopeSideId);
+	await expect(now(m.album_cover_envelope)).toBeVisible();
+	await expect(page.getByRole('button', { name: m.album_cover_envelope })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await expect(page.getByRole('button', { name: m.album_cover_auto })).toHaveAttribute(
+		'aria-pressed',
+		'false'
+	);
 
 	await page.getByRole('button', { name: m.album_cover_auto }).click();
 	await expect.poll(async () => (await detail(admin)).cover_side_id).toBeNull();
@@ -343,7 +357,9 @@ test('deleting an album keeps its photos and drops the envelope', async () => {
 		name: m.album_delete_title.replace('{name}', 'Doomed album')
 	});
 	// the dialog says the photos stay, and cancelling changes nothing
-	await expect(dialog).toContainText(m.album_delete_text.replace('{count}', '2'));
+	await expect(dialog).toContainText(
+		`${m.album_delete_lead_envelope} ${m.album_delete_photos.replace('{count}', '2')}`
+	);
 	await dialog.getByRole('button', { name: m.check_cancel }).click();
 	expect((await editor.request.get(`/api/v1/albums/${doomed.albumId}`)).status()).toBe(200);
 
@@ -360,6 +376,12 @@ test('deleting an album keeps its photos and drops the envelope', async () => {
 	expect(
 		(await editor.request.get(`/api/v1/sides/${doomed.envelopeSideId}/preview/400`)).ok()
 	).toBe(false);
+	await page.close();
+});
+
+test('an id that is no album id says so too', async () => {
+	const page = await open(editor, '/albums/not-an-id');
+	await expect(page.getByText(m.album_missing)).toBeVisible();
 	await page.close();
 });
 

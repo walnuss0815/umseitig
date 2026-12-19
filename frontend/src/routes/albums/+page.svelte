@@ -40,7 +40,7 @@
 						href={resolve('/albums/[id]', { id: album.id })}
 						class="grid gap-2 rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 					>
-						<AlbumCover cover={album.cover} alt={m.album_cover_alt({ name: album.name })} />
+						<AlbumCover cover={album.cover} alt="" />
 						<span class="grid gap-0.5 px-1">
 							<span class="font-medium break-words">{album.name}</span>
 							<span class="text-sm text-muted-foreground">

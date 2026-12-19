@@ -6,6 +6,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { tagRenameText } from '#lib/plurals.js';
 
 	let { tag, onclose, onsaved }: { tag: TagOut; onclose: () => void; onsaved: () => void } =
 		$props();
@@ -41,7 +42,7 @@
 	<Dialog.Content>
 		<Dialog.Header>
 			<Dialog.Title>{m.tags_rename_title({ name: tag.name })}</Dialog.Title>
-			<Dialog.Description>{m.tags_rename_text({ count: tag.photo_count })}</Dialog.Description>
+			<Dialog.Description>{tagRenameText(tag.photo_count)}</Dialog.Description>
 		</Dialog.Header>
 		<form class="grid gap-4" onsubmit={submit}>
 			<Field

@@ -6,6 +6,7 @@
 	import type { TrashRef } from '#lib/trash/cards.js';
 
 	let {
+		position,
 		sideId,
 		editVersion,
 		label,
@@ -14,6 +15,8 @@
 		card,
 		order
 	}: {
+		// 1-based place in its section, so a checkbox can say which one it is
+		position: number;
 		sideId: string;
 		editVersion: number;
 		// what the tile is, for people who cannot see the picture: "Photo deleted 19 Dec 2026"
@@ -58,6 +61,6 @@
 		</span>
 	</div>
 	<div class="absolute top-0 left-0 rounded-br-lg bg-background/80 pl-2">
-		<SelectBox {selection} {card} {order} label={m.select_file({ file: label })} compact />
+		<SelectBox {selection} {card} {order} label={m.select_photo({ position, label })} compact />
 	</div>
 </li>

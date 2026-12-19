@@ -163,7 +163,14 @@
 </script>
 
 <form class="grid gap-4" onsubmit={submit} aria-label={m.album_edit()}>
-	<Field label={m.album_name()} bind:value={form.name} required maxlength={200} />
+	<Field
+		label={m.album_name()}
+		bind:value={form.name}
+		required
+		pattern=".*\S.*"
+		maxlength={200}
+		autocomplete="off"
+	/>
 	<AreaField label={m.album_description()} bind:value={form.description} />
 	<div class="grid gap-2">
 		<Field

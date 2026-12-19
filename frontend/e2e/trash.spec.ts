@@ -146,7 +146,7 @@ test('an admin deletes for good after a confirmation with the count', async () =
 	const tile = trashTile(page, album.frontSideIds[2]);
 	await tile.getByRole('checkbox').click();
 	await bar(page).getByRole('button', { name: m.trash_delete }).click();
-	const confirm = page.getByRole('dialog', { name: m.trash_delete_title.replace('{count}', '1') });
+	const confirm = page.getByRole('dialog', { name: m.trash_delete_title_one });
 	await expect(confirm).toContainText(m.trash_delete_text);
 	await confirm.getByRole('button', { name: m.check_cancel }).click();
 	await expect(tile).toHaveCount(1);

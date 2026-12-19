@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import { api, type AlbumDetail } from '#lib/api/client.js';
-	import { countsText, periodText } from '#lib/albums/form.js';
+	import { countsText, coverKind, periodText } from '#lib/albums/form.js';
 	import AlbumCover from '#lib/components/albums/AlbumCover.svelte';
 	import AlbumEditor from '#lib/components/albums/AlbumEditor.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -12,6 +12,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { albumDeleteText } from '#lib/plurals.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -21,6 +22,12 @@
 	let editing = $state(false);
 	let deleting = $state(false);
 	let heading = $state<HTMLElement>();
+
+	const COVERS = {
+		auto: m.album_cover_auto,
+		envelope: m.album_cover_envelope,
+		photo: m.album_cover_photo
+	};
 
 	const refresh = () => void invalidate('app:album');
 
@@ -53,6 +60,7 @@
 		</p>
 	{:else}
 		{@const album = data.album}
+		{@const kind = coverKind(album.cover_side_id, album)}
 		<header class="grid gap-4 sm:grid-cols-[14rem_1fr]">
 			<AlbumCover cover={album.cover} alt={m.album_cover_alt({ name: album.name })} />
 			<div class="grid content-start gap-2">
@@ -110,20 +118,23 @@
 				<Card.Root>
 					<Card.Header><Card.Title><h2>{m.album_cover()}</h2></Card.Title></Card.Header>
 					<Card.Content class="grid gap-3">
+						<p role="status" class="text-sm font-medium" data-testid="cover-now">
+							{m.album_cover_now({ kind: COVERS[kind]() })}
+						</p>
 						<p class="text-sm text-muted-foreground">{m.album_cover_text()}</p>
 						<div class="flex flex-wrap gap-2">
 							<Button
 								variant="outline"
-								disabled={album.cover_side_id === null}
-								onclick={() => editor?.setCover(null)}
+								aria-pressed={kind === 'auto'}
+								onclick={() => kind !== 'auto' && editor?.setCover(null)}
 							>
 								{m.album_cover_auto()}
 							</Button>
 							{#if album.envelope_side_id}
 								<Button
 									variant="outline"
-									disabled={album.cover_side_id === album.envelope_side_id}
-									onclick={() => editor?.setCover(album.envelope_side_id)}
+									aria-pressed={kind === 'envelope'}
+									onclick={() => kind !== 'envelope' && editor?.setCover(album.envelope_side_id)}
 								>
 									{m.album_cover_envelope()}
 								</Button>
@@ -149,7 +160,7 @@
 		<ConfirmDialog
 			open={deleting}
 			title={m.album_delete_title({ name: album.name })}
-			description={m.album_delete_text({ count: album.photo_count })}
+			description={albumDeleteText(album.photo_count, album.envelope_side_id !== null)}
 			confirm={m.album_delete()}
 			destructive
 			onconfirm={() => remove(album)}

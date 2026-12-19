@@ -11,6 +11,7 @@
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { tagDeleteText } from '#lib/plurals.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -98,7 +99,7 @@
 <ConfirmDialog
 	open={deleting !== null}
 	title={m.tags_delete_title({ name: deleting?.name ?? '' })}
-	description={m.tags_delete_text({ count: deleting?.photo_count ?? 0 })}
+	description={tagDeleteText(deleting?.photo_count ?? 0)}
 	confirm={m.tags_delete()}
 	destructive
 	onconfirm={() => deleting && remove(deleting)}

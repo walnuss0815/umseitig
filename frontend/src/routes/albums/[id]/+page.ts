@@ -11,7 +11,8 @@ export const load: PageLoad = async ({ params, depends }) => {
 	]);
 	return {
 		album: album?.data ?? null,
-		missing: album?.response.status === 404,
+		// an id that is no UUID is as good as an unknown one
+		missing: album?.response.status === 404 || album?.response.status === 422,
 		albums: albums?.data ?? [],
 		tags: tags?.data ?? []
 	};

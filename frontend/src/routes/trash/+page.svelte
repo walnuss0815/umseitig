@@ -11,6 +11,7 @@
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
+	import { trashDeleteTitle } from '#lib/plurals.js';
 	import { Selection } from '#lib/selection.svelte.js';
 	import {
 		daysLeftText,
@@ -85,8 +86,9 @@
 				<ul
 					class="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] sm:gap-3"
 				>
-					{#each photos as photo (photo.photo_id)}
+					{#each photos as photo, index (photo.photo_id)}
 						<TrashTile
+							position={index + 1}
 							sideId={photo.side_id}
 							editVersion={photo.edit_version}
 							label={m.trash_photo_label({ date: day(photo.deleted_at) })}
@@ -108,8 +110,9 @@
 				<ul
 					class="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] sm:gap-3"
 				>
-					{#each sides as side (side.side_id)}
+					{#each sides as side, index (side.side_id)}
 						<TrashTile
+							position={index + 1}
 							sideId={side.side_id}
 							editVersion={side.edit_version}
 							label={m.trash_side_label({ date: day(side.discarded_at) })}
@@ -145,7 +148,7 @@
 
 <ConfirmDialog
 	open={deleting}
-	title={m.trash_delete_title({ count: selection.count })}
+	title={trashDeleteTitle(selection.count)}
 	description={m.trash_delete_text()}
 	confirm={m.trash_delete()}
 	destructive

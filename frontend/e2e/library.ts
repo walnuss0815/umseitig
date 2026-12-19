@@ -191,3 +191,16 @@ export async function importAlbum(
 		discardedSideId
 	};
 }
+
+// Everything the API lists for a filter, page by page, as text to look in.
+export async function listedPhotos(request: APIRequestContext, filter = ''): Promise<string> {
+	let text = '';
+	let cursor = '';
+	do {
+		const response = await request.get(`/api/v1/photos?limit=500${filter}${cursor}`);
+		const page = (await response.json()) as { next_cursor: string | null };
+		text += JSON.stringify(page);
+		cursor = page.next_cursor ? `&cursor=${encodeURIComponent(page.next_cursor)}` : '';
+	} while (cursor);
+	return text;
+}
