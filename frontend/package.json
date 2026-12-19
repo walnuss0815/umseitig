@@ -17,7 +17,7 @@
 		"format": "prettier --write .",
 		"test": "vitest run",
 		"e2e": "playwright test",
-		"gen:api": "uv run --project ../backend python ../backend/scripts/dump_openapi.py > openapi.json && openapi-typescript openapi.json -o src/lib/api/schema.d.ts; status=$?; rm -f openapi.json; exit $status",
+		"gen:api": "uv run --locked --project ../backend python ../backend/scripts/dump_openapi.py > openapi.json && openapi-typescript openapi.json -o src/lib/api/schema.d.ts; status=$?; rm -f openapi.json; exit $status",
 		"check:api": "pnpm gen:api && git diff --exit-code src/lib/api/schema.d.ts",
 		"paraglide": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy localStorage preferredLanguage baseLocale"
 	},

@@ -8,7 +8,15 @@ export default function setup() {
 	const dir = mkdtempSync(join(tmpdir(), 'umseitig-scans-'));
 	execFileSync(
 		'uv',
-		['run', '--project', '../backend', 'python', '../backend/tests/photos/generate.py', dir],
+		[
+			'run',
+			'--locked',
+			'--project',
+			'../backend',
+			'python',
+			'../backend/tests/photos/generate.py',
+			dir
+		],
 		{
 			stdio: 'inherit'
 		}
