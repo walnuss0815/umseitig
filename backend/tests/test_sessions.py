@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.imports import sessions
-from umseitig.imports.folders import ERROR_CODES, error_code
+from umseitig.imports.folders import ERROR_CODES, error_code, folder_error_code
 from umseitig.imports.importer import import_path
 from umseitig.imports.pairing import Warning
 from umseitig.imports.schemas import ErrorCode
@@ -762,6 +762,12 @@ def test_poll_skips_a_pair_whose_photo_is_being_rebuilt(
 def test_every_error_code_is_known_to_the_api() -> None:
     assert set(ERROR_CODES.values()) == set(get_args(ErrorCode))
     assert error_code("something raw: /secret") == "unreadable"
+
+
+def test_folder_error_texts_with_a_strerror_still_map() -> None:
+    assert folder_error_code("folder cannot be read") == "not_readable"
+    assert folder_error_code("folder cannot be read: Permission denied") == "not_readable"
+    assert folder_error_code("folder is not writable: Read-only file system") == "not_writable"
 
 
 def test_unreadable_folder_has_its_own_code(

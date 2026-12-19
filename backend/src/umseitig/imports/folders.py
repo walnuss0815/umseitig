@@ -44,7 +44,8 @@ def error_code(reason: str) -> str:
 
 
 def folder_error_code(message: str) -> Literal["not_writable", "not_readable"]:
-    return "not_readable" if message == NOT_READABLE else "not_writable"
+    # older stored texts have ": <strerror>" appended
+    return "not_readable" if message.startswith(NOT_READABLE) else "not_writable"
 
 
 def user_label(username: str) -> str:
