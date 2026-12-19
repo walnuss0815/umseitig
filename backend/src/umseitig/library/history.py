@@ -64,7 +64,7 @@ def field_value(photo: Photo, field: str) -> Any:
                 "longitude": photo.longitude,
             }
         case "tags":
-            return [tag.name for tag in photo.tags]
+            return [t.name for t in sorted(photo.tags, key=lambda t: t.name_key)]
         case "albums":
             ids = _db(photo).scalars(
                 select(AlbumPhoto.album_id).where(AlbumPhoto.photo_id == photo.id)
