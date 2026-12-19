@@ -1328,7 +1328,8 @@ test('failures show in the app language, raw backend text only without a code', 
 				failed_files: [
 					file(1, 'a.gif', 'file type not supported', 'unsupported_type'),
 					file(2, 'b.jpg', 'a brand new reason', 'from_the_future'),
-					file(3, 'c.jpg', 'plain old text', null)
+					file(3, 'c.jpg', 'plain old text', null),
+					file(4, 'd.jpg', 'OSError: no space left', 'internal_error')
 				],
 				folder_error: 'folder is not writable',
 				folder_error_code: 'not_writable'
@@ -1339,8 +1340,24 @@ test('failures show in the app language, raw backend text only without a code', 
 	await expect(page.getByText(`a.gif: ${m.failure_unsupported_type}`)).toBeVisible();
 	await expect(page.getByText(`b.jpg: ${m.failure_unknown}`)).toBeVisible();
 	await expect(page.getByText('c.jpg: plain old text')).toBeVisible();
+	await expect(page.getByText(`d.jpg: ${m.failure_internal_error}`)).toBeVisible();
 	await expect(page.getByText(m.failure_not_writable)).toBeVisible();
 	await expect(page.getByText('file type not supported', { exact: true })).toHaveCount(0);
 	await expect(page.getByText('folder is not writable', { exact: true })).toHaveCount(0);
 	await page.unroute(new RegExp(`/api/v1/sessions/${id}$`));
+});
+
+test('import folder errors on the start page show by their code', async () => {
+	await page.route('**/api/v1/import/status', (route) =>
+		route.fulfill({
+			json: {
+				folder_errors: { anna: 'folder is not readable' },
+				folder_error_codes: { anna: 'not_readable' }
+			}
+		})
+	);
+	await page.goto('/import');
+	await expect(page.getByText(`anna: ${m.failure_not_readable}`)).toBeVisible();
+	await expect(page.getByText('folder is not readable', { exact: true })).toHaveCount(0);
+	await page.unroute('**/api/v1/import/status');
 });

@@ -16,7 +16,9 @@ const CODES = [
 	'import_failed_repeatedly',
 	'decode_timeout',
 	'read_error',
-	'not_writable'
+	'internal_error',
+	'not_writable',
+	'not_readable'
 ];
 
 test('every failure code has its own text, never the backend text', () => {
@@ -30,6 +32,11 @@ test('every failure code has its own text, never the backend text', () => {
 
 test('an unknown code falls back to the generic text', () => {
 	expect(failureText('from_the_future', 'raw backend text')).toBe(m.failure_unknown());
+});
+
+test('an unknown code can bring its own generic text', () => {
+	expect(failureText('from_the_future', 'raw', () => 'own generic')).toBe('own generic');
+	expect(failureText('too_large', 'raw', () => 'own generic')).toBe(m.failure_too_large());
 });
 
 test('the backend text shows only when there is no code', () => {

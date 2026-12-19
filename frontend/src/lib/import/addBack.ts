@@ -2,7 +2,18 @@ import { toast } from 'svelte-sonner';
 import { api } from '#lib/api/client.js';
 import { toFormData } from '#lib/api/form.js';
 import { errorText } from '#lib/errors.js';
+import { failureText } from '#lib/import/labels.js';
 import { m } from '#lib/paraglide/messages.js';
+
+// A 422 carries a failure code as its detail (a list when the request itself was malformed).
+function refusedText(error: unknown): string {
+	const detail = (error as { detail?: unknown } | undefined)?.detail;
+	return failureText(
+		typeof detail === 'string' ? detail : null,
+		m.error_back_unreadable(),
+		m.error_back_unreadable
+	);
+}
 
 // Sends `file` as the back of a photo and tells the user how it went. Never throws.
 export async function addBack(photoId: string, version: number, file: File): Promise<void> {
@@ -13,7 +24,7 @@ export async function addBack(photoId: string, version: number, file: File): Pro
 			bodySerializer: toFormData
 		});
 		if (error) {
-			toast.error(response.status === 422 ? m.error_back_unreadable() : errorText(error, response));
+			toast.error(response.status === 422 ? refusedText(error) : errorText(error, response));
 		} else {
 			toast.success(m.back_added());
 		}

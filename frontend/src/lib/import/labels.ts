@@ -54,9 +54,10 @@ export function warningLines(load: LoadOut, session: SessionOut): string[] {
 // failures that come without a code.
 export function failureText(
 	code: string | null | undefined,
-	fallback: string | null | undefined
+	fallback: string | null | undefined,
+	generic: Message = m.failure_unknown
 ): string {
 	if (!code) return fallback ?? '';
 	const messages = m as unknown as Record<string, Message | undefined>;
-	return (messages[`failure_${code}`] ?? m.failure_unknown)();
+	return (messages[`failure_${code}`] ?? generic)();
 }
