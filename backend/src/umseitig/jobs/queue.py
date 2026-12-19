@@ -16,6 +16,7 @@ class Priority(IntEnum):
     PREVIEW = 20
     EXPORT = 30
     AI = 40
+    MAINTENANCE = 50
 
 
 MAX_ATTEMPTS = 4

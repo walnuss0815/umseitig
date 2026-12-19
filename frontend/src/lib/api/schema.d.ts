@@ -591,6 +591,57 @@ export interface paths {
         patch: operations["rename_tag_api_v1_tags__tag_id__patch"];
         trace?: never;
     };
+    "/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Trash */
+        get: operations["list_trash_api_v1_trash_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/trash/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete For Good */
+        post: operations["delete_for_good_api_v1_trash_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/trash/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore */
+        post: operations["restore_api_v1_trash_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/uploads": {
         parameters: {
             query?: never;
@@ -1424,6 +1475,70 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** TrashDone */
+        TrashDone: {
+            /** Photos */
+            photos: number;
+            /** Sides */
+            sides: number;
+        };
+        /** TrashIn */
+        TrashIn: {
+            /** Photo Ids */
+            photo_ids?: string[];
+            /** Side Ids */
+            side_ids?: string[];
+        };
+        /** TrashOut */
+        TrashOut: {
+            /** Photos */
+            photos: components["schemas"]["TrashPhoto"][];
+            /** Sides */
+            sides: components["schemas"]["TrashSide"][];
+        };
+        /** TrashPhoto */
+        TrashPhoto: {
+            /** Days Left */
+            days_left: number;
+            /**
+             * Deleted At
+             * Format: date-time
+             */
+            deleted_at: string;
+            /** Deleted By */
+            deleted_by: string | null;
+            /** Edit Version */
+            edit_version: number;
+            /**
+             * Photo Id
+             * Format: uuid
+             */
+            photo_id: string;
+            /**
+             * Side Id
+             * Format: uuid
+             */
+            side_id: string;
+        };
+        /** TrashSide */
+        TrashSide: {
+            /** Days Left */
+            days_left: number;
+            /**
+             * Discarded At
+             * Format: date-time
+             */
+            discarded_at: string;
+            /** Edit Version */
+            edit_version: number;
+            /** Session Id */
+            session_id: string | null;
+            /**
+             * Side Id
+             * Format: uuid
+             */
+            side_id: string;
         };
         /** UndoIn */
         UndoIn: {
@@ -2845,6 +2960,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TagOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_trash_api_v1_trash_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashOut"];
+                };
+            };
+        };
+    };
+    delete_for_good_api_v1_trash_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrashIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashDone"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_api_v1_trash_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrashIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashDone"];
                 };
             };
             /** @description Validation Error */

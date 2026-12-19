@@ -5,12 +5,14 @@ import threading
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Engine
+from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.db import make_engine
 from umseitig.imports import importer as _importer  # noqa: F401  (registers import.file)
 from umseitig.imports.watcher import run_watcher
 from umseitig.jobs import queue, registry
+from umseitig.library import trash
 from umseitig.storage import previews as _previews  # noqa: F401  (registers previews.render)
 
 log = logging.getLogger(__name__)
@@ -72,6 +74,11 @@ def run_worker(
     last_purge: datetime | None = None
     watcher = threading.Thread(target=run_watcher, args=(settings, stop, name), daemon=True)
     try:
+        try:
+            with Session(engine) as db, db.begin():
+                trash.schedule(db, _now())
+        except Exception:
+            log.exception("could not schedule the trash purge")
         if watch_folders:
             watcher.start()
         while not stop.is_set():

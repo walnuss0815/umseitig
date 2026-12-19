@@ -4,10 +4,12 @@ from uuid import uuid7
 
 import pytest
 from PIL import Image
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from tests import jobhelpers
 from tests.photos.generate import generate_files
+from tests.test_import_models import make_side, make_source
 from tests.test_queue import load, run_until
 from umseitig.config import Settings
 from umseitig.jobs.queue import Priority, enqueue
@@ -127,7 +129,10 @@ def test_preview_job_via_worker(
 ) -> None:
     monkeypatch.setattr(previews, "get_settings", lambda: settings)
     stored = store_original(settings.data_dir, test_photos["front"][0], max_bytes=MAX)
-    side_id = uuid7()
+    side = make_side(make_source(db))
+    db.add(side)
+    db.commit()
+    side_id = side.id
     job_id = enqueue(
         db,
         "previews.render",
@@ -137,6 +142,19 @@ def test_preview_job_via_worker(
     db.commit()
     run_until(settings, lambda: load(db, job_id).state == "done")
     assert all((settings.data_dir / p).is_file() for p in preview_relpaths(side_id, 1).values())
+
+
+def test_preview_job_skips_a_purged_side(
+    settings: Settings,
+    engine: Engine,
+    test_photos: dict[str, list[Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(previews, "get_settings", lambda: settings)
+    stored = store_original(settings.data_dir, test_photos["front"][0], max_bytes=MAX)
+    side_id = uuid7()
+    previews.render_job({"relpath": stored.relpath, "side_id": str(side_id), "edit_version": 0})
+    assert not (settings.data_dir / "previews").exists()
 
 
 @pytest.mark.parametrize(

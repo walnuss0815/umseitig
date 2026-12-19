@@ -1,0 +1,370 @@
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
+
+from tests.test_check import act, seed, side
+from tests.test_import_models import make_side, make_source
+from tests.test_queue import run_until
+from umseitig.config import Settings
+from umseitig.jobs.queue import Priority, enqueue
+from umseitig.library import trash, trash_routes
+from umseitig.models import (
+    Album,
+    AlbumPhoto,
+    ChangeLog,
+    Job,
+    Photo,
+    PhotoSide,
+    PhotoTag,
+    SourceFile,
+    Tag,
+    User,
+)
+from umseitig.storage.originals import original_relpath
+from umseitig.storage.previews import preview_relpaths
+
+# the files are created now, so the clock of the purge runs ahead of them
+CLOCK = datetime.now(UTC) + timedelta(days=90)
+OLD = CLOCK - timedelta(days=31)
+YOUNG = CLOCK - timedelta(days=29)
+
+
+def put(data_dir: Path, relpath: str) -> Path:
+    path = data_dir / relpath
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    return path
+
+
+def trashed(
+    db: Session,
+    data_dir: Path,
+    at: datetime,
+    *,
+    sha256: str | None = None,
+    user: User | None = None,
+    front: bool = True,
+) -> Photo:
+    """A trashed photo; with `front` its front and back sides have an original and previews."""
+    photo = Photo(deleted_at=at, deleted_by=user.id if user else None, visible=True)
+    db.add(photo)
+    db.flush()
+    if front:
+        for kind in ("front", "back"):
+            source = make_source(db)
+            source.sha256 = sha256 if kind == "front" and sha256 else uuid.uuid4().hex * 2
+            row = make_side(source, kind=kind, photo_id=photo.id)
+            db.add(row)
+            db.flush()
+            put(data_dir, original_relpath(source.sha256, "jpg"))
+            put(data_dir, preview_relpaths(row.id, 0)["400"])
+    db.commit()
+    return photo
+
+
+def live_photo(db: Session, settings: Settings) -> Photo:
+    photo = trashed(db, settings.data_dir, YOUNG)
+    photo.deleted_at = None
+    db.commit()
+    return photo
+
+
+def discarded(db: Session, data_dir: Path, at: datetime) -> PhotoSide:
+    source = make_source(db)
+    source.sha256 = uuid.uuid4().hex * 2
+    row = make_side(source, discarded_at=at)
+    db.add(row)
+    db.flush()
+    put(data_dir, original_relpath(source.sha256, "jpg"))
+    put(data_dir, preview_relpaths(row.id, 0)["400"])
+    db.commit()
+    return row
+
+
+def count(db: Session, model: Any) -> int:
+    return db.scalar(select(func.count()).select_from(model)) or 0
+
+
+def front_of(db: Session, photo: Photo) -> PhotoSide:
+    return db.scalars(
+        select(PhotoSide).where(PhotoSide.photo_id == photo.id, PhotoSide.kind == "front")
+    ).one()
+
+
+@pytest.fixture
+def editor(client: TestClient, login_as: Callable[[str], TestClient]) -> TestClient:
+    return login_as("editor")
+
+
+def test_list_shows_trashed_photos_and_discarded_sides(
+    editor: TestClient, db: Session, settings: Settings, make_user: Callable[..., User]
+) -> None:
+    anna = make_user("editor", username="anna")
+    ago = datetime.now(UTC) - timedelta(days=10, hours=1)
+    photo = trashed(db, settings.data_dir, ago, user=anna)
+    trashed(db, settings.data_dir, ago, front=False)  # left by an import discard: hidden
+    live = Photo(visible=True)
+    db.add(live)
+    gone = discarded(db, settings.data_dir, datetime.now(UTC) - timedelta(days=29, hours=1))
+    db.commit()
+
+    data = editor.get("/api/v1/trash").json()
+    (listed,) = data["photos"]
+    front = front_of(db, photo)
+    assert listed["photo_id"] == str(photo.id)
+    assert listed["side_id"] == str(front.id)
+    assert listed["edit_version"] == 0
+    assert listed["deleted_by"] == "Editor"
+    assert listed["days_left"] == 20
+    (listed_side,) = data["sides"]
+    assert listed_side["side_id"] == str(gone.id)
+    assert listed_side["days_left"] == 1
+    assert listed_side["session_id"] is None
+
+
+def test_restore_photo(editor: TestClient, db: Session, settings: Settings) -> None:
+    photo = trashed(db, settings.data_dir, YOUNG)
+    response = editor.post("/api/v1/trash/restore", json={"photo_ids": [str(photo.id)]})
+    assert response.status_code == 200
+    db.refresh(photo)
+    assert photo.deleted_at is None and photo.deleted_by is None
+    assert photo.version == 2
+    assert editor.get("/api/v1/trash").json() == {"photos": [], "sides": []}
+
+
+def test_restore_is_all_or_nothing(editor: TestClient, db: Session, settings: Settings) -> None:
+    photo = trashed(db, settings.data_dir, YOUNG)
+    live = live_photo(db, settings)
+    unknown = uuid.uuid4()
+
+    response = editor.post(
+        "/api/v1/trash/restore", json={"photo_ids": [str(photo.id), str(unknown)]}
+    )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "not_found", "ids": [str(unknown)]}
+    response = editor.post(
+        "/api/v1/trash/restore", json={"photo_ids": [str(photo.id), str(live.id)]}
+    )
+    assert response.status_code == 409
+    assert response.json() == {"detail": "not_in_trash", "ids": [str(live.id)]}
+    db.refresh(photo)
+    assert photo.deleted_at is not None
+
+
+def test_front_less_deleted_photo_cannot_be_restored(
+    editor: TestClient, db: Session, settings: Settings
+) -> None:
+    photo = trashed(db, settings.data_dir, YOUNG, front=False)
+    response = editor.post("/api/v1/trash/restore", json={"photo_ids": [str(photo.id)]})
+    assert response.status_code == 404
+
+
+def test_restore_discarded_side_pairs_it_again(
+    editor: TestClient, db: Session, make_user: Callable[..., User]
+) -> None:
+    session = seed(db, make_user("editor", username="anna"), ["a", "b", "c"])
+    assert editor.post("/api/v1/pairs/discard", json=act(db, "a")).status_code == 200
+    assert side(db, "a").discarded_at is not None
+    listed = editor.get("/api/v1/trash").json()
+    assert [s["session_id"] for s in listed["sides"]] == [str(session.id)]
+
+    response = editor.post("/api/v1/trash/restore", json={"side_ids": [str(side(db, "a").id)]})
+    assert response.status_code == 200
+    a, b, c = side(db, "a"), side(db, "b"), side(db, "c")
+    assert a.discarded_at is None and a.discarded_by is None
+    assert (a.kind, b.kind, c.kind) == ("front", "back", "back")
+    assert a.photo_id == b.photo_id is not None and c.photo_id is None
+    assert editor.get("/api/v1/trash").json()["sides"] == []
+
+
+def test_restore_in_a_closed_session_makes_a_photo(
+    editor: TestClient, db: Session, make_user: Callable[..., User]
+) -> None:
+    session = seed(db, make_user("editor", username="anna"), ["a", "b"], mode="fronts_only")
+    assert editor.post("/api/v1/pairs/discard", json=act(db, "a")).status_code == 200
+    db.refresh(session)
+    assert session.state == "closed"
+
+    editor.post("/api/v1/trash/restore", json={"side_ids": [str(side(db, "a").id)]})
+    a = side(db, "a")
+    photo = db.get_one(Photo, a.photo_id)
+    assert (a.kind, a.discarded_at) == ("front", None)
+    assert photo.visible and photo.deleted_at is None
+    assert db.scalar(select(AlbumPhoto.album_id).where(AlbumPhoto.photo_id == photo.id)) == (
+        session.album_id
+    )
+
+
+def test_restore_loose_side_makes_a_photo(
+    editor: TestClient, db: Session, settings: Settings
+) -> None:
+    row = discarded(db, settings.data_dir, YOUNG)
+    editor.post("/api/v1/trash/restore", json={"side_ids": [str(row.id)]})
+    db.refresh(row)
+    assert row.kind == "front" and row.photo_id is not None and row.discarded_at is None
+    assert db.get_one(Photo, row.photo_id).visible
+
+
+def test_delete_for_good_is_admin_only(
+    client: TestClient,
+    login_as: Callable[[str], TestClient],
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo = trashed(db, settings.data_dir, YOUNG)
+    row = discarded(db, settings.data_dir, YOUNG)
+    photo_id, row_id = photo.id, row.id
+    body = {"photo_ids": [str(photo_id)], "side_ids": [str(row_id)]}
+    login_as("editor")
+    assert client.post("/api/v1/trash/delete", json=body).status_code == 403
+    assert db.get(Photo, photo_id) is not None
+
+    login_as("admin")
+    monkeypatch.setattr(trash_routes, "utcnow", lambda: CLOCK)  # the files are younger than an hour
+    assert client.post("/api/v1/trash/delete", json=body).status_code == 200
+    db.expire_all()
+    assert db.get(Photo, photo_id) is None and db.get(PhotoSide, row_id) is None
+    assert not list((settings.data_dir / "originals").rglob("*.jpg"))
+    assert not list((settings.data_dir / "previews").rglob("*.webp"))
+
+
+def test_delete_for_good_refuses_what_is_not_trashed(
+    client: TestClient, login_as: Callable[[str], TestClient], db: Session, settings: Settings
+) -> None:
+    live = live_photo(db, settings)
+    login_as("admin")
+    response = client.post("/api/v1/trash/delete", json={"photo_ids": [str(live.id)]})
+    assert (response.status_code, response.json()["detail"]) == (409, "not_in_trash")
+    assert db.get(Photo, live.id) is not None
+
+
+def test_purge_removes_old_and_keeps_young(db: Session, settings: Settings) -> None:
+    old = trashed(db, settings.data_dir, OLD)
+    young = trashed(db, settings.data_dir, YOUNG)
+    old_side = discarded(db, settings.data_dir, OLD)
+    young_side = discarded(db, settings.data_dir, YOUNG)
+    bare = trashed(db, settings.data_dir, OLD, front=False)
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    db.expire_all()
+    assert db.get(Photo, old.id) is None and db.get(PhotoSide, old_side.id) is None
+    assert db.get(Photo, bare.id) is None
+    assert db.get(Photo, young.id) is not None and db.get(PhotoSide, young_side.id) is not None
+    # what stays: the young photo's front and back and the young discarded side
+    assert count(db, Photo) == 1 and count(db, PhotoSide) == 3 and count(db, SourceFile) == 3
+    assert len(list((settings.data_dir / "originals").rglob("*.jpg"))) == 3
+    assert len(list((settings.data_dir / "previews").rglob("*.webp"))) == 3
+
+
+def test_purge_removes_dependent_rows(db: Session, settings: Settings) -> None:
+    photo = trashed(db, settings.data_dir, OLD)
+    front = front_of(db, photo)
+    album = Album(name="a", cover_side_id=front.id)
+    tag = Tag(name="Beach", name_key="beach")
+    db.add_all([album, tag])
+    db.flush()
+    db.add_all(
+        [
+            AlbumPhoto(album_id=album.id, photo_id=photo.id, position=0),
+            PhotoTag(photo_id=photo.id, tag_id=tag.id),
+            ChangeLog(photo_id=photo.id, field="caption", old_value=None, new_value="x"),
+        ]
+    )
+    db.commit()
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    db.expire_all()
+    assert [count(db, m) for m in (Photo, PhotoSide, AlbumPhoto, PhotoTag, ChangeLog)] == [0] * 5
+    assert count(db, Tag) == 1
+    assert db.get_one(Album, album.id).cover_side_id is None
+
+
+def test_purge_keeps_an_original_that_is_shared(db: Session, settings: Settings) -> None:
+    shared = "ab" * 32
+    old = trashed(db, settings.data_dir, OLD, sha256=shared)
+    young = trashed(db, settings.data_dir, YOUNG, sha256=shared)
+    kept = settings.data_dir / original_relpath(shared, "jpg")
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    assert db.get(Photo, old.id) is None
+    assert kept.exists()
+    assert front_of(db, young).source_file_id is not None
+    # the discarded side shares its file with a live side of the same file too
+    other = db.scalars(select(SourceFile).where(SourceFile.sha256 == shared)).one()
+    row = make_side(other, page_index=1, discarded_at=OLD)
+    db.add(row)
+    db.commit()
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+    assert db.get(PhotoSide, row.id) is None
+    assert db.get(SourceFile, other.id) is not None and kept.exists()
+
+
+def test_purge_drops_queued_render_jobs_of_purged_sides(db: Session, settings: Settings) -> None:
+    old = trashed(db, settings.data_dir, OLD)
+    young = trashed(db, settings.data_dir, YOUNG)
+    for photo in (old, young):
+        enqueue(
+            db,
+            "previews.render",
+            {"side_id": str(front_of(db, photo).id), "edit_version": 0},
+            priority=Priority.PREVIEW,
+        )
+    db.commit()
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    payloads = [j.payload["side_id"] for j in db.scalars(select(Job))]
+    assert payloads == [str(front_of(db, young).id)]
+
+
+def test_purge_job_reschedules_itself_once(engine: Engine, settings: Settings, db: Session) -> None:
+    def next_runs() -> list[datetime]:
+        db.expire_all()
+        jobs = db.scalars(select(Job).where(Job.type == "trash.purge", Job.run_after > CLOCK))
+        return [j.run_after for j in jobs]
+
+    trash.run_purge(engine, settings.data_dir, CLOCK)
+    trash.run_purge(engine, settings.data_dir, CLOCK)
+    assert next_runs() == [CLOCK + timedelta(days=1)]
+
+    trash.schedule(db, CLOCK)  # a restart: one run now, and it finds the next one waiting
+    db.commit()
+    trash.run_purge(engine, settings.data_dir, CLOCK)
+    assert next_runs() == [CLOCK + timedelta(days=1)]
+
+
+def test_purge_job_runs_the_purge(engine: Engine, settings: Settings, db: Session) -> None:
+    old = trashed(db, settings.data_dir, OLD).id
+    trash.run_purge(engine, settings.data_dir, CLOCK)
+    db.expire_all()
+    assert db.get(Photo, old) is None
+
+
+def test_schedule_at_start_does_not_duplicate(db: Session) -> None:
+    for _ in range(2):
+        trash.schedule(db, CLOCK)
+        db.commit()
+    assert count(db, Job) == 1
+
+
+def test_worker_queues_the_purge_at_start(
+    settings: Settings, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(trash, "get_settings", lambda: settings)
+
+    def states() -> list[str]:
+        db.expire_all()
+        return sorted(db.scalars(select(Job.state).where(Job.type == "trash.purge")))
+
+    run_until(settings, lambda: states() == ["done", "queued"])

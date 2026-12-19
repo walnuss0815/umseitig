@@ -5,9 +5,12 @@ from typing import Any
 from uuid import UUID
 
 from PIL import Image
+from sqlalchemy.orm import Session
 
 from umseitig.config import get_settings
+from umseitig.db import make_engine
 from umseitig.jobs.registry import register
+from umseitig.models import PhotoSide
 from umseitig.storage.child import run_in_child
 from umseitig.storage.formats import open_side_image, to_srgb
 
@@ -83,10 +86,19 @@ def render_previews(
 @register("previews.render")
 def render_job(payload: dict[str, Any]) -> None:
     settings = get_settings()
+    side_id = UUID(payload["side_id"])
+    engine = make_engine(settings.database_url)
+    try:
+        with Session(engine) as db:
+            gone = db.get(PhotoSide, side_id) is None
+    finally:
+        engine.dispose()
+    if gone:  # purged while the job waited
+        return
     render_previews(
         settings.data_dir,
         payload["relpath"],
-        UUID(payload["side_id"]),
+        side_id,
         payload["edit_version"],
         max_pixels=settings.max_megapixels * 1_000_000,
         media_type=payload.get("media_type", "image/jpeg"),
