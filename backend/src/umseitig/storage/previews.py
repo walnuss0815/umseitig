@@ -2,19 +2,20 @@ import math
 import os
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import UUID
 
 from PIL import Image
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from umseitig.config import get_settings
 from umseitig.db import make_engine
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
-from umseitig.models import PhotoSide, SourceFile
+from umseitig.models import Job, PhotoSide, SourceFile
 from umseitig.storage.child import run_in_child
 from umseitig.storage.cleanup import delete_unreferenced_files
 from umseitig.storage.formats import open_side_image, to_srgb
@@ -138,9 +139,10 @@ def _render(
         _save(small, data_dir / paths[str(size)], format="WEBP", quality=80)
     _save(image, data_dir / paths["full"], format="JPEG", quality=90)
     versions = existing_versions(data_dir, side_id)
-    for old in sorted(versions):
-        if old < edit_version:  # a late render must not delete a newer version
-            for path in versions[old]:
+    newest = max(versions)  # a render that came late is itself the one that goes
+    for version, files in versions.items():
+        if version != newest:
+            for path in files:
                 path.unlink(missing_ok=True)
 
 
@@ -200,6 +202,16 @@ def enqueue_render(db: Session, side: PhotoSide) -> bool:
         dedupe_key=render_dedupe_key(side),
     )
     return True
+
+
+def drop_queued_renders(db: Session, side_ids: Collection[UUID]) -> None:
+    db.execute(
+        delete(Job).where(
+            Job.type == "previews.render",
+            Job.state == "queued",
+            Job.payload["side_id"].as_string().in_([str(s) for s in side_ids]),
+        )
+    )
 
 
 def rerender(db: Session, side: PhotoSide, *, crop_changed: bool = False) -> None:

@@ -193,11 +193,12 @@ def test_older_versions_are_deleted_after_a_render(scene: Scene) -> None:
     assert not any(scene.path(front, 1, k).exists() for k in ("400", "2048", "full"))
     assert all(scene.path(front, 2, k).is_file() for k in ("400", "2048", "full"))
     assert (scene.settings.data_dir / raw_relpath(front.id)).is_file()
-    # a late render of an older version never deletes a newer one, the next render clears it
+    # a late render of an older version never deletes a newer one, and removes its own output
     scene.render(front, 1)
-    assert scene.path(front, 1).is_file() and scene.path(front, 2).is_file()
+    assert not any(scene.path(front, 1, k).exists() for k in ("400", "2048", "full"))
+    assert all(scene.path(front, 2, k).is_file() for k in ("400", "2048", "full"))
     scene.render(front, 3)
-    assert not scene.path(front, 1).exists() and not scene.path(front, 2).exists()
+    assert not scene.path(front, 2).exists()
 
 
 def test_render_job_without_a_side_does_nothing(
@@ -637,19 +638,33 @@ def raw_job_states(scene: Scene, side: PhotoSide) -> list[str]:
     return [j.state for j in scene.db.scalars(select(Job).where(Job.type == "previews.render"))]
 
 
-@pytest.mark.parametrize("state", ["running", "done"])
-def test_raw_does_not_queue_again_after_a_job_of_any_state(
-    scene: Scene, login_as: Callable[[str], TestClient], state: str
+def test_raw_does_not_queue_again_while_a_job_runs(
+    scene: Scene, login_as: Callable[[str], TestClient]
 ) -> None:
     client = login_as("editor")
     _, front, _ = scene.photo()
     assert client.get(f"/api/v1/sides/{front.id}/raw").status_code == 404
     job = scene.db.scalars(select(Job)).one()
-    job.state = state
+    job.state = "running"
     scene.db.commit()
     response = client.get(f"/api/v1/sides/{front.id}/raw")
     assert (response.status_code, response.json()) == (404, {"detail": "preview_pending"})
-    assert raw_job_states(scene, front) == [state]
+    assert raw_job_states(scene, front) == ["running"]
+
+
+def test_raw_queues_again_when_a_done_job_left_no_raw_file(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    assert client.get(f"/api/v1/sides/{front.id}/raw").status_code == 404
+    job = scene.db.scalars(select(Job)).one()
+    job.state = "done"  # rendered before raw copies existed
+    scene.db.commit()
+    for _ in range(2):
+        response = client.get(f"/api/v1/sides/{front.id}/raw")
+        assert (response.status_code, response.json()) == (404, {"detail": "preview_pending"})
+    assert sorted(raw_job_states(scene, front)) == ["done", "queued"]
 
 
 def test_raw_reports_a_failed_render_without_queueing_it_again(

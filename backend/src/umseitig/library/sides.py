@@ -209,8 +209,9 @@ def side_raw(side_id: uuid.UUID, user: Editor, db: DbSession, request: Request) 
     side = _visible_side(db, user, side_id)
     found = read_file(request.app.state.settings.data_dir / raw_relpath(side.id))
     if found is None:
-        # a side from before raw copies existed: a render writes one, but only one is ever
-        # queued per edit version, so a failed render is not retried on every reload
+        # a side from before raw copies existed: a render writes one. A failed render is not
+        # retried on every reload; a done one that left no raw file (rendered before raw copies
+        # existed) is queued again
         latest = db.scalar(
             select(Job)
             .where(Job.dedupe_key == render_dedupe_key(side))
@@ -219,7 +220,7 @@ def side_raw(side_id: uuid.UUID, user: Editor, db: DbSession, request: Request) 
         )
         if latest is not None and latest.state == "failed":
             raise HTTPException(status_code=404, detail="preview_failed")
-        if latest is None:
+        if latest is None or latest.state == "done":
             try:
                 with db.begin_nested():
                     stored = enqueue_render(db, side)
