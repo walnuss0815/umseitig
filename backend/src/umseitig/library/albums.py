@@ -5,25 +5,17 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
-from umseitig.db import DbSession
+from umseitig.db import DbSession, lock_rows
 from umseitig.imports.schemas import AlbumName
 from umseitig.library.dates import parse_date, period_of
 from umseitig.library.history import join_album, leave_album, log_change
-from umseitig.models import (
-    Album,
-    AlbumPhoto,
-    ImportSession,
-    Job,
-    Photo,
-    PhotoSide,
-    SourceFile,
-    User,
-)
-from umseitig.storage.cleanup import delete_unreferenced_files
+from umseitig.models import Album, AlbumPhoto, ImportSession, Photo, PhotoSide, User
+from umseitig.storage.cleanup import delete_unreferenced_files, delete_unused_source_files
+from umseitig.storage.previews import drop_queued_renders
 
 router = APIRouter(prefix="/api/v1/albums")
 
@@ -308,21 +300,9 @@ def _may_cover(db: Session, album: Album, side_id: uuid.UUID) -> bool:
     return db.scalar(front_in_album) is not None
 
 
-def _lock_photos(db: Session, *where: ColumnElement[bool]) -> list[Photo]:
-    return list(
-        db.scalars(
-            select(Photo)
-            .where(*where)
-            .order_by(Photo.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    )
-
-
 def _lock_shown(db: Session, photo_ids: list[uuid.UUID]) -> list[Photo]:
     ids = set(photo_ids)
-    photos = _lock_photos(db, Photo.id.in_(ids), *SHOWN)
+    photos = [p for p in lock_rows(db, Photo, ids) if p.visible and p.deleted_at is None]
     if len(photos) != len(ids):
         raise HTTPException(status_code=404, detail="not_found")
     return photos
@@ -359,8 +339,8 @@ def _record(
 @router.delete("/{album_id}", status_code=204)
 def delete_album(album_id: uuid.UUID, user: Editor, db: DbSession, request: Request) -> None:
     album = _lock_album(db, album_id)
-    members = select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album.id)
-    photos = _lock_photos(db, Photo.id.in_(members))
+    members = db.scalars(select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album.id))
+    photos = lock_rows(db, Photo, members)
     _record(db, user, photos, _memberships(db, photos), album.id, adding=False)
     envelope = db.get(PhotoSide, album.envelope_side_id) if album.envelope_side_id else None
     for clear in (
@@ -375,25 +355,10 @@ def delete_album(album_id: uuid.UUID, user: Editor, db: DbSession, request: Requ
     side_ids: set[uuid.UUID] = set()
     if envelope is not None:
         side_ids.add(envelope.id)
-        source = db.get_one(SourceFile, envelope.source_file_id)
-        db.execute(
-            delete(Job).where(
-                Job.type == "previews.render",
-                Job.state == "queued",
-                Job.dedupe_key.like(f"preview:{envelope.id}:%"),
-            )
-        )
+        drop_queued_renders(db, side_ids)
         db.delete(envelope)
         db.flush()
-        unused = (
-            db.scalar(select(PhotoSide.id).where(PhotoSide.source_file_id == source.id)) is None
-        )
-        # a folder file not yet removed from the folder would be imported again without its row
-        watched = source.channel == "folder" and source.source_removed_at is None
-        if unused and not watched:
-            if source.sha256:
-                sha256s.add(source.sha256)
-            db.delete(source)
+        sha256s = delete_unused_source_files(db, [envelope.source_file_id])
     db.commit()
     delete_unreferenced_files(db, request.app.state.settings.data_dir, sha256s, side_ids)
 

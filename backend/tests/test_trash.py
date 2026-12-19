@@ -153,14 +153,39 @@ def test_restore_is_all_or_nothing(editor: TestClient, db: Session, settings: Se
         "/api/v1/trash/restore", json={"photo_ids": [str(photo.id), str(unknown)]}
     )
     assert response.status_code == 404
-    assert response.json() == {"detail": "not_found", "ids": [str(unknown)]}
+    assert response.json() == {"detail": "not_found", "photo_ids": [str(unknown)], "side_ids": []}
     response = editor.post(
         "/api/v1/trash/restore", json={"photo_ids": [str(photo.id), str(live.id)]}
     )
     assert response.status_code == 409
-    assert response.json() == {"detail": "not_in_trash", "ids": [str(live.id)]}
+    assert response.json() == {
+        "detail": "not_in_trash",
+        "photo_ids": [str(live.id)],
+        "side_ids": [],
+    }
     db.refresh(photo)
     assert photo.deleted_at is not None
+
+
+def test_restore_names_refused_sides_as_side_ids(
+    editor: TestClient, db: Session, settings: Settings
+) -> None:
+    gone = discarded(db, settings.data_dir, YOUNG)
+    live = discarded(db, settings.data_dir, YOUNG)
+    live.discarded_at = None
+    db.commit()
+    unknown = uuid.uuid4()
+
+    response = editor.post("/api/v1/trash/restore", json={"side_ids": [str(gone.id), str(unknown)]})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "not_found", "photo_ids": [], "side_ids": [str(unknown)]}
+    response = editor.post("/api/v1/trash/restore", json={"side_ids": [str(gone.id), str(live.id)]})
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "not_in_trash",
+        "photo_ids": [],
+        "side_ids": [str(live.id)],
+    }
 
 
 def test_front_less_deleted_photo_cannot_be_restored(
@@ -315,6 +340,24 @@ def test_purge_keeps_an_original_that_is_shared(db: Session, settings: Settings)
     trash.purge_expired(db, settings.data_dir, CLOCK)
     assert db.get(PhotoSide, row.id) is None
     assert db.get(SourceFile, other.id) is not None and kept.exists()
+
+
+@pytest.mark.parametrize(("removed", "kept"), [(None, True), (OLD, False)])
+def test_purge_keeps_a_folder_file_the_watcher_still_sees(
+    db: Session, settings: Settings, removed: datetime | None, kept: bool
+) -> None:
+    row = discarded(db, settings.data_dir, OLD)
+    source = db.get_one(SourceFile, row.source_file_id)
+    source.channel, source.source_removed_at = "folder", removed
+    db.commit()
+    source_id, row_id = source.id, row.id
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    db.expire_all()
+    assert db.get(PhotoSide, row_id) is None
+    assert (db.get(SourceFile, source_id) is not None) is kept
+    assert len(list((settings.data_dir / "originals").rglob("*.jpg"))) == int(kept)
 
 
 def test_purge_drops_queued_render_jobs_of_purged_sides(db: Session, settings: Settings) -> None:

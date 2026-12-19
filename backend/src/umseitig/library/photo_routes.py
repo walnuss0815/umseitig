@@ -17,6 +17,7 @@ from umseitig.library.schemas import (
     PhotoPatch,
     UndoIn,
 )
+from umseitig.library.sides import REVALIDATE
 from umseitig.models import User
 from umseitig.storage.previews import candidates, open_file
 
@@ -24,7 +25,6 @@ router = APIRouter(prefix="/api/v1")
 
 Viewer = Annotated[User, Depends(require_role(Role.viewer))]
 Editor = Annotated[User, Depends(require_role(Role.editor))]
-REVALIDATE = "private, no-cache"
 
 
 def _chunks(file: BinaryIO) -> Iterator[bytes]:

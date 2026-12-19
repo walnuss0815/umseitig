@@ -1,14 +1,35 @@
 import re
 import time
+from collections.abc import Collection
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, delete, not_, select
 from sqlalchemy.orm import Session
 
 from umseitig.models import PhotoSide, SourceFile
 
 RECENT_SECONDS = 3600
+
+
+def delete_unused_source_files(db: Session, file_ids: Collection[UUID]) -> set[str]:
+    """Deletes the source file rows no side uses any more; returns their sha256s.
+
+    A folder file the watcher still sees stays: without its row it would be imported again.
+    """
+    used = select(PhotoSide.source_file_id).where(PhotoSide.source_file_id.in_(file_ids))
+    watched = and_(SourceFile.channel == "folder", SourceFile.source_removed_at.is_(None))
+    unused = db.execute(
+        select(SourceFile.id, SourceFile.sha256).where(
+            SourceFile.id.in_(file_ids), SourceFile.id.not_in(used), not_(watched)
+        )
+    ).all()
+    db.execute(
+        delete(SourceFile)
+        .where(SourceFile.id.in_([row.id for row in unused]))
+        .execution_options(synchronize_session=False)
+    )
+    return {row.sha256 for row in unused if row.sha256}
 
 
 def delete_unreferenced_files(

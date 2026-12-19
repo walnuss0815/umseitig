@@ -28,21 +28,25 @@ from umseitig.models import (
     AlbumPhoto,
     ImportLoad,
     ImportSession,
-    Job,
     Photo,
     PhotoSide,
     SourceFile,
 )
 from umseitig.models import now as utcnow
-from umseitig.storage.cleanup import delete_unreferenced_files, sweep_orphan_originals
+from umseitig.storage.cleanup import (
+    delete_unreferenced_files,
+    delete_unused_source_files,
+    sweep_orphan_originals,
+)
+from umseitig.storage.previews import drop_queued_renders
 
 log = logging.getLogger(__name__)
 
 RETENTION = timedelta(days=30)
 BATCH = 500
 
-# status, code, ids
-Problem = tuple[int, str, list[UUID]]
+# status, code, photo_ids, side_ids
+Problem = tuple[int, str, list[UUID], list[UUID]]
 
 
 def days_left(at: datetime, now: datetime) -> int:
@@ -62,15 +66,18 @@ def _locked(
             )
         )
     )
-    missing = [i for i in photo_ids if i not in with_front] + [
-        i for i in side_ids if i not in sides
-    ]
-    if missing:
-        return [], [], (404, "not_found", missing)
-    live = [i for i in photo_ids if photos[i].deleted_at is None]
-    live += [i for i in side_ids if sides[i].discarded_at is None]
-    if live:
-        return [], [], (409, "not_in_trash", live)
+    missing = (
+        [i for i in photo_ids if i not in with_front],
+        [i for i in side_ids if i not in sides],
+    )
+    if any(missing):
+        return [], [], (404, "not_found", *missing)
+    live = (
+        [i for i in photo_ids if photos[i].deleted_at is None],
+        [i for i in side_ids if sides[i].discarded_at is None],
+    )
+    if any(live):
+        return [], [], (409, "not_in_trash", *live)
     return list(photos.values()), list(sides.values()), None
 
 
@@ -201,29 +208,15 @@ def purge(
     sides = {s.id for s in lock_rows(db, PhotoSide, side_ids) if due(s.discarded_at)}
     sides |= set(db.scalars(select(PhotoSide.id).where(PhotoSide.photo_id.in_(photos))))
     file_ids = set(db.scalars(select(PhotoSide.source_file_id).where(PhotoSide.id.in_(sides))))
-    sha256s = {
-        h
-        for h in db.scalars(select(SourceFile.sha256).where(SourceFile.id.in_(file_ids)))
-        if h is not None
-    }
     db.execute(
         update(Album)
         .where(Album.cover_side_id.in_(sides))
         .values(cover_side_id=None, version=Album.version + 1)
     )
-    db.execute(
-        delete(Job).where(
-            Job.type == "previews.render",
-            Job.state == "queued",
-            Job.payload["side_id"].as_string().in_([str(s) for s in sides]),
-        )
-    )
+    drop_queued_renders(db, sides)
     db.execute(delete(PhotoSide).where(PhotoSide.id.in_(sides)))
     delete_photos(db, photos)
-    still_used = select(PhotoSide.source_file_id).where(PhotoSide.source_file_id.in_(file_ids))
-    db.execute(
-        delete(SourceFile).where(SourceFile.id.in_(file_ids), SourceFile.id.not_in(still_used))
-    )
+    sha256s = delete_unused_source_files(db, file_ids)
     db.commit()
     delete_unreferenced_files(db, data_dir, sha256s, sides, now=now.timestamp())
     return None

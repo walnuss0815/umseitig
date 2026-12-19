@@ -96,8 +96,13 @@ def list_trash(_: Editor, db: DbSession) -> TrashOut:
 
 
 def _refusal(problem: trash.Problem) -> JSONResponse:
-    status, code, ids = problem
-    return JSONResponse(status_code=status, content={"detail": code, "ids": [str(i) for i in ids]})
+    status, code, photo_ids, side_ids = problem
+    content = {
+        "detail": code,
+        "photo_ids": [str(i) for i in photo_ids],
+        "side_ids": [str(i) for i in side_ids],
+    }
+    return JSONResponse(status_code=status, content=content)
 
 
 @router.post("/restore", response_model=TrashDone)
