@@ -75,6 +75,10 @@ Umseitig can sign users in through any OpenID Connect provider (authorization co
 
 - Roles come from the groups claim (default `groups`, which the default scopes ask for): `UMSEITIG_OIDC_ADMIN_GROUPS` beats `UMSEITIG_OIDC_EDITOR_GROUPS` beats `UMSEITIG_OIDC_VIEWER_GROUPS`. The role is recomputed at every sign-in. Without viewer groups everyone who signs in is a viewer; with them, a user in none of the groups is refused. If the ID token has no groups, the provider's userinfo endpoint is asked.
 - A user is identified by the provider and its subject, never by name or email: an OIDC user is not linked to a local password user, and gets a username derived from `preferred_username` or the email (with a short suffix if it is taken).
+- Roles are recomputed at every sign-in from the groups, so a role changed in the user list is overwritten at the user's next sign-in. With no group lists configured at all, everyone is a viewer and that includes users whose role you raised by hand.
+- Email addresses are shown but never used to find or link a user, and Umseitig sends no mail.
+- Many providers do not send groups by default. Keycloak needs a groups mapper on the client (added to the ID token) and Microsoft Entra ID needs the groups claim enabled in the token configuration; Entra sends group object IDs, so list those as the group names. Change the requested scopes with `UMSEITIG_OIDC_SCOPES` if the provider rejects `groups` (for example `openid profile email`), and the claim name with `UMSEITIG_OIDC_GROUPS_CLAIM`.
+- The authorization code appears in the access log of the callback request (`/api/v1/auth/oidc/callback?code=…`). It is single-use and useless without the browser's state cookie, but keep such logs private.
 - On an empty database the first sign-in must be an admin; it creates the first user, so the setup page is not needed.
 - The last active admin keeps the admin role even if their groups no longer grant it (a warning is logged), so a provider change cannot lock everyone out.
 - Sign-in with OIDC ends with the normal Umseitig session; signing out only ends that session, not the one at the provider.
