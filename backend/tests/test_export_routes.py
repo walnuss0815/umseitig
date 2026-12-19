@@ -1,4 +1,5 @@
 import datetime as dt
+import logging
 import threading
 import time
 import uuid
@@ -12,9 +13,11 @@ from sqlalchemy.orm import Session
 
 from tests.exporthelpers import make_image, read_tags, seed_photo
 from umseitig.config import Settings
-from umseitig.export import routes
+from umseitig.export import render, routes
 from umseitig.export.build import BuiltFile, ExportPlan
+from umseitig.export.template import DEFAULT_TEMPLATE
 from umseitig.models import Photo
+from umseitig.storage.child import DecodeTimeout
 
 LATER = dt.datetime(2026, 5, 1, tzinfo=dt.UTC)
 
@@ -119,6 +122,42 @@ def test_download_reports_a_missing_original(
     response = api.get(f"/api/v1/photos/{photo.id}/export")
     assert response.status_code == 409
     assert response.json() == {"detail": "source_missing"}
+    assert tmp_files(settings) == []
+    assert_builds_free()
+
+
+def test_every_failed_build_is_logged(
+    api: TestClient,
+    db: Session,
+    settings: Settings,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    photo = seed_photo(db, settings, make_image(tmp_path / "a.jpg"))
+    url = f"/api/v1/photos/{photo.id}/export"
+    settings.exiftool = "no-such-exiftool-binary"
+    with caplog.at_level(logging.WARNING, logger=routes.__name__):
+        assert api.get(url).status_code == 500
+    assert f"export {photo.id} failed: exiftool_missing" in caplog.text
+
+
+def test_a_decode_timeout_asks_to_retry(
+    api: TestClient,
+    db: Session,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo = seed_photo(db, settings, make_image(tmp_path / "a.jpg"), rotation=90)
+
+    def timeout(*_: Any, **__: Any) -> None:
+        raise DecodeTimeout("decoding timed out")
+
+    monkeypatch.setattr(render, "run_in_child", timeout)
+    response = api.get(f"/api/v1/photos/{photo.id}/export")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "render_timeout"}
+    assert response.headers["retry-after"] == "5"
     assert tmp_files(settings) == []
     assert_builds_free()
 
@@ -337,5 +376,5 @@ def test_default_template_is_used_when_the_photo_has_everything(
         date_precision="year",
         caption="c",
     )
-    response = preview(login_as("admin"), template=routes.TEMPLATE, photo_id=str(photo.id))
+    response = preview(login_as("admin"), template=DEFAULT_TEMPLATE, photo_id=str(photo.id))
     assert response.json() == {"description": "c\nDatum: 1974 (nur Jahr)"}

@@ -1,6 +1,4 @@
-import re
 import uuid
-from collections.abc import Mapping
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
@@ -11,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
+from umseitig.export.template import DEFAULT_TEMPLATE, PLACEHOLDER, PLACEHOLDERS
 from umseitig.library.photos import refuse
 from umseitig.models import AppSetting, User, now
 
@@ -21,19 +20,11 @@ Language = Literal["de", "en"]
 
 LANGUAGE_KEY = "content_language"
 TEMPLATE_KEY = "export.template"
-PLACEHOLDERS = ("own_description", "back_text", "names", "caption", "date_note")
-DEFAULT_TEMPLATE = "\n".join(f"{{{name}}}" for name in PLACEHOLDERS)
 MAX_TEMPLATE = 2000
-PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
 
 def unknown_placeholders(template: str) -> list[str]:
     return sorted(set(PLACEHOLDER.findall(template)) - set(PLACEHOLDERS))
-
-
-def render_template(template: str, values: Mapping[str, str]) -> str:
-    """Replaces whole `{name}` placeholders; anything else, lone braces included, stays as is."""
-    return PLACEHOLDER.sub(lambda m: values.get(m[1], m[0]), template)
 
 
 def _get(db: Session, key: str, default: str) -> str:

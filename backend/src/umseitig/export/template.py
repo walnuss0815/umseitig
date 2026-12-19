@@ -1,11 +1,12 @@
 import re
+from collections.abc import Mapping
 
 from umseitig.models import Photo
 
 PLACEHOLDERS = ("own_description", "back_text", "names", "caption", "date_note")
 DEFAULT_TEMPLATE = "\n".join(f"{{{name}}}" for name in PLACEHOLDERS)
 
-_FIELD = re.compile(r"\{([^{}]*)\}")
+PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
 MONTHS = {
     "en": "January February March April May June July August September October November December",
@@ -46,14 +47,14 @@ class UnknownPlaceholder(ValueError):
 
 
 def check_template(template: str) -> None:
-    for name in _FIELD.findall(template):
+    for name in PLACEHOLDER.findall(template):
         if name not in PLACEHOLDERS:
             raise UnknownPlaceholder(name)
 
 
-def render_template(text: str, values: dict[str, str]) -> str:
+def render_template(text: str, values: Mapping[str, str]) -> str:
     """Replaces the known placeholders; lone braces and unknown names stay as they are."""
-    return _FIELD.sub(lambda m: values.get(m[1], m[0]), text)
+    return PLACEHOLDER.sub(lambda m: values.get(m[1], m[0]), text)
 
 
 def _names(photo: Photo) -> str:

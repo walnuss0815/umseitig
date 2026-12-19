@@ -6,15 +6,13 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from umseitig.export.settings import (
-    DEFAULT_TEMPLATE,
-    PLACEHOLDERS,
     get_content_language,
     get_template,
-    render_template,
     set_content_language,
     set_template,
     unknown_placeholders,
 )
+from umseitig.export.template import DEFAULT_TEMPLATE, PLACEHOLDERS, render_template
 from umseitig.models import AppSetting
 
 URL = "/api/v1/settings/export"

@@ -15,7 +15,7 @@ from umseitig.export.render import render_final
 from umseitig.export.template import render_description
 from umseitig.library.history import side_of
 from umseitig.models import Photo, SourceFile
-from umseitig.storage.child import UnreadableFile
+from umseitig.storage.child import DecodeTimeout, UnreadableFile
 
 
 @dataclass(frozen=True)
@@ -111,6 +111,8 @@ def build_planned(settings: Settings, plan: ExportPlan) -> BuiltFile:
                 max_pixels=settings.max_megapixels * 1_000_000,
                 timeout=settings.decode_timeout_seconds,
             )
+        except DecodeTimeout as error:
+            raise ExportError("render_timeout", str(error)) from error
         except (RuntimeError, UnreadableFile, Image.DecompressionBombError, OSError) as error:
             raise ExportError("render_failed", str(error)) from error
         write_metadata(
