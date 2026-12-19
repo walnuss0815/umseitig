@@ -1,6 +1,6 @@
 import hashlib
 from pathlib import Path
-from uuid import uuid7
+from uuid import UUID, uuid7
 
 import pytest
 from PIL import Image
@@ -13,6 +13,7 @@ from tests.test_import_models import make_side, make_source
 from tests.test_queue import load, run_until
 from umseitig.config import Settings
 from umseitig.jobs.queue import Priority, enqueue
+from umseitig.models import PhotoSide
 from umseitig.storage import child, formats, previews
 from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths, render_previews
@@ -155,6 +156,34 @@ def test_preview_job_skips_a_purged_side(
     side_id = uuid7()
     previews.render_job({"relpath": stored.relpath, "side_id": str(side_id), "edit_version": 0})
     assert not (settings.data_dir / "previews").exists()
+
+
+def test_preview_job_leaves_nothing_when_the_side_is_purged_meanwhile(
+    settings: Settings,
+    engine: Engine,
+    db: Session,
+    test_photos: dict[str, list[Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(previews, "get_settings", lambda: settings)
+    stored = store_original(settings.data_dir, test_photos["front"][0], max_bytes=MAX)
+    side = make_side(make_source(db))
+    db.add(side)
+    db.commit()
+    side_id = side.id
+
+    def render_and_purge(
+        data_dir: Path, relpath: str, side_id: UUID, version: int, **_: object
+    ) -> None:
+        for path in preview_relpaths(side_id, version).values():
+            (data_dir / path).parent.mkdir(parents=True, exist_ok=True)
+            (data_dir / path).write_bytes(b"x")
+        db.delete(db.get_one(PhotoSide, side_id))
+        db.commit()
+
+    monkeypatch.setattr(previews, "render_previews", render_and_purge)
+    previews.render_job({"relpath": stored.relpath, "side_id": str(side_id), "edit_version": 0})
+    assert not list((settings.data_dir / "previews").rglob("*-0-*"))
 
 
 @pytest.mark.parametrize(

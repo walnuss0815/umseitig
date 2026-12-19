@@ -12,6 +12,7 @@ from umseitig.db import make_engine
 from umseitig.jobs.registry import register
 from umseitig.models import PhotoSide
 from umseitig.storage.child import run_in_child
+from umseitig.storage.cleanup import delete_unreferenced_files
 from umseitig.storage.formats import open_side_image, to_srgb
 
 SIZES = (400, 2048)
@@ -90,18 +91,19 @@ def render_job(payload: dict[str, Any]) -> None:
     engine = make_engine(settings.database_url)
     try:
         with Session(engine) as db:
-            gone = db.get(PhotoSide, side_id) is None
+            if db.get(PhotoSide, side_id) is None:  # purged while the job waited
+                return
+        render_previews(
+            settings.data_dir,
+            payload["relpath"],
+            side_id,
+            payload["edit_version"],
+            max_pixels=settings.max_megapixels * 1_000_000,
+            media_type=payload.get("media_type", "image/jpeg"),
+            page_index=payload.get("page_index", 0),
+            timeout=settings.decode_timeout_seconds,
+        )
+        with Session(engine) as db:  # a purge during the render must not leave its output behind
+            delete_unreferenced_files(db, settings.data_dir, set(), {side_id})
     finally:
         engine.dispose()
-    if gone:  # purged while the job waited
-        return
-    render_previews(
-        settings.data_dir,
-        payload["relpath"],
-        side_id,
-        payload["edit_version"],
-        max_pixels=settings.max_megapixels * 1_000_000,
-        media_type=payload.get("media_type", "image/jpeg"),
-        page_index=payload.get("page_index", 0),
-        timeout=settings.decode_timeout_seconds,
-    )

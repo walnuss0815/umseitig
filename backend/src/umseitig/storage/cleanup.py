@@ -27,8 +27,9 @@ def delete_unreferenced_files(
     still_used = set(db.scalars(select(SourceFile.sha256).where(SourceFile.sha256.in_(sha256s))))
     for sha256 in sha256s - still_used:
         for path in (data_dir / "originals" / sha256[:2] / sha256[2:4]).glob(f"{sha256}.*"):
-            # shortcut: a racing import within the hour leaks the file until the next purge;
-            # store_original chmods an existing file, which refreshes its ctime
+            # shortcut: an unused file younger than an hour stays, so a racing import cannot lose
+            # it (store_original chmods an existing file, which refreshes its ctime); the daily
+            # sweep_orphan_originals removes it once it is older
             if path.stat().st_ctime < cutoff:
                 path.unlink(missing_ok=True)
     existing = set(db.scalars(select(PhotoSide.id).where(PhotoSide.id.in_(side_ids))))
@@ -37,3 +38,14 @@ def delete_unreferenced_files(
             f"{side_id}-*"
         ):
             path.unlink(missing_ok=True)
+
+
+def sweep_orphan_originals(db: Session, data_dir: Path, *, now: float | None = None) -> None:
+    """Deletes stored originals that no source_file row names, once they are older than an hour."""
+    cutoff = (time.time() if now is None else now) - RECENT_SECONDS
+    known = set(db.scalars(select(SourceFile.sha256).where(SourceFile.sha256.is_not(None))))
+    for path in (data_dir / "originals").glob("??/??/*"):
+        sha256 = path.name.partition(".")[0]
+        if re.fullmatch(r"[0-9a-f]{64}", sha256) and sha256 not in known:
+            if path.stat().st_ctime < cutoff:
+                path.unlink(missing_ok=True)
