@@ -1,10 +1,14 @@
 import base64
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from umseitig.config import Settings
+
+
+class SecretUnreadable(Exception):
+    """The stored secret does not decrypt: the secret key changed or the data is damaged."""
 
 
 def _fernet(settings: Settings) -> Fernet:
@@ -19,4 +23,7 @@ def encrypt(settings: Settings, plaintext: str) -> bytes:
 
 
 def decrypt(settings: Settings, token: bytes) -> str:
-    return _fernet(settings).decrypt(token).decode()
+    try:
+        return _fernet(settings).decrypt(token).decode()
+    except InvalidToken:
+        raise SecretUnreadable from None

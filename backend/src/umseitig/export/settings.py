@@ -1,15 +1,18 @@
 import re
 import uuid
+from collections.abc import Mapping
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
 from umseitig.library.photos import refuse
-from umseitig.models import AppSetting, User
+from umseitig.models import AppSetting, User, now
 
 router = APIRouter(prefix="/api/v1/settings/export")
 
@@ -21,24 +24,35 @@ TEMPLATE_KEY = "export.template"
 PLACEHOLDERS = ("own_description", "back_text", "names", "caption", "date_note")
 DEFAULT_TEMPLATE = "\n".join(f"{{{name}}}" for name in PLACEHOLDERS)
 MAX_TEMPLATE = 2000
+PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
 
 def unknown_placeholders(template: str) -> list[str]:
-    found = set(re.findall(r"\{([^{}]*)\}", template))
-    return sorted(found - set(PLACEHOLDERS))
+    return sorted(set(PLACEHOLDER.findall(template)) - set(PLACEHOLDERS))
+
+
+def render_template(template: str, values: Mapping[str, str]) -> str:
+    """Replaces whole `{name}` placeholders; anything else, lone braces included, stays as is."""
+    return PLACEHOLDER.sub(lambda m: values.get(m[1], m[0]), template)
 
 
 def _get(db: Session, key: str, default: str) -> str:
-    row = db.get(AppSetting, key)
+    row = db.get(AppSetting, key, populate_existing=True)
     return default if row is None else str(row.value)
 
 
 def _set(db: Session, key: str, value: str, user_id: uuid.UUID | None) -> None:
-    row = db.get(AppSetting, key)
-    if row is None:
-        db.add(AppSetting(key=key, value=value, updated_by=user_id))
-    else:
-        row.value, row.updated_by = value, user_id
+    # an upsert: two first saves at once must not fail on the primary key
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
+    stamp = now()
+    db.execute(
+        insert(AppSetting)
+        .values(key=key, value=value, updated_by=user_id, created_at=stamp, updated_at=stamp)
+        .on_conflict_do_update(
+            index_elements=["key"],
+            set_={"value": value, "updated_by": user_id, "updated_at": stamp},
+        )
+    )
 
 
 def get_content_language(db: Session) -> Language:
@@ -63,6 +77,8 @@ class ExportSettings(BaseModel):
 
 
 class ExportSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     content_language: Language | None = None
     template: str | None = Field(None, max_length=MAX_TEMPLATE)
 
