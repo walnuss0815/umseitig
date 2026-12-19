@@ -47,7 +47,8 @@
 			<OptionSelect label={m.field_role()} options={roleOptions()} bind:value={role} />
 			<div class="flex items-center gap-2">
 				<Switch id="user-disabled" bind:checked={disabled} />
-				<Label for="user-disabled">{m.field_disabled()}</Label>
+				<!-- the whole row is tappable: 44 px high on phones -->
+				<Label for="user-disabled" class="min-h-11 flex-1">{m.field_disabled()}</Label>
 			</div>
 			{#if error}
 				<p role="alert" class="text-sm text-destructive">{error}</p>

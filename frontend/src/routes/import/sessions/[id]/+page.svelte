@@ -141,7 +141,7 @@
 		}
 
 		function onVisibility() {
-			if (document.visibilityState === 'visible') void poll();
+			if (document.visibilityState === 'visible' && !closed) void poll();
 			else clearTimeout(timer);
 		}
 

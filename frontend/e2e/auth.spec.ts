@@ -139,7 +139,7 @@ test('language switch', async () => {
 // Everything a finger taps: buttons, fields, selects and menu entries.
 async function expectTouchTargets(p: Page, where: string) {
 	const targets = p.locator(
-		'button:visible, a[data-slot=button]:visible, [data-slot=input]:visible, [role^=menuitem]:visible'
+		'button:not([role=switch]):visible, a[data-slot=button]:visible, [data-slot=input]:visible, [role^=menuitem]:visible'
 	);
 	expect(await targets.count(), where).toBeGreaterThan(0);
 	for (const target of await targets.all()) {
@@ -170,6 +170,16 @@ test('phone layout', async () => {
 	const close = page.getByRole('dialog').getByRole('button', { name: m.close, exact: true });
 	await expect(close).toBeVisible();
 	await expectTouchTargets(page, 'dialog');
+	await page.keyboard.press('Escape');
+
+	// the switch itself is small; its label is the 44 px target
+	await page.getByRole('button', { name: `${m.users_edit}: admin` }).click();
+	const label = page.getByRole('dialog').getByText(m.field_disabled, { exact: true });
+	await expect(label).toBeVisible();
+	await expectTouchTargets(page, 'edit dialog');
+	const box = await label.boundingBox();
+	expect(box?.height).toBeGreaterThanOrEqual(44);
+	expect(box?.width).toBeGreaterThanOrEqual(44);
 	await page.keyboard.press('Escape');
 });
 

@@ -1311,6 +1311,15 @@ test('a session that does not exist is not polled again', async () => {
 	await expect(page.getByRole('alert').filter({ hasText: m.error_not_found })).toBeVisible();
 	await page.waitForTimeout(2600); // longer than a poll interval
 	expect(requests).toBe(1);
+	// coming back to the tab does not poll either
+	await page.evaluate(() => {
+		for (const state of ['hidden', 'visible']) {
+			Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+			document.dispatchEvent(new Event('visibilitychange'));
+		}
+	});
+	await page.waitForTimeout(500);
+	expect(requests).toBe(1);
 	await page.unroute(/\/api\/v1\/sessions\/[0-9a-f-]+$/);
 });
 

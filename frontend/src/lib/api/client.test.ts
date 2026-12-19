@@ -52,3 +52,12 @@ test('a wrong password or the session check is not a lost login', async () => {
 
 	expect(assign).not.toHaveBeenCalled();
 });
+
+test('a lost login on /users/me is only expected for the session check', async () => {
+	const { assign } = stubFetch(401, { detail: 'not_authenticated' }, '/settings');
+
+	const { api } = await import('./client');
+	await api.PATCH('/users/me', { body: { display_name: 'A' } });
+
+	expect(assign).toHaveBeenCalledWith('/login?next=%2Fsettings');
+});

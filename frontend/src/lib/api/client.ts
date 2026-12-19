@@ -9,10 +9,17 @@ export const api = createClient<paths>({
 
 // A login lost in another tab or by an admin: go to the login page and come back afterwards.
 // The login itself and the session check in the root layout answer 401 on purpose.
+const expected401 = ({ method, url }: Request) => {
+	const path = new URL(url).pathname;
+	return (
+		(method === 'POST' && path.endsWith('/auth/login')) ||
+		(method === 'GET' && path.endsWith('/users/me'))
+	);
+};
+
 api.use({
 	onResponse({ request, response }) {
-		const path = new URL(request.url).pathname;
-		if (response.status === 401 && !/\/(auth\/login|users\/me)$/.test(path)) {
+		if (response.status === 401 && !expected401(request)) {
 			location.assign(`/login?next=${encodeURIComponent(location.pathname)}`);
 		}
 	}
