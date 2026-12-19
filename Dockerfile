@@ -17,20 +17,23 @@ RUN uv sync --locked --no-dev --no-editable --no-install-project
 COPY backend/src ./src
 RUN uv sync --locked --no-dev --no-editable
 
-# Place database: a release asset of the "Places" workflow. Build with
+# Place database: a release asset of the "Places" workflow. The defaults below pin the asset the
+# image ships with; CI image builds pass no build arguments and rely on them. After each places
+# release, set both to the new asset URL and its sha256 (the release has a .sha256 file).
+# Both empty (no release yet): /app/data stays empty and the app runs without places, lookups find
+# nothing. Setting only one of the two fails the build. Override with
 #   --build-arg PLACES_URL=<asset url> --build-arg PLACES_SHA256=<its sha256>
-# Without them (no release yet) /app/data stays empty and the app runs without places: lookups
-# find nothing. Setting only one of the two fails the build.
-FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS places
+FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS places
 ARG PLACES_URL=
 ARG PLACES_SHA256=
 RUN mkdir /out && python - <<'EOF'
-import hashlib, os, urllib.request
+import hashlib, os, sys, urllib.request
 url, want = os.environ["PLACES_URL"], os.environ["PLACES_SHA256"]
 if url or want:
     data = urllib.request.urlopen(url, timeout=120).read()
     got = hashlib.sha256(data).hexdigest()
-    assert got == want, f"places sha256 {got} != {want}"
+    if got != want:
+        sys.exit(f"places sha256 {got} != {want}")
     open("/out/places.sqlite", "wb").write(data)
 EOF
 

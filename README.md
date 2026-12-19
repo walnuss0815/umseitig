@@ -120,7 +120,7 @@ Place lookup (including historical names such as Breslau for Wrocław) reads a S
 docker build --build-arg PLACES_URL=<asset url> --build-arg PLACES_SHA256=<sha256> .
 ```
 
-Without both arguments, which is the case until the first release exists, the image has no place database and lookups simply find nothing. To use your own file, mount it and point `UMSEITIG_PLACES_DB` at it.
+The defaults of these arguments in the `Dockerfile` pin the asset shipped with the image; CI image builds pass no arguments and rely on them. After each places release, update `PLACES_URL` and `PLACES_SHA256` there. While both are empty, which is the case until the first release exists, the image has no place database and lookups simply find nothing. To use your own file, mount it and point `UMSEITIG_PLACES_DB` at it.
 
 ## Software in the image
 
