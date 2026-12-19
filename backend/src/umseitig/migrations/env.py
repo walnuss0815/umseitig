@@ -23,6 +23,9 @@ try:
                 # pysqlite does not open a transaction before DDL; without one a failed
                 # migration leaves its half-built tables behind
                 connection.exec_driver_sql("BEGIN")
+            else:
+                # app pods starting together: the second one waits, then finds nothing to do
+                connection.exec_driver_sql("SELECT pg_advisory_xact_lock(7355609)")
             context.run_migrations()
             if sqlite:
                 violations = connection.exec_driver_sql("PRAGMA foreign_key_check").all()

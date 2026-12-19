@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     oidc_editor_groups: Annotated[list[str], NoDecode] = []
     oidc_viewer_groups: Annotated[list[str], NoDecode] = []
     oidc_button_label: str = "Sign in with SSO"
+    metrics_token: SecretStr | None = None
 
     @classmethod
     def settings_customise_sources(

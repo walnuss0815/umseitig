@@ -90,6 +90,24 @@ def test_ready(client: TestClient) -> None:
     assert response.json() == {"status": "ok"}
 
 
+def test_ready_creates_the_tmp_dir_and_leaves_it_empty(
+    client: TestClient, settings: Settings
+) -> None:
+    assert client.get("/health/ready").status_code == 200
+    assert list((settings.data_dir / "tmp").iterdir()) == []
+
+
+def test_ready_needs_a_writable_data_dir(client: TestClient, settings: Settings) -> None:
+    (settings.data_dir / "tmp").mkdir()
+    (settings.data_dir / "tmp").chmod(0o555)
+    try:
+        response = client.get("/health/ready")
+    finally:
+        (settings.data_dir / "tmp").chmod(0o755)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "data directory not writable"}
+
+
 def test_ready_unmigrated(settings: Settings, tmp_path: Path) -> None:
     empty = settings.model_copy(update={"database_url": f"sqlite:///{tmp_path}/empty.db"})
     response = TestClient(create_app(empty)).get("/health/ready")

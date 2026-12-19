@@ -1,10 +1,15 @@
 import argparse
 import getpass
+import logging
 import os
+import signal
 import sys
+import threading
+from datetime import UTC, datetime
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from umseitig.auth.local_login import set_local_login
@@ -16,8 +21,9 @@ from umseitig.auth.passwords import (
 )
 from umseitig.auth.sessions import end_user_sessions
 from umseitig.auth.setup import create_first_admin
-from umseitig.config import get_settings
-from umseitig.db import make_engine, migrate
+from umseitig.config import Settings, get_settings
+from umseitig.db import make_engine, migrate, wait_for_head
+from umseitig.jobs import heartbeat
 from umseitig.jobs.worker import run_worker
 from umseitig.models import User
 from umseitig.serve import serve
@@ -126,6 +132,18 @@ def enable_local_login() -> int:
     return 0
 
 
+def check_heartbeat(settings: Settings) -> int:
+    """Exit code for an exec liveness probe: 0 if a worker on this host has a fresh heartbeat."""
+    engine = make_engine(settings.database_url)
+    try:
+        alive = heartbeat.host_is_alive(engine, datetime.now(UTC))
+    except SQLAlchemyError as error:
+        return fail(f"Cannot read the worker heartbeat: {type(error).__name__}")
+    finally:
+        engine.dispose()
+    return 0 if alive else fail("No fresh worker heartbeat for this host.")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="umseitig")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -133,8 +151,9 @@ def main(argv: list[str] | None = None) -> int:
     serve_parser.add_argument("--no-worker", action="store_true")
     serve_parser.add_argument("--host", default="0.0.0.0")  # noqa: S104
     serve_parser.add_argument("--port", type=int, default=8080)
-    for name in ("worker", "migrate"):
-        sub.add_parser(name)
+    worker_parser = sub.add_parser("worker")
+    worker_parser.add_argument("--check-heartbeat", action="store_true")
+    sub.add_parser("migrate")
     admin = sub.add_parser("create-admin")
     admin.add_argument("--username", required=True)
     admin.add_argument("--display-name", required=True)
@@ -160,8 +179,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.admin_command == "create-admin":
             return create_admin(args.username, args.display_name, args.language, args.force)
         return enable_local_login()
+    settings = get_settings()
+    if args.command == "worker" and args.check_heartbeat:
+        return check_heartbeat(settings)
+    if (args.command == "worker" or args.no_worker) and make_url(
+        settings.database_url
+    ).get_backend_name() == "sqlite":
+        print(
+            "Running the app and the worker separately needs PostgreSQL: "
+            "SQLite cannot be shared by two processes in different containers. "
+            "Set UMSEITIG_DATABASE_URL, or run `umseitig serve` for both in one container.",
+            file=sys.stderr,
+        )
+        return 2
     if args.command == "worker":
-        run_worker(get_settings(), watch_folders=True)
+        logging.basicConfig(level=logging.INFO)
+        # like serve's worker process: finish or release the current job, then exit
+        stop = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+        # nothing touches the database before it is at head (a migration Job may still run)
+        if wait_for_head(settings.database_url, sleep=stop.wait, stop=stop):
+            run_worker(settings, stop=stop, watch_folders=True)
         return 0
-    serve(get_settings(), host=args.host, port=args.port, with_worker=not args.no_worker)
+    serve(settings, host=args.host, port=args.port, with_worker=not args.no_worker)
     return 0

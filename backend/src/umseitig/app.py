@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from umseitig import health
+from umseitig import health, metrics
 from umseitig.auth import oidc_routes
 from umseitig.auth import routes as auth_routes
 from umseitig.auth.csrf import CSRFMiddleware
@@ -20,6 +20,7 @@ from umseitig.imports.upload_guard import UploadGuard
 from umseitig.library import albums, duplicate_routes, photo_routes, photos, tags, trash_routes
 from umseitig.library import routes as library_routes
 from umseitig.library import sides as side_routes
+from umseitig.metrics import Metrics, RequestMetrics
 from umseitig.spa import default_static_dir, mount_spa
 from umseitig.users import routes as user_routes
 
@@ -39,9 +40,12 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.oidc = OidcClient(settings) if settings.oidc_enabled else None
     app.add_exception_handler(photos.Refusal, photos.refusal_response)
     app.add_exception_handler(RequestValidationError, validation_response)
+    app.state.metrics = Metrics(app.state.engine)
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(UploadGuard)
+    app.add_middleware(RequestMetrics, metrics=app.state.metrics)  # outermost: sees every request
     app.include_router(health.router)
+    app.include_router(metrics.router)
     app.include_router(auth_routes.router)
     app.include_router(oidc_routes.router)
     app.include_router(user_routes.router)

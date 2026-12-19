@@ -18,7 +18,7 @@ from umseitig.db import make_engine
 from umseitig.export import job as _export_job  # noqa: F401  (registers export.run)
 from umseitig.imports import importer as _importer  # noqa: F401  (registers import.file)
 from umseitig.imports.watcher import run_watcher
-from umseitig.jobs import queue, registry
+from umseitig.jobs import heartbeat, queue, registry
 from umseitig.library import trash
 from umseitig.storage import previews as _previews  # noqa: F401  (registers previews.render)
 from umseitig.storage.autocrop import schedule_backfill  # also registers crop.detect
@@ -100,6 +100,10 @@ def run_worker(
     engine = make_engine(settings.database_url)
     last_purge: datetime | None = None
     watcher = threading.Thread(target=run_watcher, args=(settings, stop, name), daemon=True)
+    # its own thread: a long job must not make the worker look dead
+    beating = threading.Event()
+    pulse = threading.Thread(target=heartbeat.run, args=(engine, name, beating), daemon=True)
+    pulse.start()
     try:
         try:
             with Session(engine) as db, db.begin():
@@ -136,4 +140,6 @@ def run_worker(
         if watcher.is_alive():
             stop.set()
             watcher.join(10)
+        beating.set()
+        pulse.join(10)
         engine.dispose()

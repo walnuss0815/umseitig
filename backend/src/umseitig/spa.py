@@ -7,7 +7,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 
 log = logging.getLogger(__name__)
 
-API_PREFIXES = ("api/", "health/")
+API_PREFIXES = ("api/", "health/", "metrics")
 ASSET_PREFIX = "_app/"
 
 

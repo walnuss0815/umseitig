@@ -69,6 +69,12 @@ The container image contains ExifTool, which writes the metadata of exported pho
 
 ## Operations
 
+`umseitig serve` runs the web app and the worker in one container (SQLite or PostgreSQL). To run them separately (for example on Kubernetes) use PostgreSQL and start `umseitig serve --no-worker` and `umseitig worker`; both refuse to start with SQLite (exit code 2). The worker waits until the database is at the head revision, so a migration Job (`umseitig migrate`) can run first; `serve` migrates at startup, and concurrent migrations on PostgreSQL are serialised by an advisory lock. The worker stops cleanly on SIGTERM and SIGINT.
+
+- `GET /health/live`: the process is up. `GET /health/ready`: the database is reachable and at the head revision, and `data/tmp` is writable.
+- The worker writes a heartbeat every 15 seconds. `umseitig worker --check-heartbeat` exits 0 if a worker on this host wrote one in the last 2 minutes, for an exec liveness probe.
+- `GET /metrics` serves Prometheus metrics: requests by method, route template and status class, request durations, jobs by type and state, age of the oldest queued job, photos (total, visible, trashed), sides by kind, import sessions and export items by state, and the worker heartbeat age. They contain no names, texts, file names, user names or ids. Set `UMSEITIG_METRICS_TOKEN` to require `Authorization: Bearer <token>`; without it `/metrics` is open, so restrict it at the network level (do not expose it through the reverse proxy).
+
 ### Single sign-on (OIDC)
 
 Umseitig can sign users in through any OpenID Connect provider (authorization code flow with PKCE). Set `UMSEITIG_BASE_URL`, `UMSEITIG_OIDC_ISSUER`, `UMSEITIG_OIDC_CLIENT_ID` and `UMSEITIG_OIDC_CLIENT_SECRET` (or `UMSEITIG_OIDC_CLIENT_SECRET_FILE`) as described in `.env.example`, and register `<UMSEITIG_BASE_URL>/api/v1/auth/oidc/callback` as the redirect URI. The issuer must use https; plain http is accepted only for localhost.

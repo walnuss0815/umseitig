@@ -1,3 +1,5 @@
+import tempfile
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -24,4 +26,13 @@ def ready(request: Request) -> dict[str, str]:
         migrated = False
     if not migrated:
         raise HTTPException(status_code=503, detail="database not ready")
+    # uploads are spooled into data/tmp, so that is the place that must accept writes
+    tmp = request.app.state.settings.data_dir / "tmp"
+    try:
+        tmp.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=tmp) as probe:
+            probe.write(b"ok")
+            probe.flush()
+    except OSError:
+        raise HTTPException(status_code=503, detail="data directory not writable") from None
     return {"status": "ok"}

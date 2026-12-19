@@ -1,4 +1,7 @@
-from collections.abc import Iterable, Iterator
+import logging
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -8,7 +11,10 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from fastapi import Depends, Request
 from sqlalchemy import Engine, create_engine, event, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session
+
+log = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
@@ -86,3 +92,33 @@ def check_migrations(engine: Engine) -> bool:
     head = ScriptDirectory.from_config(_config()).get_current_head()
     with engine.connect() as conn:
         return MigrationContext.configure(conn).get_current_revision() == head
+
+
+def wait_for_head(
+    url: str,
+    *,
+    poll: float = 5.0,
+    sleep: Callable[[float], object] = time.sleep,
+    stop: threading.Event | None = None,
+) -> bool:
+    """Blocks until the database is at the head revision, e.g. while a migration Job runs.
+
+    Returns False if `stop` was set first. Pass `sleep=stop.wait` so a signal ends the wait at once.
+    """
+    engine = make_engine(url)
+    try:
+        attempt = 0
+        while True:
+            if stop is not None and stop.is_set():
+                return False
+            try:
+                if check_migrations(engine):
+                    return True
+            except SQLAlchemyError:
+                pass  # not reachable yet
+            if attempt % 12 == 0:
+                log.info("waiting for the database migrations to reach the head revision")
+            sleep(poll)
+            attempt += 1
+    finally:
+        engine.dispose()

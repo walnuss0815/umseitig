@@ -21,6 +21,8 @@ def test_serve_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[tuple[Settings, dict[str, object]]] = []
+    # the separate mode refuses SQLite
+    settings = settings.model_copy(update={"database_url": "postgresql+psycopg://u:p@db/umseitig"})
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     monkeypatch.setattr(cli, "serve", lambda s, **kw: calls.append((s, kw)))
     assert cli.main(argv) == 0

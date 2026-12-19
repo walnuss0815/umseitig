@@ -19,6 +19,7 @@ dependencies = [
     "httpx2",
     "cryptography",
     "joserfc",
+    "prometheus-client",
 ]
 
 [project.scripts]
