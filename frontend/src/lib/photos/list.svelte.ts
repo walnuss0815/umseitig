@@ -21,6 +21,8 @@ export class PhotoList {
 
 	#query: PhotoQuery = {};
 	#cursor: string | null = null;
+	// What the "try again" button repeats: the page that failed, or the whole reload.
+	#retry: (() => Promise<void>) | null = null;
 	// A response of an older query or of a superseded reload is dropped.
 	#generation = 0;
 
@@ -33,6 +35,22 @@ export class PhotoList {
 		} catch {
 			return null;
 		}
+	}
+
+	get query() {
+		return this.#query;
+	}
+
+	// Forgets everything, e.g. when another user signs in.
+	clear() {
+		this.#generation++;
+		this.#query = {};
+		this.#cursor = null;
+		this.#retry = null;
+		this.items = [];
+		this.more = false;
+		this.loading = false;
+		this.failed = false;
 	}
 
 	// Starts over with a new query.
@@ -57,11 +75,16 @@ export class PhotoList {
 		this.loading = false;
 		if (!page) {
 			this.failed = true;
+			this.#retry = () => this.#load(this.#generation, cursor);
 			return;
 		}
 		this.items = cursor === null ? page.items : [...this.items, ...page.items];
 		this.#cursor = page.next_cursor;
 		this.more = page.next_cursor !== null;
+	}
+
+	retry() {
+		return this.#retry?.();
 	}
 
 	// Loads the same stretch again (after edits: dates, versions and the filters' matches change)
@@ -79,6 +102,7 @@ export class PhotoList {
 			if (!page) {
 				this.loading = false;
 				this.failed = true;
+				this.#retry = () => this.refresh();
 				return;
 			}
 			items.push(...page.items);

@@ -55,7 +55,7 @@
 {:else if list.failed}
 	<div role="alert" class="grid justify-items-center gap-2 py-4 text-sm text-destructive">
 		{m.photos_load_failed()}
-		<Button variant="outline" onclick={() => list.refresh()}>{m.photos_retry()}</Button>
+		<Button variant="outline" onclick={() => list.retry()}>{m.photos_retry()}</Button>
 	</div>
 {:else if list.items.length === 0}
 	<p class="py-8 text-center text-muted-foreground">

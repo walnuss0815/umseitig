@@ -66,3 +66,37 @@ test('a failed request keeps what is loaded and can be retried', async () => {
 	await list.refresh();
 	expect(list.failed).toBe(false);
 });
+
+test('retry after a failed scroll-load asks for the next page only', async () => {
+	get.mockResolvedValueOnce(page(0, 120, 'c1')).mockRejectedValueOnce(new Error('offline'));
+	const list = new PhotoList();
+	await list.reset({});
+	await list.loadMore();
+	expect(list.failed).toBe(true);
+	get.mockResolvedValueOnce(page(120, 125, null));
+	await list.retry();
+	expect(get).toHaveBeenCalledTimes(3);
+	expect(queryOf(2)).toMatchObject({ cursor: 'c1', limit: 120 });
+	expect(list.items).toHaveLength(125);
+	expect(list.failed).toBe(false);
+});
+
+test('retry after a failed first page loads the first page', async () => {
+	get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(page(0, 3, null));
+	const list = new PhotoList();
+	await list.reset({ undated: true });
+	expect(list.failed).toBe(true);
+	await list.retry();
+	expect(list.items).toHaveLength(3);
+	expect(queryOf(1)).toMatchObject({ cursor: null, undated: true });
+});
+
+test('clear forgets the photos and the query', async () => {
+	get.mockResolvedValueOnce(page(0, 3, 'c1'));
+	const list = new PhotoList();
+	await list.reset({ tag_id: 't' });
+	list.clear();
+	expect(list.items).toHaveLength(0);
+	expect(list.more).toBe(false);
+	expect(list.query).toEqual({});
+});
