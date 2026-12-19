@@ -1,0 +1,59 @@
+# Umseitig Helm chart
+
+Installs Umseitig with the app and the worker as separate Deployments, a migration job for upgrades and, by default, a bundled llama.cpp model server.
+
+| Part | Kind | Command |
+|---|---|---|
+| `app` | Deployment, `Recreate` | `umseitig serve --no-worker`, probes `/health/live` and `/health/ready` |
+| `worker` | Deployment, 1 replica, `Recreate` | `umseitig worker`, exec probe `umseitig worker --check-heartbeat` |
+| `migrate` | Job, `pre-upgrade` hook | `umseitig migrate` |
+| `models` | Deployment, Service, PVC (optional) | llama.cpp server with the model cache on a volume |
+
+On the first install the app migrates the empty database when it starts. On every upgrade the hook job migrates the database before the new pods start.
+
+## Install
+
+The chart needs an external PostgreSQL. SQLite does not work with a separate worker, and `values.schema.json` rejects anything but a PostgreSQL URL. [CloudNativePG](https://cloudnative-pg.io/) is the usual choice; the Bitnami PostgreSQL chart also works. With CloudNativePG, the cluster's `<cluster>-app` Secret holds the credentials; build the URL as `postgresql+psycopg://<user>:<password>@<cluster>-rw:5432/<database>`.
+
+```sh
+helm install umseitig charts/umseitig \
+  --set baseUrl=https://umseitig.example.com \
+  --set secret.secretKey="$(openssl rand -base64 32)" \
+  --set secret.databaseUrl='postgresql+psycopg://umseitig:<password>@umseitig-db-rw:5432/umseitig'
+```
+
+Keep the secret key: it encrypts the stored Immich and model keys, and a new one makes them unreadable. Prefer `secret.existingSecret` over values on the command line. The Secret needs the keys `secret-key` and `database-url`, and optionally `oidc-client-secret` and `metrics-token`.
+
+Open the service (or the ingress) and create the first admin on the setup screen, or run `umseitig create-admin` in the app pod.
+
+## Storage
+
+- `/data` (originals, previews, temporary uploads) is a PVC shared by the app and the worker. With `ReadWriteMany` the pods can run on any node. With the default `ReadWriteOnce` the worker has a pod affinity to the app pod, so both run on the same node; set `app.nodeSelector` instead of `worker.nodeSelector` to pin them. The PVC carries `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the photos in place.
+- `/import` (watched folders) and `/export` (folder targets) use `import.existingClaim` or `import.hostPath`, and `export.existingClaim` or `export.hostPath`. Without one of them the folder is an `emptyDir`, which is private to each pod and lost on restart; uploads through the web interface do not need it. The pods run as UID/GID 1000 and `fsGroup` 1000, which does not apply to `hostPath`: the host folder must be writable for that user.
+- The root file system is read-only. `/tmp` is an `emptyDir`; uploads are spooled to `/data/tmp`.
+
+## Model server
+
+Switched on by default like in Compose (`models.enabled=false` turns it off). The app is configured through `UMSEITIG_MODEL_URL` (`http://<release>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.alias`). The model downloads on the first start into `models.persistence`; the pod stays unready until then. On a CPU, expect it to be slow.
+
+| Variant | `models.variant` | Image tag | GPU |
+|---|---|---|---|
+| CPU | `cpu` | `server-<release>` | none |
+| Vulkan (Intel, AMD) | `vulkan` | `server-vulkan-<release>` | request the device plugin's resource under `models.resources.limits` |
+| CUDA (NVIDIA) | `cuda` | `server-cuda-<release>` | `nvidia.com/gpu: 1` under `models.resources.limits`, usually `models.runtimeClassName: nvidia` |
+
+`models.nodeSelector`, `models.tolerations` and `models.extraArgs` (e.g. `--n-gpu-layers 99`) place the pod on a GPU node. The container runs as UID 1000 with a read-only root file system. To use another server, set `models.enabled=false` and add the address in the admin settings.
+
+## Authentication and metrics
+
+Set `baseUrl`, `oidc.issuer` and `oidc.clientId`, and `secret.oidcClientSecret`, to enable OIDC; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. Set `secret.metricsToken` to protect `/metrics` with a bearer token; without it, the endpoint is open to everything that can reach the pod.
+
+Behind an ingress, raise the upload size limit of the controller (for ingress-nginx: `nginx.ingress.kubernetes.io/proxy-body-size: 500m` under `ingress.annotations`) and set `trustedProxies` to the proxy's address range.
+
+## Values
+
+See [`values.yaml`](values.yaml); every value is commented. Environment variables without a value of their own go into `extraEnv`.
+
+## Tests
+
+CI runs `helm lint`, `helm template | kubeconform` and a kind job: it installs PostgreSQL from `ci/postgres.yaml`, installs the chart with the image of the previous commit (the current one if the previous commit has no chart), uploads a generated JPEG with `ci/smoke.sh`, upgrades to the current image and checks that the photo and its file are still there. The model server is off in CI.

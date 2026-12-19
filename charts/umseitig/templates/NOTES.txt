@@ -1,0 +1,31 @@
+Umseitig {{ .Values.image.tag | default .Chart.AppVersion }} is installed as release {{ .Release.Name }}.
+
+{{- if .Values.ingress.enabled }}
+
+Open {{ if .Values.ingress.tlsSecretName }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }} and create the first admin on the setup screen.
+{{- else }}
+
+Reach the app from your machine with:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "umseitig.fullname" . }} 8080:{{ .Values.service.port }}
+
+and open http://localhost:8080 to create the first admin on the setup screen.
+{{- end }}
+{{- if not .Values.baseUrl }}
+
+baseUrl is empty: set it to the public address, it is required for OIDC and for Secure cookies.
+{{- end }}
+{{- if and (not (has "ReadWriteMany" .Values.persistence.accessModes)) }}
+
+/data is ReadWriteOnce: the worker is scheduled on the node of the app pod.
+{{- end }}
+{{- if not .Values.secret.metricsToken }}
+{{- if not .Values.secret.existingSecret }}
+
+secret.metricsToken is empty: /metrics is open to everything that can reach the pod.
+{{- end }}
+{{- end }}
+{{- if .Values.models.enabled }}
+
+The model server downloads the model on its first start ({{ .Values.models.model.hf }}); the pod stays unready until then. On a CPU it is slow.
+{{- end }}

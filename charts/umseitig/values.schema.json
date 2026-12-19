@@ -1,0 +1,80 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "image": {
+      "type": "object",
+      "required": ["repository"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "secret": {
+      "type": "object",
+      "properties": {
+        "existingSecret": { "type": "string" },
+        "secretKey": { "type": "string" },
+        "databaseUrl": { "type": "string" },
+        "oidcClientSecret": { "type": "string" },
+        "metricsToken": { "type": "string" }
+      },
+      "anyOf": [
+        {
+          "required": ["existingSecret"],
+          "properties": { "existingSecret": { "minLength": 1 } }
+        },
+        {
+          "required": ["secretKey", "databaseUrl"],
+          "properties": {
+            "secretKey": { "minLength": 32 },
+            "databaseUrl": { "pattern": "^postgres(ql)?(\\+[a-z0-9]+)?://" }
+          }
+        }
+      ]
+    },
+    "oidc": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "persistence": {
+      "type": "object",
+      "properties": {
+        "accessModes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["ReadWriteOnce", "ReadWriteMany", "ReadWriteOncePod", "ReadOnlyMany"] }
+        }
+      }
+    },
+    "app": {
+      "type": "object",
+      "properties": {
+        "replicas": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "host": { "type": "string", "minLength": 1 }
+      }
+    },
+    "models": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "variant": { "enum": ["cpu", "vulkan", "cuda"] },
+        "contextSize": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

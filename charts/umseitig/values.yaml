@@ -1,0 +1,135 @@
+image:
+  repository: ghcr.io/walnuss0815/umseitig
+  # defaults to the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+fullnameOverride: ""
+
+# public address as opened in the browser (UMSEITIG_BASE_URL); required for OIDC, use https behind an ingress
+baseUrl: ""
+# comma-separated IPs or CIDRs of the reverse proxies whose X-Forwarded-* headers are trusted (UMSEITIG_TRUSTED_PROXIES)
+trustedProxies: ""
+timezone: UTC
+
+# values are required unless existingSecret is set
+secret:
+  # a Secret with the keys secret-key, database-url and optionally oidc-client-secret and metrics-token
+  existingSecret: ""
+  # at least 32 characters, create with: openssl rand -base64 32
+  # Changing it later makes stored Immich and model keys unreadable.
+  secretKey: ""
+  # external PostgreSQL, e.g. postgresql+psycopg://user:password@host:5432/dbname
+  databaseUrl: ""
+  oidcClientSecret: ""
+  # bearer token for /metrics; without it /metrics is open to everything that can reach the pod
+  metricsToken: ""
+
+# OIDC provider (UMSEITIG_OIDC_<NAME>); empty values are not set. Group lists are comma-separated.
+oidc:
+  issuer: ""
+  clientId: ""
+  scopes: ""
+  groupsClaim: ""
+  adminGroups: ""
+  editorGroups: ""
+  viewerGroups: ""
+  buttonLabel: ""
+
+# additional container environment, e.g. UMSEITIG_POLL_SECONDS or UMSEITIG_MAX_FILE_MB
+extraEnv: []
+
+podAnnotations: {}
+
+# the image runs as UID/GID 1000
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+app:
+  replicas: 1
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+
+worker:
+  # the worker is always a single replica
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  # exec probe `umseitig worker --check-heartbeat`; switch off for images without it
+  livenessProbe:
+    enabled: true
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: umseitig.example.com
+  # name of a TLS Secret; empty serves plain HTTP
+  tlsSecretName: ""
+
+# /data: originals, previews and temporary uploads
+persistence:
+  size: 20Gi
+  storageClass: ""
+  # app and worker share the volume: use ReadWriteMany, or keep ReadWriteOnce and the
+  # worker is placed on the node of the app pod
+  accessModes: [ReadWriteOnce]
+  # use a claim that already exists instead of creating one
+  existingClaim: ""
+
+# watched import folders (/import) and the folder export target (/export):
+# an existing claim or a host path; without either the folder is an emptyDir that is lost with the pod
+import:
+  existingClaim: ""
+  hostPath: ""
+export:
+  existingClaim: ""
+  hostPath: ""
+
+# bundled model server (llama.cpp), switched on by default like in Compose
+models:
+  enabled: true
+  # cpu, vulkan (Intel and AMD GPUs) or cuda (NVIDIA)
+  variant: cpu
+  image:
+    repository: ghcr.io/ggml-org/llama.cpp
+    # renovate: datasource=github-releases depName=ggml-org/llama.cpp
+    release: v1.2.0
+  model:
+    hf: unsloth/gemma-4-E4B-it-GGUF:Q4_K_M
+    mmprojUrl: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/mmproj-F16.gguf
+  # model name the app sends in its requests (UMSEITIG_MODEL_NAME)
+  alias: gemma-4-e4b
+  contextSize: 16384
+  extraArgs: []
+  service:
+    port: 8080
+  persistence:
+    size: 20Gi
+    storageClass: ""
+    existingClaim: ""
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+  # for a GPU: request it under resources.limits (e.g. nvidia.com/gpu: 1 or gpu.intel.com/i915: 1),
+  # and set a runtimeClassName such as nvidia if the cluster needs one
+  runtimeClassName: ""
+  nodeSelector: {}
+  tolerations: []

@@ -1,0 +1,14 @@
+# values for the kind test and for helm lint/template in CI; the image is loaded into the cluster
+image:
+  repository: umseitig-ci
+  tag: head
+  pullPolicy: Never
+baseUrl: http://localhost:8080
+secret:
+  # throwaway values, the PostgreSQL is charts/umseitig/ci/postgres.yaml
+  secretKey: ci-only-secret-key-ci-only-secret-key
+  databaseUrl: postgresql+psycopg://umseitig:umseitig@postgres:5432/umseitig
+persistence:
+  size: 1Gi
+models:
+  enabled: false
