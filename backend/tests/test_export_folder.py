@@ -1,0 +1,199 @@
+import errno
+import hashlib
+import os
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+
+from umseitig.config import Settings
+from umseitig.export.build import BuiltFile
+from umseitig.export.names import DEFAULT_PATTERN
+from umseitig.export.targets import open_target
+from umseitig.export.targets.base import TargetError, TargetUnreachable
+from umseitig.export.targets.folder import FolderTarget
+from umseitig.models import ExportItem, ExportTarget
+
+NAME = "1974-06-14_001.jpg"
+
+
+class Crash(BaseException):
+    """A kill: not an Exception, so no cleanup code is meant to run for it."""
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    folder = tmp_path / "export"
+    folder.mkdir()
+    return folder
+
+
+@pytest.fixture
+def target(settings: Settings, root: Path) -> FolderTarget:
+    row = ExportTarget(name="t", type="folder", settings={"subfolder": "kids"})
+    client = open_target(settings.model_copy(update={"export_dir": root}), row)
+    assert isinstance(client, FolderTarget)
+    return client
+
+
+def built(tmp_path: Path, content: bytes = b"jpeg bytes") -> BuiltFile:
+    path = tmp_path / f"b-{uuid.uuid4()}.jpg"
+    path.write_bytes(content)
+    sha = hashlib.sha256(content).hexdigest()
+    return BuiltFile(path, sha, "", len(content))
+
+
+def item(name: str = NAME) -> ExportItem:
+    return ExportItem(
+        run_id=uuid.uuid4(),
+        photo_id=uuid.uuid4(),
+        album_name="Urlaub",
+        file_name=name,
+        photo_version=1,
+    )
+
+
+def files(root: Path) -> list[str]:
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+
+
+def test_writes_into_album_folder(target: FolderTarget, root: Path, tmp_path: Path) -> None:
+    target.check()
+    result = target.send(built(tmp_path), item(), target.prepare_album("Urlaub"))
+    assert (result.state, result.remote_id) == ("done", f"kids/Urlaub/{NAME}")
+    assert result.file_name == NAME
+    assert files(root) == [f"kids/Urlaub/{NAME}"]
+
+
+def test_existing_file_is_never_overwritten(
+    target: FolderTarget, root: Path, tmp_path: Path
+) -> None:
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"precious")
+    (folder / "1974-06-14_002.jpg").write_bytes(b"also precious")
+    result = target.send(built(tmp_path), item(), folder)
+    assert result.file_name == "1974-06-14_003.jpg"
+    assert (folder / NAME).read_bytes() == b"precious"
+    assert (folder / "1974-06-14_002.jpg").read_bytes() == b"also precious"
+    assert (folder / "1974-06-14_003.jpg").read_bytes() == b"jpeg bytes"
+    assert not [f for f in files(root) if ".tmp" in f]
+
+
+def test_same_bytes_under_the_name_count_as_already_there(
+    target: FolderTarget, root: Path, tmp_path: Path
+) -> None:
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"jpeg bytes")
+    result = target.send(built(tmp_path), item(), folder)
+    assert (result.state, result.file_name) == ("already_there", NAME)
+    assert files(root) == [f"kids/Urlaub/{NAME}"]
+
+
+def test_a_crash_leaves_only_a_hidden_file_and_the_next_run_removes_it(
+    target: FolderTarget,
+    root: Path,
+    tmp_path: Path,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = target.prepare_album("Urlaub")
+
+    def die(*_: object) -> None:
+        raise Crash
+
+    monkeypatch.setattr(os, "link", die)
+    with pytest.raises(Crash):
+        target.send(built(tmp_path), item(), folder)
+    left = files(root)
+    assert len(left) == 1
+    assert Path(left[0]).name.startswith(".") and left[0].endswith(".tmp")
+    assert not [p for p in folder.iterdir() if not p.name.startswith(".")]
+    monkeypatch.undo()
+
+    fresh = Path(left[0])
+    # a young file may belong to a run in progress, so it stays
+    next_run = FolderTarget(
+        settings.model_copy(update={"export_dir": root}),
+        ExportTarget(settings={"subfolder": "kids"}),
+    )
+    next_run.prepare_album("Urlaub")
+    assert files(root) == left
+    old = time.time() - 2 * 3600
+    os.utime(root / fresh, (old, old))
+    FolderTarget(
+        settings.model_copy(update={"export_dir": root}),
+        ExportTarget(settings={"subfolder": "kids"}),
+    ).prepare_album("Urlaub")
+    assert files(root) == []
+
+
+def test_failure_before_the_link_removes_the_hidden_file(
+    target: FolderTarget, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = target.prepare_album("Urlaub")
+
+    def full(*_: object) -> None:
+        raise OSError(errno.ENOSPC, "no space")
+
+    monkeypatch.setattr(os, "link", full)
+    with pytest.raises(OSError, match="no space") as caught:
+        target.send(built(tmp_path), item(), folder)
+    assert files(root) == []
+    assert target.describe_error(caught.value) == "disk_full"
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV])
+def test_without_hard_links_it_renames_and_still_never_overwrites(
+    target: FolderTarget,
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: int,
+) -> None:
+    def no_links(*_: object) -> None:
+        raise OSError(code, "no hard links here")
+
+    monkeypatch.setattr(os, "link", no_links)
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"precious")
+    result = target.send(built(tmp_path), item(), folder)
+    assert result.file_name == "1974-06-14_002.jpg"
+    assert (folder / NAME).read_bytes() == b"precious"
+    assert (folder / "1974-06-14_002.jpg").read_bytes() == b"jpeg bytes"
+    assert not [f for f in files(root) if ".tmp" in f]
+    assert target.send(built(tmp_path, b"other"), item(), folder).file_name.endswith("003.jpg")  # type: ignore[union-attr]
+
+
+def test_album_names_cannot_leave_the_folder(
+    target: FolderTarget, root: Path, tmp_path: Path
+) -> None:
+    folder = target.prepare_album("../../evil/..")
+    assert folder.parent == target.base
+    assert folder.resolve().is_relative_to(root.resolve())
+
+
+def test_unreachable_when_the_export_folder_is_missing(settings: Settings, tmp_path: Path) -> None:
+    missing = settings.model_copy(update={"export_dir": tmp_path / "nope"})
+    client = FolderTarget(missing, ExportTarget(settings={"pattern": DEFAULT_PATTERN}))
+    with pytest.raises(TargetUnreachable, match="export_dir_missing"):
+        client.check()
+
+
+def test_subfolder_through_a_link_out_of_the_export_dir_is_refused(
+    settings: Settings, root: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "link").symlink_to(outside)
+    client = FolderTarget(
+        settings.model_copy(update={"export_dir": root}),
+        ExportTarget(settings={"subfolder": "link"}),
+    )
+    with pytest.raises(TargetUnreachable, match="folder_outside_export_dir"):
+        client.check()
+
+
+def test_nothing_to_send_without_a_file(target: FolderTarget) -> None:
+    with pytest.raises(TargetError):
+        target.send(None, item(), target.prepare_album("Urlaub"))

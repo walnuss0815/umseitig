@@ -35,6 +35,7 @@ def list_photos(
     tag_id: uuid.UUID | None = None,
     undated: bool = False,
     crop_check: bool = False,
+    exported: bool | None = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = photos.PAGE,
 ) -> PhotoPage:
@@ -44,6 +45,7 @@ def list_photos(
         tag_id=tag_id,
         undated=undated,
         crop_check=crop_check,
+        exported=exported,
         cursor=cursor,
         limit=limit,
     )

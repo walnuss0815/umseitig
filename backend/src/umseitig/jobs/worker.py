@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.db import make_engine
+from umseitig.export import job as _export_job  # noqa: F401  (registers export.run)
 from umseitig.imports import importer as _importer  # noqa: F401  (registers import.file)
 from umseitig.imports.watcher import run_watcher
 from umseitig.jobs import queue, registry

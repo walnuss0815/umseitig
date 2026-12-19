@@ -26,6 +26,7 @@ from umseitig.library.history import join_album
 from umseitig.models import (
     Album,
     AlbumPhoto,
+    ExportItem,
     ImportLoad,
     ImportSession,
     Photo,
@@ -215,6 +216,13 @@ def purge(
     )
     drop_queued_renders(db, sides)
     db.execute(delete(PhotoSide).where(PhotoSide.id.in_(sides)))
+    # the export records stay for their counts, without what could identify the photo
+    db.execute(
+        update(ExportItem)
+        .where(ExportItem.photo_id.in_(photos))
+        .values(album_name=None, file_name=None, remote_id=None, error=None)
+        .execution_options(synchronize_session=False)
+    )
     delete_photos(db, photos)
     sha256s = delete_unused_source_files(db, file_ids)
     db.commit()

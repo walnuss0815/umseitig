@@ -40,6 +40,7 @@ from umseitig.models import (
     Album,
     AlbumPhoto,
     ChangeLog,
+    ExportItem,
     Photo,
     PhotoSide,
     PhotoTag,
@@ -165,6 +166,7 @@ def photo_page(
     crop_check: bool,
     cursor: str | None,
     limit: int,
+    exported: bool | None = None,
 ) -> PhotoPage:
     front, back = aliased(PhotoSide), aliased(PhotoSide)
     query = (
@@ -187,6 +189,11 @@ def photo_page(
         query = query.where(Photo.date_value.is_(None))
     if crop_check:
         query = query.where(or_(front.crop_origin == "unsure", back.crop_origin == "unsure"))
+    if exported is not None:
+        sent = exists().where(
+            ExportItem.photo_id == Photo.id, ExportItem.state.in_(("done", "already_there"))
+        )
+        query = query.where(sent if exported else ~sent)
     if cursor:
         query = query.where(_after(cursor))
     rows = db.execute(query).all()

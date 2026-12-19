@@ -1,0 +1,163 @@
+import errno
+import hashlib
+import os
+import secrets
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from umseitig.config import Settings
+from umseitig.export.build import BuiltFile
+from umseitig.export.errors import ExportError
+from umseitig.export.names import DEFAULT_PATTERN, renumbered, sanitize
+from umseitig.export.targets.base import SendResult, TargetError, TargetUnreachable
+from umseitig.models import ExportItem, ExportTarget
+
+STALE_AFTER = 3600  # seconds a dot-tmp file may be old before the next run removes it
+MAX_TRIES = 10_000
+NO_HARD_LINKS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV}
+ERROR_CODES = {
+    errno.ENOSPC: "disk_full",
+    errno.EDQUOT: "disk_full",
+    errno.EACCES: "permission_denied",
+    errno.EPERM: "permission_denied",
+    errno.EROFS: "permission_denied",
+    errno.ENAMETOOLONG: "name_too_long",
+}
+
+_LOCKS: dict[Path, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_for(folder: Path) -> threading.Lock:
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(folder, threading.Lock())
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while chunk := file.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _sync_folder(folder: Path) -> None:
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+class FolderTarget:
+    """Writes final files under `UMSEITIG_EXPORT_DIR/<subfolder>/<album>/`, never over a file.
+
+    A file is written to a hidden `.<name>.<random>.tmp` in its folder, then hard-linked to its
+    name: the link fails when the name is taken, and the final name never shows a half file.
+    """
+
+    def __init__(self, settings: Settings, target: ExportTarget) -> None:
+        self.root = settings.export_dir
+        self.subfolder = str(target.settings.get("subfolder", ""))
+        self.pattern = str(target.settings.get("pattern", DEFAULT_PATTERN))
+        self.base = self.root / self.subfolder
+        self._cleaned: set[Path] = set()
+
+    def check(self) -> None:
+        if not self.root.is_dir():
+            raise TargetUnreachable("export_dir_missing", str(self.root))
+        try:
+            self.base.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise TargetUnreachable("folder_not_writable", str(error)) from error
+        if not self.base.resolve().is_relative_to(self.root.resolve()):
+            raise TargetUnreachable("folder_outside_export_dir", self.subfolder)
+        if not os.access(self.base, os.W_OK | os.X_OK):
+            raise TargetUnreachable("folder_not_writable", str(self.base))
+
+    def prepare_album(self, name: str) -> Path:
+        folder = self.base / sanitize(name)
+        folder.mkdir(parents=True, exist_ok=True)
+        if folder not in self._cleaned:
+            self._cleaned.add(folder)
+            self._remove_stale(folder)
+        return folder
+
+    def _remove_stale(self, folder: Path) -> None:
+        limit = time.time() - STALE_AFTER
+        for path in folder.glob(".*.tmp"):
+            try:
+                if path.is_file() and path.stat().st_mtime < limit:
+                    path.unlink()
+            except OSError:
+                continue  # somebody else removed it, or it is not ours to remove
+
+    def send(self, built: BuiltFile | None, item: ExportItem, album: Path) -> SendResult:
+        if built is None or item.file_name is None or item.album_name is None:
+            raise TargetError("nothing_to_send")
+        tmp = album / f".{item.file_name}.{secrets.token_hex(6)}.tmp"
+        try:
+            with built.path.open("rb") as source, tmp.open("xb") as target:
+                shutil.copyfileobj(source, target, 1 << 20)
+                target.flush()
+                os.fsync(target.fileno())
+            final, created = self._place(tmp, album, item, built)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+        tmp.unlink(missing_ok=True)
+        _sync_folder(album)
+        remote_id = final.relative_to(self.root).as_posix()
+        return SendResult("done" if created else "already_there", remote_id, final.name)
+
+    def _place(
+        self, tmp: Path, album: Path, item: ExportItem, built: BuiltFile
+    ) -> tuple[Path, bool]:
+        """Gives `tmp` its final name: the planned one, or the next free number.
+
+        Returns the path and whether it is new. A file with a wanted name and the very same bytes
+        means an earlier try got this far (or the photo is there already), so it is kept.
+        """
+        assert item.file_name is not None and item.album_name is not None  # noqa: S101
+        for extra in range(MAX_TRIES):
+            name = renumbered(self.pattern, item.file_name, item.album_name, extra)
+            if name is None:
+                raise TargetError("name_pattern_mismatch", item.file_name)
+            final = album / name
+            try:
+                self._link(tmp, final)
+            except FileExistsError:
+                if _sha256(final) == built.sha256:
+                    return final, False
+                continue
+            return final, True
+        raise TargetError("no_free_name", item.file_name)
+
+    def _link(self, tmp: Path, final: Path) -> None:
+        try:
+            os.link(tmp, final)
+            return
+        except OSError as error:
+            if error.errno not in NO_HARD_LINKS:
+                raise
+        # no hard links here (SMB, FAT, some FUSE mounts): check, then rename under a folder lock
+        # shortcut: another process writing the same folder can still win the gap between the
+        # check and the rename and be overwritten; use a filesystem with hard links to close it
+        with _lock_for(final.parent):
+            if final.exists():
+                raise FileExistsError(errno.EEXIST, "exists", str(final))
+            os.rename(tmp, final)
+
+    def describe_error(self, error: Exception) -> str:
+        if isinstance(error, ExportError | TargetError):
+            return error.code
+        if isinstance(error, OSError):
+            return ERROR_CODES.get(error.errno or 0, "folder_write_failed")
+        return "unexpected_error"

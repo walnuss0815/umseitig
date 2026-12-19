@@ -13,15 +13,30 @@ from tests.exporthelpers import MAX, make_image
 from umseitig.app import create_app
 from umseitig.auth.deps import public
 from umseitig.config import Settings
-from umseitig.models import Album, ChangeLog, ImportSession, Photo, PhotoSide, SourceFile, Tag, User
+from umseitig.models import (
+    Album,
+    ChangeLog,
+    ExportItem,
+    ExportRun,
+    ExportTarget,
+    ImportSession,
+    Photo,
+    PhotoSide,
+    SourceFile,
+    Tag,
+    User,
+)
 from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 59
+ROUTE_COUNT = 69
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
 BATCH_ID = uuid.UUID(int=3)
+TARGET_ID = uuid.UUID(int=4)
+SPARE_TARGET_ID = uuid.UUID(int=5)
+RUN_ID = uuid.UUID(int=6)
 START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
@@ -78,6 +93,21 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("PATCH", "/api/v1/sides/{side}", {"rotation": 90, "version": 1}, "editor"),
     ("GET", "/api/v1/settings/export", None, "admin"),
     ("PUT", "/api/v1/settings/export", {"content_language": "en"}, "admin"),
+    ("GET", "/api/v1/targets", None, "editor"),
+    ("POST", "/api/v1/targets", {"name": "New disk", "type": "folder"}, "admin"),
+    ("GET", "/api/v1/targets/{target}", None, "admin"),
+    ("PATCH", "/api/v1/targets/{target}", {"enabled": False}, "admin"),
+    ("DELETE", "/api/v1/targets/{spare}", None, "admin"),
+    ("POST", "/api/v1/exports/preflight", {"photo_ids": [str(PHOTO_ID)]}, "editor"),
+    (
+        "POST",
+        "/api/v1/exports",
+        {"target_id": str(TARGET_ID), "photo_ids": [str(PHOTO_ID)]},
+        "editor",
+    ),
+    ("GET", "/api/v1/exports", None, "editor"),
+    ("GET", "/api/v1/exports/{run}", None, "editor"),
+    ("POST", "/api/v1/exports/{run}/retry", {}, "editor"),
 ]
 
 
@@ -132,7 +162,16 @@ def test_role_matrix(
     db.add_all([session, album, tag])
     photo = Photo(id=PHOTO_ID, visible=True, caption="b")
     db.add(photo)
+    db.add_all(
+        [
+            ExportTarget(id=TARGET_ID, name="Disk", type="folder", settings={}),
+            ExportTarget(id=SPARE_TARGET_ID, name="Spare", type="folder", settings={}),
+        ]
+    )
     db.flush()
+    db.add(ExportRun(id=RUN_ID, target_id=TARGET_ID, template="", content_language="de"))
+    db.flush()
+    db.add(ExportItem(run_id=RUN_ID, photo_id=PHOTO_ID, photo_version=1, state="failed"))
     stored = store_original(settings.data_dir, make_image(tmp_path / "a.jpg"), max_bytes=MAX)
     file = SourceFile(
         channel="upload",
@@ -173,6 +212,9 @@ def test_role_matrix(
             photo=PHOTO_ID,
             batch=BATCH_ID,
             side=front.id,
+            target=TARGET_ID,
+            spare=SPARE_TARGET_ID,
+            run=RUN_ID,
         ),
         json=body,
         headers={"X-Umseitig": "1"},
