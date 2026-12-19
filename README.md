@@ -37,6 +37,15 @@ The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) w
 
 To import scans, open Import and choose Start listening, then scan into `import/<username>/` (or to the WebDAV address given in `.env.example`) while the session runs. Files that arrive without a running session become photos without an album. A file that cannot be imported is moved to `import/_error/` with a `.txt` file next to it that gives the reason.
 
+## Sending photos to Immich
+
+Admins add an Immich target in Settings (server address and an API key). Immich 3 and 4 are supported. Create the key in Immich with the permissions `asset.upload`, `album.read`, `album.create` and `albumAsset.create`; "Test connection" lists what is missing. Photos belong to the Immich user who owns the key.
+
+- Photos are filed into the Immich album named like the Umseitig album (an own album of that name is reused). Photos without an album are not added to any Immich album.
+- A photo Immich already has (same file) is not uploaded again. If somebody moved that photo to Immich's trash, Immich still reports it as present: it stays in the trash and Umseitig counts it as sent.
+- Immich shows places from the GPS position (its own reverse geocoding); the place name written into the file is not used by Immich.
+- An HTTPS address with a certificate from your own CA fails with `immich_tls_failed`. Mount the CA file into the container (for example `./ca.pem:/ca.pem:ro` under `volumes:` in `compose.yaml`) and set `SSL_CERT_FILE=/ca.pem` in `.env`. That replaces the built-in list of CAs for all outgoing HTTPS connections of Umseitig.
+
 ### Scanner settings
 
 Scan both sides of every photo at 600 dpi in colour, with the best JPEG quality (or a lossless format). Turn size detection on, and turn automatic rotation and skip blank pages off, so every back is kept and keeps the orientation of its front.
