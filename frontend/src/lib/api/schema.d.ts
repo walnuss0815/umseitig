@@ -93,6 +93,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/changes/{batch_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Batch */
+        post: operations["undo_batch_api_v1_changes__batch_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dates/parse": {
         parameters: {
             query?: never;
@@ -314,6 +331,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Photos */
+        get: operations["list_photos_api_v1_photos_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/photos/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk */
+        post: operations["bulk_api_v1_photos_bulk_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/photos/{photo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Photo */
+        get: operations["get_photo_api_v1_photos__photo_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Photo */
+        patch: operations["patch_photo_api_v1_photos__photo_id__patch"];
+        trace?: never;
+    };
     "/photos/{photo_id}/back": {
         parameters: {
             query?: never;
@@ -325,6 +394,57 @@ export interface paths {
         put?: never;
         /** Add Back */
         post: operations["add_back_api_v1_photos__photo_id__back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/photos/{photo_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download */
+        get: operations["download_api_v1_photos__photo_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/photos/{photo_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Photo History */
+        get: operations["photo_history_api_v1_photos__photo_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/photos/{photo_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo */
+        post: operations["undo_api_v1_photos__photo_id__undo_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -754,15 +874,15 @@ export interface components {
              */
             pairing_mode: "two_page" | "scan_order" | "fronts_only";
         };
-        /** BulkIn */
-        BulkIn: {
+        /** BulkItem */
+        BulkItem: {
             /**
-             * Action
-             * @enum {string}
+             * Photo Id
+             * Format: uuid
              */
-            action: "discard" | "no_back" | "looks_right";
-            /** Items */
-            items: (components["schemas"]["BulkPhoto"] | components["schemas"]["BulkSide"])[];
+            photo_id: string;
+            /** Version */
+            version: number;
         };
         /** BulkOut */
         BulkOut: {
@@ -778,6 +898,34 @@ export interface components {
             photo_id: string;
             /** Version */
             version: number;
+        };
+        /** BulkResult */
+        BulkResult: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Items */
+            items: components["schemas"]["BulkItem"][];
+        };
+        /** BulkSet */
+        BulkSet: {
+            /** Add Album */
+            add_album?: string | null;
+            /** Add Tags */
+            add_tags?: string[] | null;
+            /** Date Text */
+            date_text?: string | null;
+            place?: components["schemas"]["PlaceIn"] | null;
+            /** Remove Album */
+            remove_album?: string | null;
+            /** Remove Tags */
+            remove_tags?: string[] | null;
+            /** Rotation Delta */
+            rotation_delta?: (90 | 180 | 270) | null;
+            /** Trash */
+            trash?: true | null;
         };
         /**
          * BulkSide
@@ -838,6 +986,28 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HistoryOut */
+        HistoryOut: {
+            /** Batch Id */
+            batch_id: string | null;
+            /**
+             * Changed At
+             * Format: date-time
+             */
+            changed_at: string;
+            changed_by: components["schemas"]["OwnerRef"] | null;
+            /** Field */
+            field: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** New Value */
+            new_value: unknown;
+            /** Old Value */
+            old_value: unknown;
         };
         /** ImportStatus */
         ImportStatus: {
@@ -952,6 +1122,134 @@ export interface components {
         PhotoIds: {
             /** Photo Ids */
             photo_ids: string[];
+        };
+        /** PhotoItem */
+        PhotoItem: {
+            /** Date Approximate */
+            date_approximate: boolean;
+            /** Date Precision */
+            date_precision: string | null;
+            /** Date Text */
+            date_text: string | null;
+            /** Date Value */
+            date_value: string | null;
+            /** Front Edit Version */
+            front_edit_version: number;
+            /**
+             * Front Side Id
+             * Format: uuid
+             */
+            front_side_id: string;
+            /** Has Back */
+            has_back: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+        };
+        /** PhotoOut */
+        PhotoOut: {
+            /** Albums */
+            albums: components["schemas"]["AlbumRef"][];
+            back: components["schemas"]["PhotoSideOut"] | null;
+            /** Back Names */
+            back_names: string | null;
+            /** Back Text */
+            back_text: string | null;
+            /** Caption */
+            caption: string | null;
+            /** Date Approximate */
+            date_approximate: boolean;
+            /** Date Precision */
+            date_precision: string | null;
+            /** Date Text */
+            date_text: string | null;
+            /** Date Value */
+            date_value: string | null;
+            /** Deleted At */
+            deleted_at: string | null;
+            front: components["schemas"]["PhotoSideOut"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Latitude */
+            latitude: number | null;
+            /** Longitude */
+            longitude: number | null;
+            /** Own Description */
+            own_description: string | null;
+            /** Place Name */
+            place_name: string | null;
+            /** Tags */
+            tags: components["schemas"]["TagRef"][];
+            /** Version */
+            version: number;
+        };
+        /** PhotoPage */
+        PhotoPage: {
+            /** Items */
+            items: components["schemas"]["PhotoItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * PhotoPatch
+         * @description Only the fields that are sent are written.
+         */
+        PhotoPatch: {
+            /**
+             * Albums
+             * @default []
+             */
+            albums: string[];
+            /** Back Names */
+            back_names?: string | null;
+            /** Back Text */
+            back_text?: string | null;
+            /** Caption */
+            caption?: string | null;
+            /** Date Text */
+            date_text?: string | null;
+            /** Own Description */
+            own_description?: string | null;
+            place?: components["schemas"]["PlaceIn"] | null;
+            /**
+             * Tags
+             * @default []
+             */
+            tags: string[];
+            /** Version */
+            version: number;
+        };
+        /** PhotoSideOut */
+        PhotoSideOut: {
+            /** Crop */
+            crop: number[][] | null;
+            /** Crop Origin */
+            crop_origin: string;
+            /** Edit Version */
+            edit_version: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Rotation */
+            rotation: number;
+        };
+        /** PlaceIn */
+        PlaceIn: {
+            /** Latitude */
+            latitude?: number | null;
+            /** Longitude */
+            longitude?: number | null;
+            /** Name */
+            name?: string | null;
         };
         /** ProfileIn */
         ProfileIn: {
@@ -1117,6 +1415,24 @@ export interface components {
             /** Photo Count */
             photo_count: number;
         };
+        /** TagRef */
+        TagRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** UndoIn */
+        UndoIn: {
+            /**
+             * Change Id
+             * Format: uuid
+             */
+            change_id: string;
+        };
         /** UnsessionedOut */
         UnsessionedOut: {
             /** Waiting Backs */
@@ -1194,6 +1510,22 @@ export interface components {
             file_id: string | null;
             /** Side Id */
             side_id: string | null;
+        };
+        /** BulkIn */
+        umseitig__imports__schemas__BulkIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "discard" | "no_back" | "looks_right";
+            /** Items */
+            items: (components["schemas"]["BulkPhoto"] | components["schemas"]["BulkSide"])[];
+        };
+        /** BulkIn */
+        umseitig__library__schemas__BulkIn: {
+            /** Items */
+            items: components["schemas"]["BulkItem"][];
+            set: components["schemas"]["BulkSet"];
         };
     };
     responses: never;
@@ -1482,6 +1814,37 @@ export interface operations {
             };
         };
     };
+    undo_batch_api_v1_changes__batch_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     parse_api_v1_dates_parse_post: {
         parameters: {
             query?: never;
@@ -1707,7 +2070,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BulkIn"];
+                "application/json": components["schemas"]["umseitig__imports__schemas__BulkIn"];
             };
         };
         responses: {
@@ -1863,6 +2226,141 @@ export interface operations {
             };
         };
     };
+    list_photos_api_v1_photos_get: {
+        parameters: {
+            query?: {
+                album_id?: string | null;
+                tag_id?: string | null;
+                undated?: boolean;
+                crop_check?: boolean;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_api_v1_photos_bulk_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["umseitig__library__schemas__BulkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_photo_api_v1_photos__photo_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_photo_api_v1_photos__photo_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_back_api_v1_photos__photo_id__back_post: {
         parameters: {
             query?: never;
@@ -1885,6 +2383,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_api_v1_photos__photo_id__download_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    photo_history_api_v1_photos__photo_id__history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_api_v1_photos__photo_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoOut"];
                 };
             };
             /** @description Validation Error */
