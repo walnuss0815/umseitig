@@ -12,8 +12,12 @@
     "github-actions",
     "dockerfile",
     "docker-compose",
+    "kubernetes",
     "custom.regex"
   ],
+  "kubernetes": {
+    "managerFilePatterns": ["/^charts/umseitig/ci/postgres\\.yaml$/"]
+  },
   "customManagers": [
     {
       "customType": "regex",

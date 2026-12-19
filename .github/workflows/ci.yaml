@@ -22,7 +22,8 @@ env:
   KIND_VERSION: v0.33.0
   # renovate: datasource=github-releases depName=yannh/kubeconform
   KUBECONFORM_VERSION: v0.8.0
-  # sha256 of kubeconform-linux-amd64.tar.gz for KUBECONFORM_VERSION, from its CHECKSUMS file
+  # sha256 of kubeconform-linux-amd64.tar.gz for KUBECONFORM_VERSION, from its CHECKSUMS file.
+  # Renovate bumps the version only: update this line by hand in the same PR (the install step fails on a mismatch).
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
 
 jobs:
@@ -196,6 +197,7 @@ jobs:
 
   chart:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
@@ -218,10 +220,19 @@ jobs:
           done
       - name: The schema rejects a missing or SQLite database
         run: |
-          if helm template umseitig charts/umseitig; then exit 1; fi
-          if helm template umseitig charts/umseitig \
-            --set secret.secretKey=0123456789abcdef0123456789abcdef \
-            --set secret.databaseUrl=sqlite:////data/umseitig.db; then exit 1; fi
+          expect_schema_error() {
+            if out=$(helm template umseitig charts/umseitig "$@" 2>&1); then
+              echo "helm template accepted: $*" >&2
+              exit 1
+            fi
+            grep -q "values don't meet the specifications of the schema" <<<"$out" || { echo "$out" >&2; exit 1; }
+          }
+          expect_schema_error
+          expect_schema_error --set secret.secretKey=0123456789abcdef0123456789abcdef \
+            --set secret.databaseUrl=sqlite:////data/umseitig.db
+          expect_schema_error --set secret.existingSecret=mine --set oidc.clientSecret=plain
+          expect_schema_error --set secret.existingSecret=mine --set app.replicas=2
+          expect_schema_error --set secret.existingSecret=mine --set app.replicas=0
 
   kind:
     needs: [chart]
@@ -248,12 +259,27 @@ jobs:
             git archive "$base" | tar -x -C "$RUNNER_TEMP/base"
             echo "chart=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Build the images
-        run: |
-          docker build --provenance=false -t umseitig-ci:head .
-          if [ "${{ steps.base.outputs.chart }}" = true ]; then
-            docker build --provenance=false -t umseitig-ci:base "$RUNNER_TEMP/base"
-          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the current image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: umseitig-ci:head
+          provenance: false
+          cache-from: |
+            type=gha
+            type=gha,scope=kind-head
+          cache-to: type=gha,scope=kind-head,mode=max
+      - name: Build the previous image
+        if: steps.base.outputs.chart == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/base
+          load: true
+          tags: umseitig-ci:base
+          provenance: false
+          cache-from: type=gha
       - name: Load the images into kind
         run: |
           tags=("head")
@@ -292,8 +318,11 @@ jobs:
         if: failure()
         run: |
           kubectl get all,pvc
+          kubectl get events --sort-by=.lastTimestamp
           kubectl describe pods
-          kubectl logs --all-containers --prefix --tail=100 -l app.kubernetes.io/name=umseitig
+          kubectl logs deployment/postgres --tail=100 || true
+          kubectl logs --all-containers --prefix --tail=100 -l app.kubernetes.io/name=umseitig || true
+          kubectl logs --previous --all-containers --prefix --tail=100 -l app.kubernetes.io/name=umseitig || true
 
   image:
     needs: [guard, backend, immich, frontend, e2e, licenses, chart, kind]
