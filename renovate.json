@@ -18,13 +18,18 @@
     {
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/ci\\.yaml$/"],
-      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+UV_VERSION: (?<currentValue>\\S+)"]
+      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+[A-Z_]+_VERSION: (?<currentValue>\\S+)"]
     },
     {
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/ci\\.yaml$/"],
       "matchStrings": ["DEX_IMAGE: (?<depName>ghcr\\.io/dexidp/dex):(?<currentValue>\\S+)@(?<currentDigest>sha256:[0-9a-f]+)"],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^charts/umseitig/values\\.yaml$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+release: (?<currentValue>\\S+)"]
     }
   ],
   "packageRules": [

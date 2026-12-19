@@ -16,6 +16,14 @@ env:
   # renovate: datasource=docker depName=ghcr.io/astral-sh/uv
   UV_VERSION: 0.13.5
   DEX_IMAGE: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+  # renovate: datasource=github-releases depName=helm/helm
+  HELM_VERSION: v4.3.3
+  # renovate: datasource=github-releases depName=kubernetes-sigs/kind
+  KIND_VERSION: v0.33.0
+  # renovate: datasource=github-releases depName=yannh/kubeconform
+  KUBECONFORM_VERSION: v0.8.0
+  # sha256 of kubeconform-linux-amd64.tar.gz for KUBECONFORM_VERSION, from its CHECKSUMS file
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
 
 jobs:
   guard:
@@ -186,8 +194,109 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix flake check
 
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Install kubeconform
+        run: |
+          curl -sSLf -o "$RUNNER_TEMP/kubeconform.tgz" \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/kubeconform.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/kubeconform.tgz" -C "$RUNNER_TEMP" kubeconform
+          sudo install "$RUNNER_TEMP/kubeconform" /usr/local/bin/kubeconform
+      - run: helm lint charts/umseitig -f charts/umseitig/ci/values.yaml
+      - run: helm lint charts/umseitig -f charts/umseitig/ci/full-values.yaml
+      - name: Render and validate
+        run: |
+          for values in values full-values; do
+            helm template umseitig charts/umseitig -f "charts/umseitig/ci/$values.yaml" \
+              | kubeconform -strict -summary -kubernetes-version 1.35.0
+          done
+      - name: The schema rejects a missing or SQLite database
+        run: |
+          if helm template umseitig charts/umseitig; then exit 1; fi
+          if helm template umseitig charts/umseitig \
+            --set secret.secretKey=0123456789abcdef0123456789abcdef \
+            --set secret.databaseUrl=sqlite:////data/umseitig.db; then exit 1; fi
+
+  kind:
+    needs: [chart]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: ${{ env.KIND_VERSION }}
+          cluster_name: umseitig
+      - name: Find the base commit
+        id: base
+        run: |
+          # first parent: the target branch of a pull request, the previous commit on main
+          base=$(git rev-parse -q --verify HEAD^1 || true)
+          if [ -n "$base" ] && git cat-file -e "$base:charts/umseitig/Chart.yaml" 2>/dev/null; then
+            mkdir "$RUNNER_TEMP/base"
+            git archive "$base" | tar -x -C "$RUNNER_TEMP/base"
+            echo "chart=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build the images
+        run: |
+          docker build --provenance=false -t umseitig-ci:head .
+          if [ "${{ steps.base.outputs.chart }}" = true ]; then
+            docker build --provenance=false -t umseitig-ci:base "$RUNNER_TEMP/base"
+          fi
+      - name: Load the images into kind
+        run: |
+          tags=("head")
+          [ "${{ steps.base.outputs.chart }}" = true ] && tags=("base" "head")
+          for tag in "${tags[@]}"; do
+            docker save "umseitig-ci:$tag" -o "$RUNNER_TEMP/$tag.tar"
+            kind load image-archive "$RUNNER_TEMP/$tag.tar" --name umseitig
+          done
+      - name: Install PostgreSQL
+        run: |
+          kubectl apply -f charts/umseitig/ci/postgres.yaml
+          kubectl rollout status deployment/postgres --timeout=180s
+      - name: Install the previous build
+        run: |
+          # without a chart on the base, the current chart and image are installed first
+          if [ "${{ steps.base.outputs.chart }}" = true ]; then
+            chart="$RUNNER_TEMP/base/charts/umseitig"
+            tag="base"
+          else
+            chart=charts/umseitig
+            tag="head"
+          fi
+          helm install umseitig "$chart" -f "$chart/ci/values.yaml" --set "image.tag=$tag" --wait --timeout 5m
+      - name: Seed a photo
+        env:
+          IMAGE: umseitig-ci:head
+          STATE_DIR: ${{ runner.temp }}/smoke
+        run: bash charts/umseitig/ci/smoke.sh seed
+      - name: Upgrade to this build
+        run: helm upgrade umseitig charts/umseitig -f charts/umseitig/ci/values.yaml --set image.tag=head --wait --timeout 5m
+      - name: The photo is still there
+        env:
+          STATE_DIR: ${{ runner.temp }}/smoke
+        run: bash charts/umseitig/ci/smoke.sh verify
+      - name: Show the cluster state
+        if: failure()
+        run: |
+          kubectl get all,pvc
+          kubectl describe pods
+          kubectl logs --all-containers --prefix --tail=100 -l app.kubernetes.io/name=umseitig
+
   image:
-    needs: [guard, backend, immich, frontend, e2e, licenses]
+    needs: [guard, backend, immich, frontend, e2e, licenses, chart, kind]
     runs-on: ubuntu-latest
     permissions:
       contents: read
