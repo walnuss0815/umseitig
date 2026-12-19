@@ -47,14 +47,15 @@ def _process(
     item.attempts += 1
     db.commit()  # before the work, so that an item that kills the worker is not tried forever
     if item.attempts > MAX_ITEM_ATTEMPTS:
-        _fail(db, item, "too_many_attempts")
+        _fail(db, item, item.error or "too_many_attempts")  # the last trouble is the reason
         return
     built = None
     try:
         photo = db.get(Photo, item.photo_id)
         if not usable(photo):
             raise ExportError("photo_gone")
-        assert photo is not None and item.album_name is not None  # noqa: S101
+        assert photo is not None  # noqa: S101
+        resumed = item.file_sha1 is not None  # an earlier try got as far as sending
         if item.state == "waiting":
             item.photo_version = photo.version
             built = build_export_file(
@@ -67,16 +68,23 @@ def _process(
             )
             item.file_sha256, item.file_sha1 = built.sha256, built.sha1
             db.commit()  # the checksums are saved before anything is sent
-        if item.album_name not in albums:
-            albums[item.album_name] = client.prepare_album(item.album_name)
-        result = client.send(built, item, albums[item.album_name], photo)
+        album = None
+        if item.album_name is not None:
+            if item.album_name not in albums:
+                albums[item.album_name] = _prepare_album(db, run, client, item.album_name)
+            album = albums[item.album_name]
+        result = client.send(built, item, album, photo, resumed)
         item.state, item.remote_id, item.error = result.state, result.remote_id, None
         if result.file_name:
             item.file_name = result.file_name
+        item.attempts -= 1  # only tries that went wrong count
         db.commit()
-    except TargetUnreachable:
+    except TargetUnreachable as error:
         db.rollback()
-        item.attempts -= 1  # the target was at fault, not the photo
+        if error.counts:
+            item.error = error.code  # the reason, should this be the last try
+        else:
+            item.attempts -= 1  # the target was at fault, not the photo
         db.commit()
         raise
     except Exception as error:
@@ -87,6 +95,20 @@ def _process(
     finally:
         if built is not None:
             built.path.unlink(missing_ok=True)
+
+
+def _prepare_album(db: Session, run: ExportRun, client: TargetClient, name: str) -> Any:
+    """Looks up or creates the album with the target row locked, so that two runs to one target
+    do not both create it (SQLite has no row locks; its writers wait for each other anyway)."""
+    db.execute(select(ExportTarget.id).where(ExportTarget.id == run.target_id).with_for_update())
+    try:
+        return client.prepare_album(name)
+    finally:
+        db.commit()  # ends the lock
+
+
+def _delay(error: TargetUnreachable) -> timedelta:
+    return KEY_DELAY if error.key else UNREACHABLE_DELAY
 
 
 def _wait(db: Session, run: ExportRun, code: str, delay: timedelta) -> NoReturn:
@@ -113,7 +135,7 @@ def _client(db: Session, settings: Settings, run: ExportRun) -> TargetClient | N
         _wait(db, run, "target_key_unreadable", KEY_DELAY)
     except TargetUnreachable as error:
         log.warning("target %s unreachable: %s", target.name, error)
-        _wait(db, run, error.code, UNREACHABLE_DELAY)
+        _wait(db, run, error.code, _delay(error))
     return client
 
 
@@ -170,7 +192,7 @@ def run_batch(engine: Engine, settings: Settings, run_id: uuid.UUID) -> bool:
                 _process(db, settings, run, item, client, albums)
             except TargetUnreachable as error:
                 log.warning("target went away during an export: %s", error)
-                _wait(db, run, error.code, UNREACHABLE_DELAY)
+                _wait(db, run, error.code, _delay(error))
         return _finish(db, run)
 
 

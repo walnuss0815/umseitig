@@ -278,7 +278,7 @@ def test_run_writes_files_with_metadata(
         ("done", "kids/Urlaub/1974-06-15_001.jpg"),
         ("done", "kids/Urlaub/undated_002.jpg"),
     ]
-    assert all(i.file_sha256 and i.file_sha1 and i.attempts == 1 for i in rows)
+    assert all(i.file_sha256 and i.file_sha1 and i.attempts == 0 for i in rows)
     detail = editor.get(f"/api/v1/exports/{run['id']}").json()
     assert (detail["state"], detail["counts"]["done"], detail["failed"]) == ("done", 2, [])
     assert detail["finished_at"] is not None

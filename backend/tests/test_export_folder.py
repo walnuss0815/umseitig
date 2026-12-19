@@ -14,9 +14,10 @@ from umseitig.export.targets import folder as folder_module
 from umseitig.export.targets import open_target
 from umseitig.export.targets.base import TargetError, TargetUnreachable
 from umseitig.export.targets.folder import FolderTarget
-from umseitig.models import ExportItem, ExportTarget
+from umseitig.models import ExportItem, ExportTarget, Photo
 
 NAME = "1974-06-14_001.jpg"
+PHOTO = Photo()
 
 
 class Crash(BaseException):
@@ -61,7 +62,7 @@ def files(root: Path) -> list[str]:
 
 def test_writes_into_album_folder(target: FolderTarget, root: Path, tmp_path: Path) -> None:
     target.check()
-    result = target.send(built(tmp_path), item(), target.prepare_album("Urlaub"))
+    result = target.send(built(tmp_path), item(), target.prepare_album("Urlaub"), PHOTO)
     assert (result.state, result.remote_id) == ("done", f"kids/Urlaub/{NAME}")
     assert result.file_name == NAME
     assert files(root) == [f"kids/Urlaub/{NAME}"]
@@ -73,7 +74,7 @@ def test_existing_file_is_never_overwritten(
     folder = target.prepare_album("Urlaub")
     (folder / NAME).write_bytes(b"precious")
     (folder / "1974-06-14_002.jpg").write_bytes(b"also precious")
-    result = target.send(built(tmp_path), item(), folder)
+    result = target.send(built(tmp_path), item(), folder, PHOTO)
     assert result.file_name == "1974-06-14_003.jpg"
     assert (folder / NAME).read_bytes() == b"precious"
     assert (folder / "1974-06-14_002.jpg").read_bytes() == b"also precious"
@@ -86,7 +87,7 @@ def test_same_bytes_under_the_name_count_as_already_there(
 ) -> None:
     folder = target.prepare_album("Urlaub")
     (folder / NAME).write_bytes(b"jpeg bytes")
-    result = target.send(built(tmp_path), item(), folder)
+    result = target.send(built(tmp_path), item(), folder, PHOTO)
     assert (result.state, result.file_name) == ("already_there", NAME)
     assert files(root) == [f"kids/Urlaub/{NAME}"]
 
@@ -105,7 +106,7 @@ def test_a_crash_leaves_only_a_hidden_file_and_the_next_run_removes_it(
 
     monkeypatch.setattr(os, "link", die)
     with pytest.raises(Crash):
-        target.send(built(tmp_path), item(), folder)
+        target.send(built(tmp_path), item(), folder, PHOTO)
     left = files(root)
     assert len(left) == 1
     assert Path(left[0]).name.startswith(".") and left[0].endswith(".tmp")
@@ -139,7 +140,7 @@ def test_failure_before_the_link_removes_the_hidden_file(
 
     monkeypatch.setattr(os, "link", full)
     with pytest.raises(OSError, match="no space") as caught:
-        target.send(built(tmp_path), item(), folder)
+        target.send(built(tmp_path), item(), folder, PHOTO)
     assert files(root) == []
     assert target.describe_error(caught.value) == "disk_full"
 
@@ -158,12 +159,13 @@ def test_without_hard_links_it_renames_and_still_never_overwrites(
     monkeypatch.setattr(os, "link", no_links)
     folder = target.prepare_album("Urlaub")
     (folder / NAME).write_bytes(b"precious")
-    result = target.send(built(tmp_path), item(), folder)
+    result = target.send(built(tmp_path), item(), folder, PHOTO)
     assert result.file_name == "1974-06-14_002.jpg"
     assert (folder / NAME).read_bytes() == b"precious"
     assert (folder / "1974-06-14_002.jpg").read_bytes() == b"jpeg bytes"
     assert not [f for f in files(root) if ".tmp" in f]
-    assert target.send(built(tmp_path, b"other"), item(), folder).file_name.endswith("003.jpg")  # type: ignore[union-attr]
+    other = target.send(built(tmp_path, b"other"), item(), folder, PHOTO)
+    assert (other.file_name or "").endswith("003.jpg")
 
 
 def test_album_names_cannot_leave_the_folder(
@@ -197,7 +199,7 @@ def test_subfolder_through_a_link_out_of_the_export_dir_is_refused(
 
 def test_nothing_to_send_without_a_file(target: FolderTarget) -> None:
     with pytest.raises(TargetError):
-        target.send(None, item(), target.prepare_album("Urlaub"))
+        target.send(None, item(), target.prepare_album("Urlaub"), PHOTO)
 
 
 def test_a_file_of_another_size_is_not_hashed(
@@ -214,7 +216,7 @@ def test_a_file_of_another_size_is_not_hashed(
         return real(path)
 
     monkeypatch.setattr(folder_module, "_sha256", spy)
-    result = target.send(built(tmp_path), item(), folder)
+    result = target.send(built(tmp_path), item(), folder, PHOTO)
     assert result.file_name == "1974-06-14_003.jpg"
     assert hashed == [folder / "1974-06-14_002.jpg"]
 
@@ -247,3 +249,14 @@ def test_an_album_folder_that_is_a_link_out_is_refused(
     with pytest.raises(TargetError, match="folder_outside_export_dir"):
         target.prepare_album("Urlaub")
     assert list(outside.iterdir()) == []
+
+
+def test_test_reports_a_usable_folder(target: FolderTarget) -> None:
+    result = target.test()
+    assert (result.ok, result.error, result.version) == (True, None, None)
+
+
+def test_test_reports_why_a_folder_is_unusable(settings: Settings, tmp_path: Path) -> None:
+    gone = settings.model_copy(update={"export_dir": tmp_path / "unplugged"})
+    result = open_target(gone, ExportTarget(type="folder", settings={})).test()
+    assert (result.ok, result.error) == (False, "export_dir_missing")

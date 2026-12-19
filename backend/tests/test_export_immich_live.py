@@ -14,14 +14,14 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from tests.exporthelpers import seed_photo
 from tests.test_export_immich import album, items, run_all, run_row, start
 from umseitig.config import Settings
 from umseitig.export import secrets
-from umseitig.models import ExportTarget, Photo
+from umseitig.models import ExportItem, ExportTarget, Photo
 
 # read now: the autouse fixture of conftest.py removes UMSEITIG_* from the environment
 URL = os.environ.get("UMSEITIG_TEST_IMMICH_URL", "")
@@ -92,3 +92,19 @@ def test_three_photos_twice(
     assert len(found) == 1  # the second run reused the album
     # the key may not read assets, so the album can only be asked how many it holds
     assert found[0]["assetCount"] == 3
+
+    # a photo without an album is done once Immich has it, and a try that died after sending
+    # finds the asset again by its checksum
+    loose = start(admin, target, [unique_photo(db, settings, tmp_path, 4)])
+    run_all(engine, settings, loose)
+    [row] = items(db, loose)
+    assert (row.state, row.album_name) == ("done", None), row.error
+    asset_id = row.remote_id
+    run = run_row(db, loose)
+    run.state = "running"
+    [row] = db.scalars(select(ExportItem).where(ExportItem.run_id == run.id))
+    row.state, row.remote_id = "waiting", None
+    db.commit()
+    run_all(engine, settings, loose)
+    [row] = items(db, loose)
+    assert (row.state, row.remote_id) == ("already_there", asset_id)

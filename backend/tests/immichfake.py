@@ -1,5 +1,6 @@
 import json
 import re
+import ssl
 from collections.abc import Callable
 from typing import Any
 
@@ -17,6 +18,7 @@ class FakeImmich:
         self.key = KEY
         self.permissions: list[str] = list(ALL)
         self.down = False
+        self.tls_broken = False
         self.lose_next_upload_response = False
         self.before: Callable[[httpx2.Request], httpx2.Response | None] | None = None
         self.assets: dict[str, dict[str, Any]] = {}  # by SHA-1, as Immich dedupes
@@ -42,6 +44,9 @@ class FakeImmich:
         self.requests.append(request)
         if self.down:
             raise httpx2.ConnectError("refused", request=request)
+        if self.tls_broken:
+            error = httpx2.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED]", request=request)
+            raise error from ssl.SSLCertVerificationError("self-signed certificate")
         if path == "/api/server/version":
             return self.json(
                 200, {"major": self.major, "minor": 4 if self.major == 3 else 0, "patch": 2}
@@ -60,6 +65,8 @@ class FakeImmich:
             return self.add_to_album(request, match[1])
         if (request.method, path) == ("POST", "/api/assets"):
             return self.upload(request)
+        if (request.method, path) == ("POST", "/api/assets/bulk-upload-check"):
+            return self.bulk_check(request)
         return self.json(404, {"message": "Cannot " + request.method})
 
     def list_albums(self, request: httpx2.Request) -> httpx2.Response:
@@ -90,6 +97,24 @@ class FakeImmich:
                 album["assets"].append(asset_id)
                 results.append({"id": asset_id, "success": True})
         return self.json(200, results)
+
+    def bulk_check(self, request: httpx2.Request) -> httpx2.Response:
+        assert request.headers["content-type"].startswith("application/json")
+        results: list[dict[str, Any]] = []
+        for wanted in json.loads(request.content)["assets"]:
+            known = self.assets.get(wanted["checksum"])
+            if known:
+                results.append(
+                    {
+                        "id": wanted["id"],
+                        "action": "reject",
+                        "reason": "duplicate",
+                        "assetId": known["id"],
+                    }
+                )
+            else:
+                results.append({"id": wanted["id"], "action": "accept"})
+        return self.json(200, {"results": results})
 
     def upload(self, request: httpx2.Request) -> httpx2.Response:
         checksum = request.headers.get("x-immich-checksum")

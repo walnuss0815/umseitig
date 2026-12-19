@@ -8,11 +8,19 @@ from umseitig.models import ExportItem, Photo
 
 
 class TargetUnreachable(Exception):
-    """The target cannot be used right now (folder missing, server down); items stay untouched."""
+    """The target cannot be used right now (folder missing, server down); items stay untouched.
 
-    def __init__(self, code: str, detail: str = "") -> None:
+    `counts`: the trouble came with one item, so the try stays counted and `code` is kept as the
+    item's reason if it is the last one. `key`: only a new key helps, so the run waits longer.
+    """
+
+    def __init__(
+        self, code: str, detail: str = "", *, counts: bool = False, key: bool = False
+    ) -> None:
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
+        self.counts = counts
+        self.key = key
 
 
 class TargetError(Exception):
@@ -51,11 +59,20 @@ class TargetClient(Protocol):
     def extra_tags(self, photo: Photo, language: str) -> tuple[str, ...]:
         """Tags only this target wants in the file, besides the photo's own."""
 
+    def test(self) -> CheckResult:
+        """The "test connection" answer; never raises for a target that is merely unusable."""
+
     def send(
-        self, built: BuiltFile | None, item: ExportItem, album: Any, photo: Photo | None = None
+        self,
+        built: BuiltFile | None,
+        item: ExportItem,
+        album: Any,
+        photo: Photo,
+        resumed: bool = False,
     ) -> SendResult:
         """Sends the file. `built` is None for an item that is already `sent`: only the album
-        step is left."""
+        step is left. `album` is None when the photo has none (and the target wants none).
+        `resumed`: an earlier try got as far as sending, so the target may have the file."""
 
     def describe_error(self, error: Exception) -> str:
         """A short code for the failed item."""

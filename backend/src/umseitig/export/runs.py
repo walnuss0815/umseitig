@@ -139,6 +139,17 @@ def create_run(
         )
         for photo in photos
     }
+    # Immich files only what has an album: a photo without one lands in no album there
+    unfiled = {
+        p.id
+        for p in photos
+        if target.type == "immich"
+        and not (
+            chosen
+            or (origin_names.get(p.origin_album_id) if p.origin_album_id else None)
+            or own[p.id]
+        )
+    }
     # photos sent before take no number: the folder target counts on from what is already there
     named = {
         n.photo_id: n
@@ -155,13 +166,13 @@ def create_run(
         item = ExportItem(
             run_id=run.id,
             photo_id=photo.id,
-            album_name=albums[photo.id],
+            album_name=None if photo.id in unfiled else albums[photo.id],
             photo_version=photo.version,
         )
         if photo.id in done:
             item.state = "skipped"
         else:
-            item.album_name = named[photo.id].folder
+            item.album_name = None if photo.id in unfiled else named[photo.id].folder
             item.file_name = named[photo.id].name
         db.add(item)
     if len(done) == len(photos):

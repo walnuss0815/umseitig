@@ -10,7 +10,7 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, event, select
 from sqlalchemy.orm import Session
 
 from tests.exporthelpers import make_image, read_tags, seed_photo
@@ -152,6 +152,7 @@ def test_full_run_sends_every_photo_into_its_album(
 
     rows = items(db, run_id)
     assert {r.state for r in rows} == {"done"}
+    assert {r.attempts for r in rows} == {0}  # only failed tries count
     assert {r.remote_id for r in rows} == {a["id"] for a in immich.assets.values()}
     assert {r.file_sha1 for r in rows} == set(immich.assets)
     for row in rows:
@@ -224,15 +225,14 @@ def test_crash_after_upload_repeats_only_the_album_step(
     engine: Engine,
     settings: Settings,
 ) -> None:
-    photo = make.photo()
-    run_id = start(editor, target, [photo])
+    run_id = start_in_album(editor, db, target, [make.photo()])
     # the album call finds the server gone: the upload before it has to stay recorded
     immich.before = lambda r: (
         (_ for _ in ()).throw(httpx2.ConnectError("gone", request=r)) if r.method == "PUT" else None
     )
     assert batch(engine, settings, run_id).delay == job.UNREACHABLE_DELAY
     [row] = items(db, run_id)
-    assert (row.state, row.attempts) == ("sent", 1)
+    assert (row.state, row.attempts) == ("sent", 0)
     assert row.remote_id == immich.assets[row.file_sha1 or ""]["id"]
     assert run_row(db, run_id).error == "immich_unreachable"
 
@@ -254,7 +254,7 @@ def test_crash_mid_upload_makes_no_second_copy(
     engine: Engine,
     settings: Settings,
 ) -> None:
-    run_id = start(editor, target, [make.photo()])
+    run_id = start_in_album(editor, db, target, [make.photo()])
     immich.lose_next_upload_response = True  # stored, but the answer never arrives
     batch(engine, settings, run_id)
     [row] = items(db, run_id)
@@ -262,10 +262,14 @@ def test_crash_mid_upload_makes_no_second_copy(
     assert len(immich.assets) == 1
     assert row.file_sha1 in immich.assets  # saved before the upload
 
+    assert immich.count("POST", "/api/assets/bulk-upload-check") == 0  # a first try asks nothing
     run_all(engine, settings, run_id)
     [row] = items(db, run_id)
     assert (row.state, row.remote_id) == ("already_there", next(iter(immich.assets.values()))["id"])
     assert len(immich.assets) == 1
+    # the second try asked first and did not send the file again
+    assert immich.count("POST", "/api/assets/bulk-upload-check") == 1
+    assert immich.count("POST", "/api/assets") == 1
     assert list(immich.albums.values())[0]["assets"] == [row.remote_id]
     assert run_row(db, run_id).state == "done"
 
@@ -279,18 +283,20 @@ def test_worker_death_after_upload_is_resumed_from_the_saved_state(
     engine: Engine,
     settings: Settings,
 ) -> None:
-    run_id = start(editor, target, [make.photo()])
+    run_id = start_in_album(editor, db, target, [make.photo()])
     run_all(engine, settings, run_id)
     before = len(immich.calls)
-    [row] = items(db, run_id)
-    row.state = "sent"  # what the database held when the worker was killed
     run = run_row(db, run_id)
     run.state = "running"
+    [row] = db.scalars(select(ExportItem).where(ExportItem.run_id == run.id))
+    row.state = "sent"  # what the database held when the worker was killed
     del immich.albums[next(iter(immich.albums))]["assets"][:]
     db.commit()
     run_all(engine, settings, run_id)
-    assert [c for c in immich.calls[before:] if c[1] == "/api/assets"] == []
-    assert [r.state for r in items(db, run_id)] == ["done"]
+    assert [c for c in immich.calls[before:] if c[1].startswith("/api/assets")] == []
+    [row] = items(db, run_id)
+    assert row.state == "done"
+    assert list(immich.albums.values())[0]["assets"] == [row.remote_id]
 
 
 # --- albums --------------------------------------------------------------------------------
@@ -421,7 +427,7 @@ def test_rejected_key_makes_the_run_wait_with_a_reason(
     assert (run_row(db, run_id).state, run_row(db, run_id).error) == ("done", None)
 
 
-def test_key_rejected_in_the_middle_of_a_batch_waits_too(
+def test_key_rejected_in_the_middle_of_a_batch_waits_for_a_new_key(
     immich: FakeImmich,
     editor: TestClient,
     db: Session,
@@ -432,13 +438,37 @@ def test_key_rejected_in_the_middle_of_a_batch_waits_too(
 ) -> None:
     run_id = start(editor, target, [make.photo()])
     immich.before = lambda r: (
-        immich.json(403, {"message": "Missing required permission"})
-        if r.url.path == "/api/assets"
-        else None
+        immich.json(401, {"message": "Invalid API key"}) if r.url.path == "/api/assets" else None
     )
-    batch(engine, settings, run_id)
+    assert batch(engine, settings, run_id).delay == job.KEY_DELAY
     assert [(r.state, r.attempts) for r in items(db, run_id)] == [("waiting", 0)]
     assert run_row(db, run_id).error == "immich_key_rejected"
+
+
+def test_forbidden_fails_only_that_item(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    uploads: list[httpx2.Request] = []
+
+    def first_is_forbidden(request: httpx2.Request) -> httpx2.Response | None:
+        if request.url.path == "/api/assets":
+            uploads.append(request)
+            if len(uploads) == 1:
+                return immich.json(403, {"message": "Missing required permission: asset.upload"})
+        return None
+
+    immich.before = first_is_forbidden
+    run_id = start(editor, target, [make.photo(), make.photo(), make.photo()])
+    run_all(engine, settings, run_id)
+    assert sorted(r.state for r in items(db, run_id)) == ["done", "done", "failed"]
+    assert next(r.error for r in items(db, run_id) if r.state == "failed") == "immich_forbidden"
+    assert run_row(db, run_id).state == "failed"
 
 
 def test_server_down_waits_without_failing_items(
@@ -460,7 +490,7 @@ def test_server_down_waits_without_failing_items(
     assert {r.state for r in items(db, run_id)} == {"done"}
 
 
-def test_server_error_on_upload_waits_without_failing_the_item(
+def test_server_error_on_an_asset_counts_as_a_try(
     immich: FakeImmich,
     editor: TestClient,
     db: Session,
@@ -473,9 +503,49 @@ def test_server_error_on_upload_waits_without_failing_the_item(
     immich.before = lambda r: (
         immich.json(503, {"message": "busy"}) if r.url.path == "/api/assets" else None
     )
-    batch(engine, settings, run_id)
-    assert [(r.state, r.attempts) for r in items(db, run_id)] == [("waiting", 0)]
+    assert batch(engine, settings, run_id).delay == job.UNREACHABLE_DELAY
+    [row] = items(db, run_id)
+    assert (row.state, row.attempts, row.error) == ("waiting", 1, "immich_server_error")
     assert run_row(db, run_id).error == "immich_server_error"
+
+
+def test_an_asset_that_always_gets_a_server_error_fails_after_three_tries(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    bad: list[str] = []
+
+    def one_asset_breaks_the_server(request: httpx2.Request) -> httpx2.Response | None:
+        if request.url.path == "/api/assets":
+            checksum = request.headers["x-immich-checksum"]
+            bad.append(checksum) if not bad else None
+            if checksum == bad[0]:
+                return immich.json(503, {"message": "boom"})
+        return None
+
+    immich.before = one_asset_breaks_the_server
+    run_id = start(editor, target, [make.photo(), make.photo(), make.photo()])
+    waits = 0
+    while True:
+        try:
+            if not job.run_batch(engine, settings, uuid.UUID(run_id)):
+                break
+        except RetryLater:
+            waits += 1
+            assert waits < 10
+    rows = items(db, run_id)
+    assert sorted(r.state for r in rows) == ["done", "done", "failed"]
+    failed = next(r for r in rows if r.state == "failed")
+    assert failed.error == "immich_server_error"
+    assert failed.file_sha1 == bad[0]
+    uploads = [r for r in immich.requests if r.headers.get("x-immich-checksum") == bad[0]]
+    assert len(uploads) == 3
+    assert run_row(db, run_id).state == "failed"
 
 
 def test_client_error_on_one_asset_fails_only_that_item(
@@ -502,6 +572,128 @@ def test_client_error_on_one_asset_fails_only_that_item(
     assert sorted(r.state for r in items(db, run_id)) == ["done", "done", "failed"]
     assert next(r.error for r in items(db, run_id) if r.state == "failed") == "immich_http_413"
     assert run_row(db, run_id).state == "failed"
+
+
+def test_tls_failure_has_its_own_code(
+    immich: FakeImmich,
+    editor: TestClient,
+    admin_client: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    immich.tls_broken = True
+    body = admin_client.post(f"/api/v1/targets/{target.id}/check").json()
+    assert (body["ok"], body["error"]) == (False, "immich_tls_failed")
+    run_id = start(editor, target, [make.photo()])
+    batch(engine, settings, run_id)
+    assert run_row(db, run_id).error == "immich_tls_failed"
+    assert [(r.state, r.attempts) for r in items(db, run_id)] == [("waiting", 0)]
+
+
+# --- photos without an album -----------------------------------------------------------------
+
+
+def test_photos_without_an_album_get_no_album_in_immich(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    photos = [make.photo(), make.photo()]
+    first = start(editor, target, photos)
+    assert {r.album_name for r in items(db, first)} == {None}
+    run_all(engine, settings, first)
+    assert {r.state for r in items(db, first)} == {"done"}
+    assert {r.remote_id for r in items(db, first)} == {a["id"] for a in immich.assets.values()}
+    second = start(editor, target, photos, send_anyway=True)
+    run_all(engine, settings, second)
+    assert {r.state for r in items(db, second)} == {"already_there"}
+    assert immich.albums == {}
+    assert [c for c in immich.calls if "/api/albums" in c[1]] == []
+    assert run_row(db, second).state == "done"
+
+
+def test_photos_in_an_album_keep_it_next_to_photos_without(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    run_id = start(editor, target, [make.photo()], album_id=album(db))
+    other = start(editor, target, [make.photo()])
+    run_all(engine, settings, run_id)
+    run_all(engine, settings, other)
+    assert [r.album_name for r in items(db, run_id)] == ["Urlaub"]
+    assert [r.album_name for r in items(db, other)] == [None]
+    [found] = immich.albums.values()
+    assert len(found["assets"]) == 1
+
+
+# --- resume asks first -----------------------------------------------------------------------
+
+
+def test_a_resumed_item_whose_asset_exists_is_not_uploaded_again(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    run_id = start(editor, target, [make.photo()])
+    run_all(engine, settings, run_id)
+    run = run_row(db, run_id)
+    run.state = "running"
+    [row] = db.scalars(select(ExportItem).where(ExportItem.run_id == run.id))
+    row.state, row.remote_id = "waiting", None  # killed before the result was saved
+    db.commit()
+    run_all(engine, settings, run_id)
+    [row] = items(db, run_id)
+    assert (row.state, row.remote_id) == ("already_there", next(iter(immich.assets.values()))["id"])
+    assert immich.count("POST", "/api/assets/bulk-upload-check") == 1
+    assert immich.count("POST", "/api/assets") == 1
+
+
+# --- the target is locked while an album is made -----------------------------------------------
+
+
+def test_the_target_row_is_locked_while_an_album_is_looked_up(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    seen: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def record(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        seen.append(statement)
+
+    immich.before = lambda r: (
+        seen.append("HTTP " + r.url.path)
+        if r.url.path == "/api/albums" and r.method == "GET"
+        else None
+    )
+    run_id = start_in_album(editor, db, target, [make.photo()])
+    run_all(engine, settings, run_id)
+    event.remove(engine, "before_cursor_execute", record)
+    if engine.dialect.name != "postgresql":
+        pytest.skip("SQLite has no row locks")
+    asked = seen.index("HTTP /api/albums")
+    assert any("FROM export_target" in q and "FOR UPDATE" in q for q in seen[:asked])
 
 
 @pytest.mark.parametrize("major", [2, 5])

@@ -1,5 +1,6 @@
 import datetime as dt
 import re
+import ssl
 from typing import Any
 
 import httpx2
@@ -15,6 +16,14 @@ SUPPORTED_MAJORS = (3, 4)
 REQUIRED_PERMISSIONS = ("asset.upload", "album.read", "album.create", "albumAsset.create")
 DATE_UNKNOWN = {"de": "Datum unbekannt", "en": "date unknown"}
 TIMEOUT = httpx2.Timeout(30.0, read=300.0)  # Immich may think a while about a large upload
+
+
+def _is_tls(error: BaseException | None) -> bool:
+    while error is not None:
+        if isinstance(error, ssl.SSLError):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 class ImmichTarget:
@@ -39,8 +48,11 @@ class ImmichTarget:
 
     # --- HTTP ---------------------------------------------------------------------------------
 
-    def _request(self, method: str, path: str, **options: Any) -> httpx2.Response:
-        """One request; whatever is wrong with the server or the key raises TargetUnreachable."""
+    def _request(
+        self, method: str, path: str, *, asset: bool = False, **options: Any
+    ) -> httpx2.Response:
+        """One request. A server that cannot be reached or a key that is refused raises
+        TargetUnreachable; `asset` marks a call about one photo, whose 5xx counts as a try of it."""
         try:
             with httpx2.Client(
                 base_url=self.url,
@@ -52,20 +64,25 @@ class ImmichTarget:
         except httpx2.InvalidURL as error:
             raise TargetUnreachable("immich_url_invalid") from error
         except httpx2.HTTPError as error:
+            if _is_tls(error):
+                raise TargetUnreachable("immich_tls_failed") from None
             # the type only: a message may carry the address
             raise TargetUnreachable("immich_unreachable", type(error).__name__) from None
         status = response.status_code
-        if status in (401, 403):
-            raise TargetUnreachable("immich_key_rejected", str(status))
+        if status == 401:
+            raise TargetUnreachable("immich_key_rejected", key=True)
+        if status == 403:  # the key is known but may not do this: a matter of this photo only
+            raise TargetError("immich_forbidden")
         if status == 429 or status >= 500:
-            raise TargetUnreachable("immich_busy" if status == 429 else "immich_server_error")
+            code = "immich_busy" if status == 429 else "immich_server_error"
+            raise TargetUnreachable(code, counts=asset)
         if status >= 400:
             raise TargetError(f"immich_http_{status}")
         return response
 
-    def _json(self, method: str, path: str, **options: Any) -> Any:
+    def _json(self, method: str, path: str, *, asset: bool = False, **options: Any) -> Any:
         try:
-            return self._request(method, path, **options).json()
+            return self._request(method, path, asset=asset, **options).json()
         except ValueError:
             raise TargetError("immich_bad_response") from None
 
@@ -129,21 +146,44 @@ class ImmichTarget:
         return str(created["id"])
 
     def send(
-        self, built: BuiltFile | None, item: ExportItem, album: str, photo: Photo | None = None
+        self,
+        built: BuiltFile | None,
+        item: ExportItem,
+        album: str | None,
+        photo: Photo,
+        resumed: bool = False,
     ) -> SendResult:
         if built is None:  # the asset exists already, only the album is left
-            if not item.remote_id:
+            if album is None or not item.remote_id:
                 raise TargetError("nothing_to_send")
             self._add_to_album(album, item.remote_id)
             return SendResult("done", item.remote_id)
-        if photo is None:
-            raise TargetError("nothing_to_send")
-        asset_id, created = self._upload(built, item, photo)
+        found = self._known_asset(built) if resumed else None
+        asset_id, created = (found, False) if found else self._upload(built, item, photo)
+        if album is None:  # a photo without an album is done once Immich has it
+            return SendResult("done" if created else "already_there", asset_id)
         if created:
             return SendResult("sent", asset_id)  # saved by the caller, then the album step runs
         # a duplicate may have been uploaded by a try that died before the album step
         self._add_to_album(album, asset_id)
         return SendResult("already_there", asset_id)
+
+    def _known_asset(self, built: BuiltFile) -> str | None:
+        """The id of the asset an earlier try uploaded, so that the file is not sent twice."""
+        try:
+            body = self._json(
+                "POST",
+                "/api/assets/bulk-upload-check",
+                asset=True,
+                json={"assets": [{"id": built.path.name, "checksum": built.sha1}]},
+            )
+        except TargetError:
+            return None  # the upload itself dedupes by checksum, this only saves the transfer
+        for result in body.get("results", []) if isinstance(body, dict) else []:
+            if isinstance(result, dict) and result.get("action") == "reject":
+                if result.get("reason") == "duplicate" and result.get("assetId"):
+                    return str(result["assetId"])
+        return None
 
     def _upload(self, built: BuiltFile, item: ExportItem, photo: Photo) -> tuple[str, bool]:
         name = item.file_name or ""
@@ -155,6 +195,7 @@ class ImmichTarget:
             body = self._json(
                 "POST",
                 "/api/assets",
+                asset=True,
                 headers={"x-immich-checksum": built.sha1},
                 data={"fileCreatedAt": stamp, "fileModifiedAt": stamp, "filename": name},
                 files={"assetData": (name, file, "image/jpeg")},
@@ -165,7 +206,9 @@ class ImmichTarget:
         return str(body["id"]), status == "created"
 
     def _add_to_album(self, album: str, asset_id: str) -> None:
-        results = self._json("PUT", f"/api/albums/{album}/assets", json={"ids": [asset_id]})
+        results = self._json(
+            "PUT", f"/api/albums/{album}/assets", asset=True, json={"ids": [asset_id]}
+        )
         if not isinstance(results, list):
             raise TargetError("immich_bad_response")
         for result in results:

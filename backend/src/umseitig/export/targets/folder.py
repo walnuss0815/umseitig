@@ -12,7 +12,7 @@ from umseitig.config import Settings
 from umseitig.export.build import BuiltFile
 from umseitig.export.errors import ExportError
 from umseitig.export.names import DEFAULT_PATTERN, renumbered, sanitize
-from umseitig.export.targets.base import SendResult, TargetError, TargetUnreachable
+from umseitig.export.targets.base import CheckResult, SendResult, TargetError, TargetUnreachable
 from umseitig.models import ExportItem, ExportTarget, Photo
 
 STALE_AFTER = 3600  # seconds a dot-tmp file may be old before the next run removes it
@@ -104,13 +104,25 @@ class FolderTarget:
             except OSError:
                 continue  # somebody else removed it, or it is not ours to remove
 
+    def test(self) -> CheckResult:
+        try:
+            self.check()
+        except TargetUnreachable as error:
+            return CheckResult(ok=False, error=error.code)
+        return CheckResult(ok=True)
+
     def extra_tags(self, photo: Photo, language: str) -> tuple[str, ...]:
         return ()
 
     def send(
-        self, built: BuiltFile | None, item: ExportItem, album: Path, photo: Photo | None = None
+        self,
+        built: BuiltFile | None,
+        item: ExportItem,
+        album: Path | None,
+        photo: Photo,
+        resumed: bool = False,
     ) -> SendResult:
-        if built is None or item.file_name is None or item.album_name is None:
+        if built is None or album is None or item.file_name is None or item.album_name is None:
             raise TargetError("nothing_to_send")
         tmp = album / f".{item.file_name}.{secrets.token_hex(6)}.tmp"
         try:

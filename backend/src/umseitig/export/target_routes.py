@@ -24,7 +24,6 @@ from umseitig.export.names import DEFAULT_PATTERN, check_pattern, sanitize
 from umseitig.export.secrets import SecretUnreadable
 from umseitig.export.targets import open_target
 from umseitig.export.targets.base import CheckResult, TargetUnreachable
-from umseitig.export.targets.immich import ImmichTarget
 from umseitig.library.photos import refuse
 from umseitig.library.schemas import Strict
 from umseitig.models import ExportRun, ExportTarget, User
@@ -193,15 +192,11 @@ def check_target(target_id: uuid.UUID, _: Admin, db: DbSession, request: Request
     """Tries the target without sending anything; the reason of a failure is a code, not a 4xx."""
     target = _target(db, target_id)
     try:
-        client = open_target(request.app.state.settings, target)
-        if isinstance(client, ImmichTarget):
-            return client.test()
-        client.check()
+        return open_target(request.app.state.settings, target).test()
     except SecretUnreadable:
         return CheckResult(ok=False, error="target_key_unreadable")
-    except TargetUnreachable as error:
+    except TargetUnreachable as error:  # the target could not even be opened
         return CheckResult(ok=False, error=error.code)
-    return CheckResult(ok=True)
 
 
 @router.delete("/{target_id}", status_code=204)
