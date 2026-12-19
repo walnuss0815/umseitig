@@ -14,6 +14,7 @@ from tests.test_photos_api import seed
 from umseitig.config import Settings
 from umseitig.models import PhotoSide
 from umseitig.storage.previews import preview_relpaths
+from umseitig.streaming import ClosingResponse
 
 pytestmark = pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
 
@@ -81,3 +82,28 @@ def test_a_dropped_download_closes_the_file(
     anyio.run(call)
     assert started == [200]
     assert open_files(path) == []
+
+
+def test_a_chunk_stream_is_closed_when_the_client_drops() -> None:
+    closed: list[bool] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.body":
+            raise OSError("client went away")
+
+    async def receive() -> dict[str, Any]:
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    async def call() -> None:
+        response = ClosingResponse(iter([b"a", b"", b"c"]), close=lambda: closed.append(True))
+        with suppress(Exception):
+            await response({"type": "http", "asgi": {"version": "3.0"}}, receive, send)  # type: ignore[arg-type]
+
+    anyio.run(call)
+    assert closed == [True]  # closed once, although the stream was not read to the end
+
+
+def test_an_empty_chunk_does_not_end_a_chunk_stream() -> None:
+    body = b"".join(ClosingResponse(iter([b"a", b"", b"c"]), close=lambda: None)._reader)  # noqa: SLF001
+    assert body == b"ac"

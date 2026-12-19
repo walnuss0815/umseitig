@@ -18,6 +18,7 @@ from umseitig.export.build import BuiltFile, ExportPlan
 from umseitig.export.template import DEFAULT_TEMPLATE
 from umseitig.models import Photo
 from umseitig.storage.child import DecodeTimeout
+from umseitig.streaming import ClosingResponse
 
 LATER = dt.datetime(2026, 5, 1, tzinfo=dt.UTC)
 
@@ -266,7 +267,7 @@ def test_the_database_is_released_before_building(
     assert seen == [0]
 
 
-def test_the_streamed_file_is_closed_even_if_not_read_to_the_end(
+def test_the_streamed_file_is_closed_and_leaves_no_temp_file(
     api: TestClient,
     db: Session,
     settings: Settings,
@@ -276,11 +277,11 @@ def test_the_streamed_file_is_closed_even_if_not_read_to_the_end(
     photo = seed_photo(db, settings, make_image(tmp_path / "a.jpg"))
     opened: list[Any] = []
 
-    def careless(file: Any) -> Any:
+    def recording(file: Any, **kwargs: Any) -> ClosingResponse:
         opened.append(file)
-        yield file.read()
+        return ClosingResponse(file, **kwargs)
 
-    monkeypatch.setattr(routes, "_chunks", careless)
+    monkeypatch.setattr(routes, "ClosingResponse", recording)
     assert api.get(f"/api/v1/photos/{photo.id}/export").status_code == 200
     assert opened[0].closed
     assert tmp_files(settings) == []
