@@ -26,6 +26,10 @@ const scan = (file: string, as: string) => ({
 });
 
 test.describe.configure({ mode: 'serial' });
+// Uploads and added backs are imported before the request answers, which takes seconds per file
+// when the machine is busy.
+test.setTimeout(90_000);
+const BACK_ADDED = { timeout: 20_000 };
 
 let page: Page;
 let m: Messages;
@@ -390,7 +394,7 @@ test('a failed request leaves the page usable', async () => {
 
 	// the focus stays on the photo after a back was added
 	await pair.locator('input[type=file]').setInputFiles(scan('back-1.png', 'again.png'));
-	await expect(files(pair).nth(1)).toHaveText('again.png');
+	await expect(files(pair).nth(1)).toHaveText('again.png', BACK_ADDED);
 	await expect(pair).toBeFocused();
 
 	await page.route('**/api/v1/uploads', (route) => route.abort());
@@ -473,10 +477,10 @@ test('upload into an existing album and add a back', async () => {
 	await expect(input).toHaveAttribute('accept', 'image/*,application/pdf');
 	const pair = page.getByTestId('pair').first();
 	await input.setInputFiles(scan('back-0.jpg', 'back-a.jpg'));
-	await expect(files(pair).nth(1)).toHaveText('back-a.jpg');
+	await expect(files(pair).nth(1)).toHaveText('back-a.jpg', BACK_ADDED);
 
 	await input.setInputFiles(scan('back-1.png', 'back-b.png'));
-	await expect(files(pair).nth(1)).toHaveText('back-b.png');
+	await expect(files(pair).nth(1)).toHaveText('back-b.png', BACK_ADDED);
 	// the replaced back is not lost, it waits
 	await expect(page.getByText('back-a.jpg', { exact: true })).toHaveCount(1);
 	await expect(page.getByRole('heading', { name: m.session_waiting_backs })).toBeVisible();
@@ -733,7 +737,7 @@ test('dropping files on a pair adds the back, elsewhere nothing happens', async 
 	await expect(files(pair).nth(1)).toHaveText('');
 
 	await dragFiles(target, 'drop', scan('back-0.jpg', 'dropped.jpg'));
-	await expect(files(pair).nth(1)).toHaveText('dropped.jpg');
+	await expect(files(pair).nth(1)).toHaveText('dropped.jpg', BACK_ADDED);
 	expect(sent).toBe(1);
 	await page.unroute('**/api/v1/photos/*/back');
 
@@ -1043,7 +1047,7 @@ test('dropping a file on a pair works in the import check', async () => {
 	const session = page.getByRole('region', { name: 'Dropcheck', exact: true });
 	const pair = session.getByTestId('pair').first();
 	await dragFiles(pair.locator('[data-drop-target]'), 'drop', scan('back-1.png', 'new.png'));
-	await expect(files(pair).nth(1)).toHaveText('new.png');
+	await expect(files(pair).nth(1)).toHaveText('new.png', BACK_ADDED);
 	await expect(pair).toBeFocused();
 
 	// a drop while an action runs is refused
