@@ -11,6 +11,7 @@ from umseitig.imports import routes as import_routes
 from umseitig.imports.upload_guard import UploadGuard
 from umseitig.library import albums, photo_routes, photos, tags, trash_routes
 from umseitig.library import routes as library_routes
+from umseitig.library import sides as side_routes
 from umseitig.spa import default_static_dir, mount_spa
 from umseitig.users import routes as user_routes
 
@@ -34,5 +35,6 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(tags.router)
     app.include_router(photo_routes.router)
     app.include_router(trash_routes.router)
+    app.include_router(side_routes.router)
     mount_spa(app, settings.static_dir or default_static_dir())
     return app

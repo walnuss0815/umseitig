@@ -516,7 +516,7 @@ def _side_out(side: PhotoSide, file_name: str, data_dir: Path) -> SideOut:
 
     def url(size: str) -> str | None:
         exists = (data_dir / paths[size]).exists()
-        return f"/api/v1/sides/{side.id}/preview/{size}" if exists else None
+        return f"/api/v1/sides/{side.id}/preview/{size}?v={side.edit_version}" if exists else None
 
     return SideOut(
         id=side.id,

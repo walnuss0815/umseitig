@@ -701,7 +701,7 @@ def test_preview_urls_once_rendered(scene: Scene, editor: User) -> None:
     target.parent.mkdir(parents=True)
     target.write_bytes(b"x")
     shown = session_out(scene.db, session, scene.settings.data_dir).loads[0].pairs[0].front
-    assert shown.preview_400 == f"/api/v1/sides/{side.id}/preview/400"
+    assert shown.preview_400 == f"/api/v1/sides/{side.id}/preview/400?v=0"
     assert shown.preview_2048 is None
     assert shown.file_name == "a.jpg"
 

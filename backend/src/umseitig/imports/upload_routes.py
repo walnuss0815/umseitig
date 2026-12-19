@@ -2,10 +2,9 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal, NoReturn
+from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select, update
 
@@ -31,15 +30,12 @@ from umseitig.models import (
     SourceFile,
     User,
 )
-from umseitig.storage.previews import preview_relpaths
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1")
 
 Editor = Annotated[User, Depends(require_role(Role.editor))]
-Viewer = Annotated[User, Depends(require_role(Role.viewer))]
 CHUNK = 1 << 20
-CACHE_FOREVER = "private, max-age=31536000, immutable"
 
 
 class BackOut(BaseModel):
@@ -259,16 +255,3 @@ def add_back(
         version=new_version,
         back=_side_out(side, row.original_name, settings.data_dir),
     )
-
-
-@router.get("/sides/{side_id}/preview/{size}")
-def side_preview(
-    side_id: uuid.UUID, size: Literal["400", "2048"], _: Viewer, db: DbSession, request: Request
-) -> FileResponse:
-    side = db.get(PhotoSide, side_id)
-    if side is None or side.discarded_at is not None:
-        raise HTTPException(status_code=404, detail="not_found")
-    path = request.app.state.settings.data_dir / preview_relpaths(side.id, side.edit_version)[size]
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="preview_pending")
-    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": CACHE_FOREVER})

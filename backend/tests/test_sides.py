@@ -1,0 +1,448 @@
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid7
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from umseitig.config import Settings
+from umseitig.jobs.queue import Priority
+from umseitig.models import Album, ChangeLog, Job, Photo, PhotoSide, SourceFile
+from umseitig.storage import previews
+from umseitig.storage.originals import store_original
+from umseitig.storage.previews import preview_relpaths, raw_relpath, render_previews
+
+PIXELS = 200_000_000
+SIZE = (400, 300)
+RECT = [[0.1, 0.2], [0.9, 0.2], [0.9, 0.8], [0.1, 0.8]]
+RIGHT_HALF = [[0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 1.0]]
+TRAPEZOID = [[0.2, 0.0], [0.8, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+
+@dataclass
+class Scene:
+    settings: Settings
+    db: Session
+    root: Path
+
+    def source(self) -> SourceFile:
+        path = self.root / f"{uuid7()}.png"
+        image = Image.new("RGB", SIZE, (255, 0, 0))  # left half red, right half blue
+        image.paste((0, 0, 255), (SIZE[0] // 2, 0, SIZE[0], SIZE[1]))
+        image.save(path)
+        stored = store_original(self.settings.data_dir, path, max_bytes=1 << 30)
+        file = SourceFile(
+            channel="upload",
+            original_name="x.png",
+            state="imported",
+            sha256=stored.sha256,
+            stored_relpath=stored.relpath,
+            media_type="image/png",
+        )
+        self.db.add(file)
+        self.db.flush()
+        return file
+
+    def side(self, kind: str, photo: Photo | None, **fields: Any) -> PhotoSide:
+        side = PhotoSide(
+            source_file_id=self.source().id,
+            page_index=0,
+            photo_id=photo.id if photo else None,
+            kind=kind,
+            width=SIZE[0],
+            height=SIZE[1],
+            **fields,
+        )
+        self.db.add(side)
+        self.db.flush()
+        return side
+
+    def photo(self, **fields: Any) -> tuple[Photo, PhotoSide, PhotoSide]:
+        photo = Photo(visible=fields.pop("visible", True), **fields)
+        self.db.add(photo)
+        self.db.flush()
+        front, back = self.side("front", photo), self.side("back", photo)
+        self.db.commit()
+        return photo, front, back
+
+    def render(self, side: PhotoSide, edit_version: int, **edits: Any) -> None:
+        file = self.db.get_one(SourceFile, side.source_file_id)
+        assert file.stored_relpath is not None
+        render_previews(
+            self.settings.data_dir,
+            file.stored_relpath,
+            side.id,
+            edit_version,
+            max_pixels=PIXELS,
+            media_type="image/png",
+            **edits,
+        )
+
+    def path(self, side: PhotoSide, edit_version: int, key: str = "full") -> Path:
+        return self.settings.data_dir / preview_relpaths(side.id, edit_version)[key]
+
+
+@pytest.fixture
+def scene(settings: Settings, db: Session, tmp_path: Path) -> Scene:
+    (tmp_path / "src").mkdir()
+    return Scene(settings, db, tmp_path / "src")
+
+
+def size_of(path: Path) -> tuple[int, int]:
+    with Image.open(path) as image:
+        return image.size
+
+
+def color_at(path: Path, x: int, y: int) -> tuple[int, ...]:
+    with Image.open(path) as image:
+        pixel = image.convert("RGB").getpixel((x, y))
+    assert isinstance(pixel, tuple)
+    return pixel
+
+
+@pytest.mark.parametrize(
+    ("rotation", "crop", "expected"),
+    [
+        (0, None, SIZE),
+        (90, None, (300, 400)),
+        (180, None, SIZE),
+        (270, None, (300, 400)),
+        (0, RECT, (320, 180)),
+        (90, RECT, (180, 320)),
+        (0, TRAPEZOID, (400, round(math.hypot(80, 300)))),
+    ],
+)
+def test_rendered_size(
+    scene: Scene,
+    rotation: int,
+    crop: list[list[float]] | None,
+    expected: tuple[int, int],
+) -> None:
+    _, front, _ = scene.photo()
+    scene.render(front, 1, rotation=rotation, crop=crop)
+    assert size_of(scene.path(front, 1)) == expected
+
+
+def test_crop_takes_the_quad_and_rotation_turns_clockwise(scene: Scene) -> None:
+    _, front, _ = scene.photo()
+    scene.render(front, 1, crop=RIGHT_HALF)
+    assert size_of(scene.path(front, 1)) == (200, 300)
+    assert color_at(scene.path(front, 1), 100, 150)[2] > 200  # the right half is blue
+
+    scene.render(front, 2, rotation=90)
+    top, bottom = color_at(scene.path(front, 2), 150, 100), color_at(scene.path(front, 2), 150, 300)
+    assert (top[0] > 200, bottom[2] > 200) == (True, True)  # red left edge now on top
+
+
+def test_raw_is_written_at_version_zero_only(scene: Scene) -> None:
+    _, front, back = scene.photo()
+    scene.render(front, 0, rotation=90, crop=RECT)
+    raw = scene.settings.data_dir / raw_relpath(front.id)
+    assert size_of(raw) == SIZE
+    assert size_of(scene.path(front, 0)) == (180, 320)
+    scene.render(back, 1, rotation=90)
+    assert not (scene.settings.data_dir / raw_relpath(back.id)).exists()
+
+
+def test_older_versions_are_deleted_after_a_render(scene: Scene) -> None:
+    _, front, _ = scene.photo()
+    scene.render(front, 0)
+    scene.render(front, 1, rotation=90)
+    scene.render(front, 2, rotation=180)
+    assert not any(scene.path(front, 0, k).exists() for k in ("400", "2048", "full"))
+    assert not any(scene.path(front, 1, k).exists() for k in ("400", "2048", "full"))
+    assert all(scene.path(front, 2, k).is_file() for k in ("400", "2048", "full"))
+    assert (scene.settings.data_dir / raw_relpath(front.id)).is_file()
+    scene.render(front, 1)  # a late render of an older version removes itself again
+    assert not scene.path(front, 1).exists() and scene.path(front, 2).is_file()
+
+
+def test_render_job_without_a_side_does_nothing(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(previews, "get_settings", lambda: scene.settings)
+    file = scene.source()
+    scene.db.commit()
+    gone = uuid7()
+    previews.render_job({"relpath": file.stored_relpath, "side_id": str(gone), "edit_version": 0})
+    assert not (scene.settings.data_dir / raw_relpath(gone)).exists()
+    assert not scene.path(PhotoSide(id=gone), 0).exists()
+
+
+def fetch(client: TestClient, side: PhotoSide, size: str = "400", query: str = "") -> Any:
+    return client.get(f"/api/v1/sides/{side.id}/preview/{size}{query}")
+
+
+def test_preview_falls_back_to_the_newest_existing_version(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("viewer")
+    _, front, _ = scene.photo()
+    front.edit_version = 3
+    scene.db.commit()
+    assert fetch(client, front).json() == {"detail": "preview_pending"}
+    scene.render(front, 1)
+    scene.render(front, 2, rotation=90)
+    newest = scene.path(front, 2, "400").read_bytes()
+    # version 3 is still being rendered
+    pending = fetch(client, front)
+    assert (pending.status_code, pending.content) == (200, newest)
+    assert pending.headers["cache-control"] == "private, no-cache"
+    assert fetch(client, front, query="?v=3").content == newest
+    assert fetch(client, front, "2048").content == scene.path(front, 2, "2048").read_bytes()
+    scene.render(front, 3, rotation=180)
+    exact = fetch(client, front, query="?v=3")
+    assert exact.content == scene.path(front, 3, "400").read_bytes() != newest
+    assert exact.headers["cache-control"] == "private, max-age=31536000, immutable"
+
+
+@pytest.mark.parametrize(
+    ("case", "viewer_status"),
+    [
+        ("visible_front", 200),
+        ("visible_back", 200),
+        ("not_visible", 404),
+        ("trashed", 404),
+        ("discarded", 404),
+        ("pending", 404),
+        ("envelope", 200),
+        ("cover", 200),
+        ("cover_of_trashed_photo", 200),
+        ("envelope_of_no_album", 404),
+    ],
+)
+def test_viewer_access(
+    scene: Scene,
+    login_as: Callable[[str], TestClient],
+    case: str,
+    viewer_status: int,
+) -> None:
+    photo, front, back = scene.photo(visible=case != "not_visible")
+    side = {"visible_back": back}.get(case, front)
+    if case in ("trashed", "cover_of_trashed_photo"):
+        photo.deleted_at = datetime.now(UTC)
+    if case == "discarded":
+        front.discarded_at = datetime.now(UTC)
+    if case == "pending":
+        side = scene.side("pending", None)
+    if case in ("envelope", "envelope_of_no_album"):
+        side = scene.side("envelope", None)
+        if case == "envelope":
+            scene.db.add(Album(name="A", envelope_side_id=side.id))
+    if case in ("cover", "cover_of_trashed_photo"):
+        scene.db.add(Album(name="A", cover_side_id=front.id))
+    scene.db.commit()
+    for key in ("400", "2048"):
+        target = scene.path(side, side.edit_version, key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"x")
+    viewer = login_as("viewer")
+    shown = fetch(viewer, side)
+    assert shown.status_code == viewer_status
+    assert viewer.get(f"/api/v1/sides/{side.id}/raw").status_code == 403
+    editor = login_as("editor")
+    expected = 404 if case == "discarded" else 200
+    assert fetch(editor, side).status_code == expected
+    if viewer_status == 404:
+        assert shown.json() == {"detail": "not_found"}
+
+
+def test_raw_is_for_editors(scene: Scene, login_as: Callable[[str], TestClient]) -> None:
+    _, front, _ = scene.photo()
+    scene.render(front, 0)
+    assert login_as("viewer").get(f"/api/v1/sides/{front.id}/raw").status_code == 403
+    editor = login_as("editor")
+    raw = editor.get(f"/api/v1/sides/{front.id}/raw")
+    assert raw.status_code == 200
+    assert raw.content == (scene.settings.data_dir / raw_relpath(front.id)).read_bytes()
+    _, other, _ = scene.photo()
+    assert editor.get(f"/api/v1/sides/{other.id}/raw").json() == {"detail": "preview_pending"}
+    assert editor.get(f"/api/v1/sides/{uuid7()}/raw").status_code == 404
+
+
+def patch(client: TestClient, side: PhotoSide, body: dict[str, Any]) -> Any:
+    return client.patch(f"/api/v1/sides/{side.id}", json=body)
+
+
+def test_patch_rotates_crops_logs_and_enqueues(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    photo, front, back = scene.photo()
+    response = patch(client, front, {"rotation": 90, "crop": RECT, "version": photo.version})
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": str(front.id),
+        "kind": "front",
+        "photo_id": str(photo.id),
+        "rotation": 90,
+        "crop": RECT,
+        "crop_origin": "manual",
+        "edit_version": 1,
+        "photo_version": 2,
+    }
+    scene.db.expire_all()
+    assert scene.db.get_one(Photo, photo.id).version == 2
+    assert scene.db.get_one(PhotoSide, back.id).edit_version == 0
+    logged = {
+        (c.field, str(c.old_value), str(c.new_value))
+        for c in scene.db.scalars(select(ChangeLog).where(ChangeLog.photo_id == photo.id))
+    }
+    assert logged == {
+        ("front.rotation", "0", "90"),
+        ("front.crop", "None", str(RECT)),
+    }
+    job = scene.db.scalars(select(Job)).one()
+    file = scene.db.get_one(SourceFile, front.source_file_id)
+    assert (job.type, job.priority, job.dedupe_key) == (
+        "previews.render",
+        Priority.PREVIEW,
+        f"preview:{front.id}:1",
+    )
+    assert job.payload == {
+        "relpath": file.stored_relpath,
+        "side_id": str(front.id),
+        "edit_version": 1,
+        "media_type": "image/png",
+        "page_index": 0,
+        "rotation": 90,
+        "crop": RECT,
+    }
+
+    # rotation alone leaves the crop and its origin; crop null clears the crop
+    again = patch(client, front, {"rotation": 180, "version": 2}).json()
+    assert (again["rotation"], again["crop"], again["edit_version"], again["photo_version"]) == (
+        180,
+        RECT,
+        2,
+        3,
+    )
+    cleared = patch(client, front, {"crop": None, "version": 3}).json()
+    assert (cleared["rotation"], cleared["crop"], cleared["edit_version"]) == (180, None, 3)
+
+    # the back is its own side with its own fields
+    flipped = patch(client, back, {"rotation": 270, "version": 4}).json()
+    assert (flipped["kind"], flipped["edit_version"], flipped["photo_version"]) == ("back", 1, 5)
+    scene.db.expire_all()
+    fields = scene.db.scalars(select(ChangeLog.field).where(ChangeLog.photo_id == photo.id)).all()
+    assert "back.rotation" in fields
+
+
+def test_patch_that_changes_nothing_keeps_versions(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    photo, front, _ = scene.photo()
+    response = patch(client, front, {"rotation": 0, "version": 1})
+    assert response.status_code == 200
+    assert (response.json()["photo_version"], response.json()["edit_version"]) == (1, 0)
+    assert scene.db.scalars(select(Job)).all() == []
+    assert patch(client, front, {"rotation": 0, "version": 7}).status_code == 409
+
+
+def test_patch_with_a_stale_version_changes_nothing(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    photo, front, _ = scene.photo()
+    assert patch(client, front, {"rotation": 90, "version": 1}).status_code == 200
+    stale = patch(client, front, {"rotation": 180, "version": 1})
+    assert (stale.status_code, stale.json()) == (409, {"detail": "version_conflict"})
+    scene.db.expire_all()
+    side = scene.db.get_one(PhotoSide, front.id)
+    assert (side.rotation, side.edit_version, scene.db.get_one(Photo, photo.id).version) == (
+        90,
+        1,
+        2,
+    )
+    assert len(scene.db.scalars(select(Job)).all()) == 1
+    assert len(scene.db.scalars(select(ChangeLog)).all()) == 1
+
+
+@pytest.mark.parametrize("case", ["trashed", "pending", "envelope", "discarded", "unknown"])
+def test_patch_needs_a_side_of_a_live_photo(
+    scene: Scene, login_as: Callable[[str], TestClient], case: str
+) -> None:
+    client = login_as("editor")
+    photo, front, _ = scene.photo()
+    side = front
+    if case == "trashed":
+        photo.deleted_at = datetime.now(UTC)
+    elif case == "pending":
+        side = scene.side("pending", None)
+    elif case == "envelope":
+        side = scene.side("envelope", None)
+    elif case == "discarded":
+        side = scene.side("pending", None, discarded_at=datetime.now(UTC))
+    scene.db.commit()
+    if case == "unknown":
+        side = PhotoSide(id=uuid7())
+    response = patch(client, side, {"rotation": 90, "version": 1})
+    assert (response.status_code, response.json()) == (404, {"detail": "not_found"})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"version": 1},
+        {"rotation": 45, "version": 1},
+        {"rotation": None, "version": 1},
+        {"crop": RECT[:3], "version": 1},
+        {"crop": [*RECT[:3], [0.1]], "version": 1},
+        {"crop": [[-0.1, 0.2], *RECT[1:]], "version": 1},
+        {"crop": [[0.1, 0.2], [1.2, 0.2], *RECT[2:]], "version": 1},
+        {"crop": [[0.1, 0.2], [0.1, 0.2], [0.9, 0.8], [0.1, 0.8]], "version": 1},
+        {"crop": [[0.1, 0.2], [0.5, 0.2], [0.9, 0.2], [0.5, 0.8]], "version": 1},
+        {"crop": [RECT[0], RECT[3], RECT[2], RECT[1]], "version": 1},
+        {"crop": [[0, 0], [1, 1], [1, 0], [0, 1]], "version": 1},
+        {"crop": [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.8, 0.2]], "version": 1},
+        {"crop": [[0.1, 0.1], [0.19, 0.1], [0.19, 0.19], [0.1, 0.19]], "version": 1},
+        {"crop": [[0.1, 0.1], [0.9, 0.1], [0.5, 0.3], [0.9, 0.9]], "version": 1},
+        {"crop": RECT},
+    ],
+)
+def test_patch_rejects_bad_input(
+    scene: Scene, login_as: Callable[[str], TestClient], body: dict[str, Any]
+) -> None:
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    assert patch(client, front, body).status_code == 422
+    assert scene.db.scalars(select(Job)).all() == []
+
+
+def test_patch_accepts_a_skewed_convex_quad(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    quad = [[0.1, 0.1], [0.9, 0.2], [0.8, 0.9], [0.0, 0.7]]
+    assert patch(client, front, {"crop": quad, "version": 1}).status_code == 200
+
+
+def test_patch_is_for_editors(scene: Scene, login_as: Callable[[str], TestClient]) -> None:
+    _, front, _ = scene.photo()
+    assert patch(login_as("viewer"), front, {"rotation": 90, "version": 1}).status_code == 403
+
+
+def test_a_queued_render_applies_the_edit(
+    scene: Scene, login_as: Callable[[str], TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(previews, "get_settings", lambda: scene.settings)
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    scene.render(front, 0)
+    assert (
+        patch(client, front, {"crop": RIGHT_HALF, "rotation": 90, "version": 1}).status_code == 200
+    )
+    job = scene.db.scalars(select(Job)).one()
+    previews.render_job(job.payload)
+    assert size_of(scene.path(front, 1)) == (300, 200)
+    assert not scene.path(front, 0).exists()
+    assert UUID(job.payload["side_id"]) == front.id

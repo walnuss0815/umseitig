@@ -1,4 +1,6 @@
+import math
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,21 @@ def preview_relpaths(side_id: UUID, edit_version: int) -> dict[str, str]:
     }
 
 
+def raw_relpath(side_id: UUID) -> str:
+    return f"previews/{side_id.hex[:2]}/{side_id.hex[2:4]}/{side_id}-raw-2048.webp"
+
+
+def existing_versions(data_dir: Path, side_id: UUID) -> dict[int, list[Path]]:
+    """The preview files on disk by edit version; the unedited raw copy is not one of them."""
+    folder = data_dir / "previews" / side_id.hex[:2] / side_id.hex[2:4]
+    pattern = re.compile(rf"{side_id}-(\d+)-(?:400\.webp|2048\.webp|full\.jpg)")
+    found: dict[int, list[Path]] = {}
+    for path in folder.glob(f"{side_id}-*"):
+        if match := pattern.fullmatch(path.name):
+            found.setdefault(int(match[1]), []).append(path)
+    return found
+
+
 def _save(image: Image.Image, path: Path, **options: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
@@ -40,6 +57,27 @@ def _save(image: Image.Image, path: Path, **options: Any) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def apply_edits(image: Image.Image, rotation: int, crop: list[list[float]] | None) -> Image.Image:
+    """Crops to the quad (corners top-left, top-right, bottom-right, bottom-left), then rotates
+    clockwise by `rotation` degrees."""
+    if crop:
+        top_left, top_right, bottom_right, bottom_left = (
+            (x * image.width, y * image.height) for x, y in crop
+        )
+        wide = max(math.dist(top_left, top_right), math.dist(bottom_left, bottom_right))
+        high = max(math.dist(top_left, bottom_left), math.dist(top_right, bottom_right))
+        size = (max(1, round(wide)), max(1, round(high)))
+        # Pillow wants the source corners as top-left, bottom-left, bottom-right, top-right
+        quad = (*top_left, *bottom_left, *bottom_right, *top_right)
+        image = image.transform(size, Image.Transform.QUAD, quad, Image.Resampling.BICUBIC)
+    turn = {
+        90: Image.Transpose.ROTATE_270,
+        180: Image.Transpose.ROTATE_180,
+        270: Image.Transpose.ROTATE_90,
+    }
+    return image.transpose(turn[rotation]) if rotation else image
+
+
 def _render(
     data_dir: Path,
     relpath: str,
@@ -48,16 +86,27 @@ def _render(
     max_pixels: int,
     media_type: str,
     page_index: int,
+    rotation: int,
+    crop: list[list[float]] | None,
 ) -> None:
     paths = preview_relpaths(side_id, edit_version)
-    image = to_srgb(
+    upright = to_srgb(
         open_side_image(data_dir / relpath, media_type, page_index, max_pixels=max_pixels)
     )
+    if edit_version == 0:
+        raw = upright.copy()
+        raw.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+        _save(raw, data_dir / raw_relpath(side_id), format="WEBP", quality=80)
+    image = apply_edits(upright, rotation, crop)
     for size in SIZES:
         small = image.copy()
         small.thumbnail((size, size), Image.Resampling.LANCZOS)
         _save(small, data_dir / paths[str(size)], format="WEBP", quality=80)
     _save(image, data_dir / paths["full"], format="JPEG", quality=90)
+    versions = existing_versions(data_dir, side_id)
+    for old in sorted(versions)[:-1]:
+        for path in versions[old]:
+            path.unlink(missing_ok=True)
 
 
 def render_previews(
@@ -69,6 +118,8 @@ def render_previews(
     max_pixels: int,
     media_type: str = "image/jpeg",
     page_index: int = 0,
+    rotation: int = 0,
+    crop: list[list[float]] | None = None,
     timeout: float = 300,
 ) -> None:
     run_in_child(
@@ -80,6 +131,8 @@ def render_previews(
         max_pixels,
         media_type,
         page_index,
+        rotation,
+        crop,
         timeout=timeout,
     )
 
@@ -101,6 +154,8 @@ def render_job(payload: dict[str, Any]) -> None:
             max_pixels=settings.max_megapixels * 1_000_000,
             media_type=payload.get("media_type", "image/jpeg"),
             page_index=payload.get("page_index", 0),
+            rotation=payload.get("rotation", 0),
+            crop=payload.get("crop"),
             timeout=settings.decode_timeout_seconds,
         )
         with Session(engine) as db:  # a purge during the render must not leave its output behind

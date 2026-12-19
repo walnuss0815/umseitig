@@ -298,7 +298,9 @@ def test_preview_pending_then_served(
     served = editor_client.get(url)
     assert served.status_code == 200
     assert served.headers["content-type"] == "image/webp"
-    assert served.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert served.headers["cache-control"] == "private, no-cache"
+    named = editor_client.get(f"{url}?v=0")
+    assert named.headers["cache-control"] == "private, max-age=31536000, immutable"
     assert served.content == (settings.data_dir / preview_relpaths(side_id, 0)["400"]).read_bytes()
     assert editor_client.get(f"/api/v1/sides/{side_id}/preview/2048").status_code == 200
     assert editor_client.get(f"/api/v1/sides/{side_id}/preview/800").status_code == 422
@@ -344,7 +346,10 @@ def test_preview_roles(
     response = client.get(f"/api/v1/sides/{side.id}/preview/400")
     assert response.status_code == status
     if status == 404:
-        assert response.json() == {"detail": "preview_pending"}
+        # the photo is still in the import check: viewers may not see it at all
+        assert response.json() == {
+            "detail": "not_found" if actor == "viewer" else "preview_pending"
+        }
 
 
 @pytest.mark.parametrize(

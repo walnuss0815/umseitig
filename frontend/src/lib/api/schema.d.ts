@@ -538,6 +538,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sides/{side_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Side */
+        patch: operations["edit_side_api_v1_sides__side_id__patch"];
+        trace?: never;
+    };
     "/sides/{side_id}/preview/{size}": {
         parameters: {
             query?: never;
@@ -547,6 +564,23 @@ export interface paths {
         };
         /** Side Preview */
         get: operations["side_preview_api_v1_sides__side_id__preview__size__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sides/{side_id}/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Side Raw */
+        get: operations["side_raw_api_v1_sides__side_id__raw_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1428,6 +1462,44 @@ export interface components {
             side_id: string;
             /** Version */
             version: number | null;
+        };
+        /** SideEditIn */
+        SideEditIn: {
+            /** Crop */
+            crop?: number[][] | null;
+            /**
+             * Rotation
+             * @default 0
+             * @enum {integer}
+             */
+            rotation: 0 | 90 | 180 | 270;
+            /** Version */
+            version: number;
+        };
+        /** SideEditOut */
+        SideEditOut: {
+            /** Crop */
+            crop: number[][] | null;
+            /** Crop Origin */
+            crop_origin: string;
+            /** Edit Version */
+            edit_version: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Photo Id
+             * Format: uuid
+             */
+            photo_id: string;
+            /** Photo Version */
+            photo_version: number;
+            /** Rotation */
+            rotation: number;
         };
         /** SideOut */
         SideOut: {
@@ -2824,13 +2896,81 @@ export interface operations {
             };
         };
     };
-    side_preview_api_v1_sides__side_id__preview__size__get: {
+    edit_side_api_v1_sides__side_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 side_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SideEditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SideEditOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    side_preview_api_v1_sides__side_id__preview__size__get: {
+        parameters: {
+            query?: {
+                v?: number | null;
+            };
+            header?: never;
+            path: {
+                side_id: string;
                 size: "400" | "2048";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    side_raw_api_v1_sides__side_id__raw_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                side_id: string;
             };
             cookie?: never;
         };
