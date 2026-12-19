@@ -35,6 +35,13 @@ class PhotoSideOut(BaseModel):
     crop_origin: str
 
 
+class QualityOut(BaseModel):
+    sharpness: float
+    exposure: float
+    resolution: float
+    total: float
+
+
 class PhotoOut(BaseModel):
     id: uuid.UUID
     version: int
@@ -55,6 +62,7 @@ class PhotoOut(BaseModel):
     albums: list[AlbumRef]
     tags: list[TagRef]
     deleted_at: datetime | None
+    quality: QualityOut | None = None  # of the front, editors only
 
 
 class PhotoItem(BaseModel):
@@ -153,3 +161,47 @@ class BulkIn(Strict):
 class BulkResult(BaseModel):
     batch_id: uuid.UUID
     items: list[BulkItem]
+
+
+MergeField = Literal[
+    "own_description", "back_text", "back_names", "caption", "date", "place", "back"
+]
+
+
+class MergeVersions(Strict):
+    a: int
+    b: int
+
+
+class MergeIn(Strict):
+    keep: uuid.UUID
+    versions: MergeVersions
+    choices: dict[MergeField, Literal["keep", "other"]] = {}
+
+
+class MergeOut(BaseModel):
+    photo: PhotoOut
+    trashed_id: uuid.UUID
+    batch_id: uuid.UUID | None
+
+
+class KeptChange(BaseModel):
+    """What undoing a merge left on the keeper because it was changed after the merge."""
+
+    photo_id: uuid.UUID
+    fields: list[str]
+
+
+class DuplicateOut(BaseModel):
+    a: PhotoOut
+    b: PhotoOut
+    kind: str
+    distance: int
+    rotation: int
+    suggested_keep: uuid.UUID | None
+
+
+class DuplicatePage(BaseModel):
+    items: list[DuplicateOut]
+    next_cursor: str | None
+    open_count: int

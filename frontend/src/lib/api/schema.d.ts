@@ -127,6 +127,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Duplicates */
+        get: operations["list_duplicates_api_v1_duplicates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/duplicates/{a}/{b}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge */
+        post: operations["merge_api_v1_duplicates__a___b__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/duplicates/{a}/{b}/not-duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Not Duplicate */
+        post: operations["not_duplicate_api_v1_duplicates__a___b__not_duplicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/export/template/preview": {
         parameters: {
             query?: never;
@@ -1273,6 +1324,28 @@ export interface components {
              */
             session_id: string;
         };
+        /** DuplicateOut */
+        DuplicateOut: {
+            a: components["schemas"]["PhotoOut"];
+            b: components["schemas"]["PhotoOut"];
+            /** Distance */
+            distance: number;
+            /** Kind */
+            kind: string;
+            /** Rotation */
+            rotation: number;
+            /** Suggested Keep */
+            suggested_keep: string | null;
+        };
+        /** DuplicatePage */
+        DuplicatePage: {
+            /** Items */
+            items: components["schemas"]["DuplicateOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Open Count */
+            open_count: number;
+        };
         /** ExportIn */
         ExportIn: {
             /** Album Id */
@@ -1375,6 +1448,19 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * KeptChange
+         * @description What undoing a merge left on the keeper because it was changed after the merge.
+         */
+        KeptChange: {
+            /** Fields */
+            fields: string[];
+            /**
+             * Photo Id
+             * Format: uuid
+             */
+            photo_id: string;
+        };
         /** LoadOut */
         LoadOut: {
             /** Closed */
@@ -1396,6 +1482,40 @@ export interface components {
             password: string;
             /** Username */
             username: string;
+        };
+        /** MergeIn */
+        MergeIn: {
+            /**
+             * Choices
+             * @default {}
+             */
+            choices: {
+                [key: string]: "keep" | "other";
+            };
+            /**
+             * Keep
+             * Format: uuid
+             */
+            keep: string;
+            versions: components["schemas"]["MergeVersions"];
+        };
+        /** MergeOut */
+        MergeOut: {
+            /** Batch Id */
+            batch_id: string | null;
+            photo: components["schemas"]["PhotoOut"];
+            /**
+             * Trashed Id
+             * Format: uuid
+             */
+            trashed_id: string;
+        };
+        /** MergeVersions */
+        MergeVersions: {
+            /** A */
+            a: number;
+            /** B */
+            b: number;
         };
         /** ModeIn */
         ModeIn: {
@@ -1542,6 +1662,7 @@ export interface components {
             own_description: string | null;
             /** Place Name */
             place_name: string | null;
+            quality?: components["schemas"]["QualityOut"] | null;
             /** Tags */
             tags: components["schemas"]["TagRef"][];
             /** Version */
@@ -1636,6 +1757,17 @@ export interface components {
             email?: string | null;
             /** Language */
             language?: ("de" | "en") | null;
+        };
+        /** QualityOut */
+        QualityOut: {
+            /** Exposure */
+            exposure: number;
+            /** Resolution */
+            resolution: number;
+            /** Sharpness */
+            sharpness: number;
+            /** Total */
+            total: number;
         };
         /** RetryIn */
         RetryIn: {
@@ -1990,6 +2122,11 @@ export interface components {
         };
         /** TrashDone */
         TrashDone: {
+            /**
+             * Kept Changes
+             * @default []
+             */
+            kept_changes: components["schemas"]["KeptChange"][];
             /** Photos */
             photos: number;
             /** Sides */
@@ -2022,6 +2159,8 @@ export interface components {
             deleted_by: string | null;
             /** Edit Version */
             edit_version: number;
+            /** Merged Into */
+            merged_into: string | null;
             /**
              * Photo Id
              * Format: uuid
@@ -2493,6 +2632,105 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ParsedDate"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_duplicates_api_v1_duplicates_get: {
+        parameters: {
+            query?: {
+                state?: "open";
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicatePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_api_v1_duplicates__a___b__merge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                a: string;
+                b: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    not_duplicate_api_v1_duplicates__a___b__not_duplicate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                a: string;
+                b: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

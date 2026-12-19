@@ -25,7 +25,7 @@ from umseitig.config import Settings
 from umseitig.imports.sessions import delete_photos
 from umseitig.jobs.queue import Priority, claim, enqueue
 from umseitig.library import trash
-from umseitig.models import DuplicatePair, Job, Photo, PhotoSide, SourceFile
+from umseitig.models import DuplicatePair, Job, Photo, PhotoSide, SourceFile, User
 from umseitig.storage import child, previews
 from umseitig.storage.originals import store_original
 
@@ -545,11 +545,13 @@ def test_analysis_drops_a_result_made_stale_by_a_crop_change(
     assert side.analysed_version is None and side.hash_0 is None
 
 
-def test_restoring_a_photo_queues_a_search(db: Session, settings: Settings) -> None:
+def test_restoring_a_photo_queues_a_search(
+    db: Session, settings: Settings, make_user: Callable[..., User]
+) -> None:
     photo = trashed(db, settings.data_dir, OLD)
     assert db.scalars(select(Job)).all() == []
 
-    assert trash.restore(db, [photo.id], []) is None
+    assert trash.restore(db, make_user("editor"), [photo.id], []) == (None, [])
     db.commit()
 
     assert db.scalars(select(Job.type)).all() == ["duplicates.search"]

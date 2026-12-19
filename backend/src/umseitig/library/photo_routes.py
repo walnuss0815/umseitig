@@ -60,8 +60,8 @@ def bulk(body: BulkIn, user: Editor, db: DbSession) -> BulkResult:
 
 @router.get("/photos/{photo_id}")
 def get_photo(photo_id: uuid.UUID, user: Viewer, db: DbSession) -> PhotoOut:
-    photo = photos.get_photo(db, photo_id, editor=at_least(Role(user.role), Role.editor))
-    return photos.photo_out(db, photo)
+    editor = at_least(Role(user.role), Role.editor)
+    return photos.photo_out(db, photos.get_photo(db, photo_id, editor=editor), quality=editor)
 
 
 @router.patch("/photos/{photo_id}")

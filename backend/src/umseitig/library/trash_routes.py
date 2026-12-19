@@ -9,7 +9,8 @@ from sqlalchemy import select
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
-from umseitig.library import trash
+from umseitig.library import duplicates, trash
+from umseitig.library.schemas import KeptChange
 from umseitig.models import Photo, PhotoSide, SourceFile, User
 from umseitig.models import now as utcnow
 
@@ -26,6 +27,7 @@ class TrashPhoto(BaseModel):
     deleted_at: datetime
     deleted_by: str | None
     days_left: int
+    merged_into: uuid.UUID | None  # the keeper, when a merge put the photo here
 
 
 class TrashSide(BaseModel):
@@ -49,6 +51,7 @@ class TrashIn(BaseModel):
 class TrashDone(BaseModel):
     photos: int
     sides: int
+    kept_changes: list[KeptChange] = []  # the keepers of undone merges that were changed since
 
 
 @router.get("")
@@ -61,7 +64,8 @@ def list_trash(_: Editor, db: DbSession) -> TrashOut:
         .outerjoin(User, User.id == Photo.deleted_by)
         .where(Photo.deleted_at.is_not(None))
         .order_by(Photo.deleted_at.desc(), Photo.id)
-    )
+    ).all()
+    merges = duplicates.merged_into(db, [p for p, _, _ in photos])
     sides = db.execute(
         select(PhotoSide, SourceFile.session_id)
         .join(SourceFile, SourceFile.id == PhotoSide.source_file_id)
@@ -77,6 +81,7 @@ def list_trash(_: Editor, db: DbSession) -> TrashOut:
                 deleted_at=p.deleted_at,
                 deleted_by=name,
                 days_left=trash.days_left(p.deleted_at, now),
+                merged_into=duplicates.keeper_of(merges[p.id], p.id) if p.id in merges else None,
             )
             for p, front, name in photos
             if p.deleted_at is not None
@@ -106,12 +111,12 @@ def _refusal(problem: trash.Problem) -> JSONResponse:
 
 
 @router.post("/restore", response_model=TrashDone)
-def restore(body: TrashIn, _: Editor, db: DbSession) -> TrashDone | JSONResponse:
+def restore(body: TrashIn, user: Editor, db: DbSession) -> TrashDone | JSONResponse:
     photo_ids, side_ids = sorted(set(body.photo_ids)), sorted(set(body.side_ids))
-    problem = trash.restore(db, photo_ids, side_ids)
+    problem, kept = trash.restore(db, user, photo_ids, side_ids)
     if problem:
         return _refusal(problem)
-    return TrashDone(photos=len(photo_ids), sides=len(side_ids))
+    return TrashDone(photos=len(photo_ids), sides=len(side_ids), kept_changes=kept)
 
 
 @router.post("/delete", response_model=TrashDone)

@@ -35,6 +35,7 @@ from umseitig.library.schemas import (
     PhotoPatch,
     PhotoSideOut,
     PlaceIn,
+    QualityOut,
     TagRef,
 )
 from umseitig.models import (
@@ -89,7 +90,19 @@ def _side_out(side: PhotoSide | None) -> PhotoSideOut | None:
     return PhotoSideOut.model_validate(side, from_attributes=True) if side else None
 
 
-def photo_out(db: Session, photo: Photo) -> PhotoOut:
+def _quality(front: PhotoSide | None) -> QualityOut | None:
+    if front is None or front.quality_total is None:
+        return None
+    return QualityOut(
+        sharpness=front.quality_sharpness or 0,
+        exposure=front.quality_exposure or 0,
+        resolution=front.quality_resolution or 0,
+        total=front.quality_total,
+    )
+
+
+def photo_out(db: Session, photo: Photo, *, quality: bool = True) -> PhotoOut:
+    """`quality` is for editors; the viewer's detail leaves it out."""
     sides = {
         s.kind: s
         for s in db.scalars(
@@ -124,6 +137,7 @@ def photo_out(db: Session, photo: Photo) -> PhotoOut:
         albums=[AlbumRef(id=i, name=n) for i, n in albums],
         tags=[TagRef(id=t.id, name=t.name) for t in sorted(photo.tags, key=lambda t: t.name_key)],
         deleted_at=photo.deleted_at,
+        quality=_quality(sides.get("front")) if quality else None,
     )
 
 

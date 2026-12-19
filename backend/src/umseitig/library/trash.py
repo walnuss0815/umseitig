@@ -24,7 +24,9 @@ from umseitig.imports.sessions import (
 )
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
+from umseitig.library import duplicates
 from umseitig.library.history import join_album
+from umseitig.library.schemas import KeptChange
 from umseitig.models import (
     Album,
     AlbumPhoto,
@@ -34,6 +36,7 @@ from umseitig.models import (
     Photo,
     PhotoSide,
     SourceFile,
+    User,
 )
 from umseitig.models import now as utcnow
 from umseitig.storage.cleanup import (
@@ -122,16 +125,26 @@ def _repair(db: Session, session: ImportSession, number: int) -> None:
     _pair_load_rows(db, session, number, in_load, keep_envelope=True)
 
 
-def restore(db: Session, photo_ids: Sequence[UUID], side_ids: Sequence[UUID]) -> Problem | None:
+def restore(
+    db: Session, user: User, photo_ids: Sequence[UUID], side_ids: Sequence[UUID]
+) -> tuple[Problem | None, list[KeptChange]]:
     """Brings photos back to the grid and discarded images back to their import.
 
     A discarded image becomes pending again and its load is paired anew while the session is not
     closed. In a closed session, and for a file without session, the photos are already visible
     and may be edited, so the image becomes a photo of its own instead.
+
+    A photo that a merge put in the trash undoes the merge: its back moves back, the keeper gets
+    its old values back, and the pair is open again. What the keeper changed since stays, and is
+    returned.
     """
     # shortcut: restore locks session, photos, then albums (when re-pairing), against the order of
     # the purge, so a concurrent album edit can rarely end in a deadlock error; lock the albums
-    # first if that is ever seen
+    # first if that is ever seen. The albums of an undone merge are locked first.
+    planned = duplicates.merged_into(
+        db, list(db.scalars(select(Photo).where(Photo.id.in_(list(photo_ids)))))
+    )
+    duplicates.lock_albums_for_undo(db, list(planned.values()))
     files = {
         f.id: f
         for f in db.scalars(
@@ -145,14 +158,24 @@ def restore(db: Session, photo_ids: Sequence[UUID], side_ids: Sequence[UUID]) ->
         {(f.session_id or f.id, f.session_id is None) for f in files.values()}
     ):
         (_lock_file if loose else _lock_session)(db, target)
+    # the keepers are locked with the photos, in one ascending call
+    lock_rows(db, Photo, [*photo_ids, *(duplicates.keeper_of(p, i) for i, p in planned.items())])
     photos, sides, problem = _locked(db, photo_ids, side_ids)
     if problem:
-        return problem
+        return problem, []
+    merges = duplicates.merged_into(db, photos)  # before deleted_at goes
     for photo in photos:
         photo.deleted_at = photo.deleted_by = None
         photo.version += 1
     for side in sides:
         side.discarded_at = side.discarded_by = None
+    db.flush()
+    by_id = {p.id: p for p in photos}
+    kept = [
+        k
+        for loser_id, pair in sorted(merges.items())
+        if (k := duplicates.undo_merge(db, user, pair, by_id[loser_id]))
+    ]
     db.flush()
     sessions = {
         s.id: s
@@ -176,7 +199,7 @@ def restore(db: Session, photo_ids: Sequence[UUID], side_ids: Sequence[UUID]) ->
     for session_id in sorted({s for s, _ in again}):
         _settle(db, sessions[session_id])
     schedule_search(db)  # a restored photo may have a twin again
-    return None
+    return None, kept
 
 
 def purge(
