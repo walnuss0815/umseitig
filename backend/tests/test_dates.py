@@ -333,3 +333,14 @@ def test_endpoint_requires_login(client: TestClient) -> None:
         "/api/v1/dates/parse", json={"text": "1974"}, headers={"X-Umseitig": "1"}
     )
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("text", ["45.3", "32.5", "0.5.", "31.2.", "32. Mai", "31 Feb"])
+def test_impossible_day_and_month_without_year(text: str) -> None:
+    period = Period(date(1974, 1, 1), date(1974, 12, 31))
+    parsed = parse_date(text, today=TODAY, period=period)
+    assert (parsed.value, parsed.error, parsed.suggestion) == (None, "invalid_date", None)
+
+
+def test_leap_day_without_year_is_not_invalid() -> None:
+    assert parse_date("29.2.", today=TODAY).error == "no_year"

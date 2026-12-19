@@ -138,6 +138,7 @@ def _year(token: str, period: Period | None, width: int = 0) -> int:
 
 
 def _no_year(build: Callable[[int], date], period: Period | None) -> NoReturn:
+    build(2000)  # a leap year, so only a day and month that never exist raise ValueError
     fits = []
     if period:
         for year in range(period.start.year, period.end.year + 1):
