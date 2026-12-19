@@ -55,6 +55,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.14"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libimage-exiftool-perl
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check

@@ -18,7 +18,11 @@ COPY backend/src ./src
 RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.14-slim AS runtime
-RUN mkdir /data /import && chown 1000:1000 /data /import
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libimage-exiftool-perl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir /data /import \
+    && chown 1000:1000 /data /import
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

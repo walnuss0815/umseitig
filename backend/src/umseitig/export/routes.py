@@ -1,0 +1,92 @@
+import threading
+import uuid
+from collections.abc import Iterator
+from typing import Annotated, BinaryIO
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from umseitig.auth.deps import Role, require_role
+from umseitig.db import DbSession
+from umseitig.export.build import build_export_file, file_name
+from umseitig.export.errors import ExportError
+from umseitig.export.template import (
+    DEFAULT_TEMPLATE,
+    UnknownPlaceholder,
+    check_template,
+    render_description,
+)
+from umseitig.library import photos
+from umseitig.library.schemas import Strict
+from umseitig.models import Photo, User
+
+router = APIRouter(prefix="/api/v1")
+
+Viewer = Annotated[User, Depends(require_role(Role.viewer))]
+Admin = Annotated[User, Depends(require_role(Role.admin))]
+
+# shortcut: fixed values until the content_language and export.template settings are read here
+LANGUAGE = "de"
+TEMPLATE = DEFAULT_TEMPLATE
+
+BUILDS = threading.BoundedSemaphore(2)
+
+
+class TemplatePreviewIn(Strict):
+    template: str = Field(max_length=2000)
+    photo_id: uuid.UUID | None = None
+
+
+class TemplatePreviewOut(BaseModel):
+    description: str
+
+
+def _chunks(file: BinaryIO) -> Iterator[bytes]:
+    with file:
+        while chunk := file.read(1 << 16):
+            yield chunk
+
+
+@router.get("/photos/{photo_id}/export")
+def export_photo(
+    photo_id: uuid.UUID, _: Viewer, db: DbSession, request: Request
+) -> StreamingResponse:
+    photo = photos.get_photo(db, photo_id, editor=False)
+    with BUILDS:
+        try:
+            built = build_export_file(
+                db, request.app.state.settings, photo, language=LANGUAGE, template=TEMPLATE
+            )
+        except ExportError as error:
+            raise photos.refuse(500, error.code) from error
+    file = built.path.open("rb")
+    built.path.unlink()  # the open file stays readable; nothing is left behind if the client leaves
+    headers = {
+        "Content-Disposition": f'attachment; filename="{file_name(photo)}"',
+        "Content-Length": str(built.size),
+        "Cache-Control": "private, no-store",
+    }
+    return StreamingResponse(_chunks(file), media_type="image/jpeg", headers=headers)
+
+
+@router.post("/export/template/preview")
+def preview_template(body: TemplatePreviewIn, _: Admin, db: DbSession) -> TemplatePreviewOut:
+    if body.photo_id:
+        photo = photos.get_photo(db, body.photo_id, editor=False)
+    else:
+        latest = db.scalar(
+            select(Photo)
+            .where(Photo.visible.is_(True), Photo.deleted_at.is_(None))
+            .order_by(Photo.updated_at.desc(), Photo.id.desc())
+            .limit(1)
+        )
+        if latest is None:
+            raise photos.refuse(404, "not_found")
+        photo = latest
+    try:
+        check_template(body.template)
+    except UnknownPlaceholder as error:
+        raise photos.refuse(422, "unknown_placeholder", placeholder=error.name) from error
+    return TemplatePreviewOut(description=render_description(photo, body.template, LANGUAGE))

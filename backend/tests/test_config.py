@@ -110,3 +110,9 @@ def test_stable_seconds_may_be_zero_but_not_negative() -> None:
     assert make(stable_seconds=0).stable_seconds == 0
     with pytest.raises(ValidationError):
         make(stable_seconds=-1)
+
+
+def test_exiftool_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert make().exiftool == "exiftool"
+    monkeypatch.setenv("UMSEITIG_EXIFTOOL", "/opt/exiftool")
+    assert make().exiftool == "/opt/exiftool"

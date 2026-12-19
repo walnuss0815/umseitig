@@ -127,6 +127,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/export/template/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Template */
+        post: operations["preview_template_api_v1_export_template_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live": {
         parameters: {
             query?: never;
@@ -409,6 +426,23 @@ export interface paths {
         };
         /** Download */
         get: operations["download_api_v1_photos__photo_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/photos/{photo_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Photo */
+        get: operations["export_photo_api_v1_photos__photo_id__export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1588,6 +1622,18 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** TemplatePreviewIn */
+        TemplatePreviewIn: {
+            /** Photo Id */
+            photo_id?: string | null;
+            /** Template */
+            template: string;
+        };
+        /** TemplatePreviewOut */
+        TemplatePreviewOut: {
+            /** Description */
+            description: string;
+        };
         /** TrashDone */
         TrashDone: {
             /** Photos */
@@ -2092,6 +2138,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ParsedDate"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_template_api_v1_export_template_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatePreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplatePreviewOut"];
                 };
             };
             /** @description Validation Error */
@@ -2624,6 +2703,37 @@ export interface operations {
         };
     };
     download_api_v1_photos__photo_id__download_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_photo_api_v1_photos__photo_id__export_get: {
         parameters: {
             query?: never;
             header?: never;

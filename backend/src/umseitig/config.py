@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     decode_timeout_seconds: int = Field(300, gt=0)
     max_file_mb: int = Field(300, gt=0)
     max_megapixels: int = Field(200, gt=0)
+    exiftool: str = "exiftool"
     trusted_proxies: Annotated[list[str], NoDecode] = []
     static_dir: Path | None = None
 

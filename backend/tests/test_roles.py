@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -8,10 +9,12 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from tests.exporthelpers import MAX, make_image
 from umseitig.app import create_app
 from umseitig.auth.deps import public
 from umseitig.config import Settings
 from umseitig.models import Album, ChangeLog, ImportSession, Photo, PhotoSide, SourceFile, Tag, User
+from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
@@ -57,6 +60,8 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api/v1/photos", None, "viewer"),
     ("GET", "/api/v1/photos/{photo}", None, "viewer"),
     ("GET", "/api/v1/photos/{photo}/download", None, "viewer"),
+    ("GET", "/api/v1/photos/{photo}/export", None, "viewer"),
+    ("POST", "/api/v1/export/template/preview", {"template": "{caption}"}, "admin"),
     ("PATCH", "/api/v1/photos/{photo}", {"version": 1, "caption": "c"}, "editor"),
     ("GET", "/api/v1/photos/{photo}/history", None, "editor"),
     ("POST", "/api/v1/photos/{photo}/undo", {"change_id": str(CHANGE_ID)}, "editor"),
@@ -117,6 +122,7 @@ def test_role_matrix(
     min_role: str,
     actor: str,
     settings: Settings,
+    tmp_path: Path,
 ) -> None:
     target = make_user("viewer", username="target")
     session = ImportSession(
@@ -127,7 +133,14 @@ def test_role_matrix(
     photo = Photo(id=PHOTO_ID, visible=True, caption="b")
     db.add(photo)
     db.flush()
-    file = SourceFile(channel="upload", original_name="a.jpg", state="imported")
+    stored = store_original(settings.data_dir, make_image(tmp_path / "a.jpg"), max_bytes=MAX)
+    file = SourceFile(
+        channel="upload",
+        original_name="a.jpg",
+        state="imported",
+        stored_relpath=stored.relpath,
+        media_type=stored.media_type,
+    )
     db.add(file)
     db.flush()
     front = PhotoSide(
