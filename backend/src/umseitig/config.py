@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     secret_key: SecretStr = Field(min_length=32)
     data_dir: Path = Path("/data")
     import_dir: Path = Path("/import")
+    export_dir: Path = Path("/export")
     database_url: str = ""
     base_url: str | None = None
     poll_seconds: int = Field(3, gt=0)

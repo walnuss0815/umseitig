@@ -42,7 +42,11 @@ def test_file_variant_wins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 def test_env_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UMSEITIG_SECRET_KEY", KEY)
     s = Settings()
-    assert (s.data_dir, s.import_dir) == (Path("/data"), Path("/import"))
+    assert (s.data_dir, s.import_dir, s.export_dir) == (
+        Path("/data"),
+        Path("/import"),
+        Path("/export"),
+    )
     assert (s.poll_seconds, s.max_file_mb, s.max_megapixels) == (3, 300, 200)
     assert (s.stable_seconds, s.decode_timeout_seconds) == (30, 300)
     assert s.base_url is None
