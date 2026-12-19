@@ -37,6 +37,12 @@ The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) w
 
 To import scans, open Import and choose Start listening, then scan into `import/<username>/` (or to the WebDAV address given in `.env.example`) while the session runs. Files that arrive without a running session become photos without an album. A file that cannot be imported is moved to `import/_error/` with a `.txt` file next to it that gives the reason.
 
+### Scanner settings
+
+Scan both sides of every photo at 600 dpi in colour, with the best JPEG quality (or a lossless format). Turn size detection on, and turn automatic rotation and skip blank pages off, so every back is kept and keeps the orientation of its front.
+
+The app straightens and crops the scans on its own: it finds the photo on the scanner background, straightens it and cuts away the background. The original file is never changed. Where it is not sure, for example a white back on a light background, the photo is listed under "Needs crop check" in the library, and you can adjust the crop in the editor.
+
 ## Development
 
 To keep photos out of commits, install the guard as a pre-commit hook (needs `file`): `ln -s ../../scripts/check-no-photos.sh .git/hooks/pre-commit`.
