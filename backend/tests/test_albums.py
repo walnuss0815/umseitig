@@ -553,9 +553,7 @@ def statements(client: TestClient, method: str, url: str) -> list[str]:
 
 
 def assert_locked_before(seen: list[str], parent: str, links: str) -> None:
-    locked = next(
-        i for i, s in enumerate(seen) if parent in s and s.rstrip().endswith("FOR UPDATE")
-    )
+    locked = next(i for i, s in enumerate(seen) if parent in s and s.rstrip().endswith(" UPDATE"))
     read = next(i for i, s in enumerate(seen) if links in s and "SELECT" in s)
     assert locked < read
 

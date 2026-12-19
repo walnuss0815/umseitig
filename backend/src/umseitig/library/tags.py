@@ -2,21 +2,21 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel
 from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
-from umseitig.db import DbSession
+from umseitig.db import DbSession, lock_rows
 from umseitig.library.history import log_change
+from umseitig.library.schemas import TagName
 from umseitig.models import Photo, PhotoTag, Tag, User
 
 router = APIRouter(prefix="/api/v1/tags")
 
 Viewer = Annotated[User, Depends(require_role(Role.viewer))]
 Editor = Annotated[User, Depends(require_role(Role.editor))]
-TagName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
 class TagIn(BaseModel):
@@ -55,18 +55,23 @@ def _flush(db: Session) -> None:
 
 
 def _lock_tag(db: Session, tag_id: uuid.UUID) -> Tag:
-    """A no-op UPDATE takes the write lock before anything is read; the tag comes before photos."""
-    db.execute(
-        update(Tag)
-        .where(Tag.id == tag_id)
-        .values(name=Tag.name)
-        .execution_options(synchronize_session=False)
-    )
-    # the real row lock also makes concurrent photo_tag inserts (KEY SHARE) wait on PostgreSQL
+    """Locks the tag before anything else is read; the tag comes before photos.
+
+    SQLite ignores row locks, so a no-op UPDATE takes its write lock. On PostgreSQL the lock does
+    not touch the key, so a request attaching the tag (KEY SHARE, holding a photo lock) is not
+    blocked and cannot end in a deadlock with this one, which wants those photos next.
+    """
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(
+            update(Tag)
+            .where(Tag.id == tag_id)
+            .values(name=Tag.name)
+            .execution_options(synchronize_session=False)
+        )
     tag = db.scalars(
         select(Tag)
         .where(Tag.id == tag_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     ).first()
     if tag is None:
@@ -89,16 +94,8 @@ def create_tag(body: TagIn, _: Editor, db: DbSession) -> TagOut:
 
 def _retag(db: Session, user: User, tag: Tag, now: tuple[str, str] | None) -> None:
     """Logs `tags` and bumps every photo with the tag; `now` is its (name_key, name) afterwards."""
-    tagged = select(PhotoTag.photo_id).where(PhotoTag.tag_id == tag.id)
-    photos = list(
-        db.scalars(
-            select(Photo)
-            .where(Photo.id.in_(tagged))
-            .order_by(Photo.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    )
+    tagged = db.scalars(select(PhotoTag.photo_id).where(PhotoTag.tag_id == tag.id))
+    photos = lock_rows(db, Photo, tagged)
     names: dict[uuid.UUID, list[tuple[str, str]]] = {p.id: [] for p in photos}
     rows = db.execute(
         select(PhotoTag.photo_id, Tag.name_key, Tag.name)

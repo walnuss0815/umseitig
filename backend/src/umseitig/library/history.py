@@ -3,9 +3,11 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
 from umseitig.models import Album, AlbumPhoto, ChangeLog, Photo, PhotoSide, Tag
@@ -65,7 +67,10 @@ def _existing(db: Session, keys: Iterable[str]) -> dict[str, Tag]:
 
 
 def resolve_tags(db: Session, names: list[str]) -> list[Tag]:
-    """Existing tags by `name_key`, missing ones created; the same name twice gives one tag."""
+    """Existing tags by `name_key`, missing ones created; the same name twice gives one tag.
+
+    A tag deleted after it was read here makes the link insert fail: `set_tags` answers that.
+    """
     keys: dict[str, str] = {}
     for name in names:
         if name.strip():
@@ -79,9 +84,17 @@ def resolve_tags(db: Session, names: list[str]) -> list[Tag]:
             .values([{"id": uuid.uuid7(), "name": keys[k], "name_key": k} for k in missing])
             .on_conflict_do_nothing(index_elements=["name_key"])
         )
-        # shortcut: a tag deleted while a request attaches it is skipped here, last write wins
         found = _existing(db, keys)
     return list(found.values())
+
+
+def set_tags(photo: Photo, names: list[str]) -> None:
+    db = _db(photo)
+    photo.tags = resolve_tags(db, names)
+    try:
+        db.flush()
+    except IntegrityError:  # a tag was deleted since resolve_tags read it
+        raise HTTPException(status_code=409, detail="tag_gone") from None
 
 
 def join_album(db: Session, album_id: uuid.UUID, photo_ids: Sequence[uuid.UUID]) -> None:
@@ -169,7 +182,7 @@ def apply_field_value(photo: Photo, field: str, value: Any) -> None:
         photo.latitude = value["latitude"]
         photo.longitude = value["longitude"]
     elif field == "tags":
-        photo.tags = resolve_tags(_db(photo), value)
+        set_tags(photo, value)
     elif field == "albums":
         _set_albums(photo, value)
     elif field in ("front.rotation", "back.rotation", "front.crop", "back.crop"):

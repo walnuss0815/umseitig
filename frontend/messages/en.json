@@ -187,6 +187,7 @@
 	"tags_delete_text": "The tag is removed from its {count} photos. The photos stay.",
 	"tags_deleted": "Tag “{name}” deleted.",
 	"error_tag_exists": "A tag with this name already exists.",
+	"error_tag_gone": "A tag was deleted in the meantime. Please try again.",
 	"error_not_in_trash": "Some of these items are no longer in the trash.",
 	"error_invalid_cover": "This image cannot be the cover of the album.",
 	"error_invalid_place": "Give latitude and longitude together or leave both empty.",

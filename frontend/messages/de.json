@@ -187,6 +187,7 @@
 	"tags_delete_text": "Das Schlagwort wird von seinen {count} Fotos entfernt. Die Fotos bleiben.",
 	"tags_deleted": "Schlagwort „{name}“ gelöscht.",
 	"error_tag_exists": "Ein Schlagwort mit diesem Namen gibt es schon.",
+	"error_tag_gone": "Ein Schlagwort wurde zwischenzeitlich gelöscht. Bitte versuche es erneut.",
 	"error_not_in_trash": "Einige dieser Einträge sind nicht mehr im Papierkorb.",
 	"error_invalid_cover": "Dieses Bild kann nicht das Titelbild des Albums sein.",
 	"error_invalid_place": "Breiten- und Längengrad zusammen angeben oder beide leer lassen.",

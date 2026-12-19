@@ -90,6 +90,9 @@ def test_delete_locks_the_tag_row_before_reading_its_links(editor: TestClient, d
     tag = editor.post("/api/v1/tags", json={"name": "Weg"}).json()
     seen = statements(editor, "DELETE", f"/api/v1/tags/{tag['id']}")
     assert_locked_before(seen, "FROM tag ", "FROM photo_tag")
+    # a lock that lets photo_tag inserts through, or a request attaching the tag and holding a
+    # photo lock would deadlock with the one that wants that photo
+    assert any("FROM tag " in s and s.rstrip().endswith("FOR NO KEY UPDATE") for s in seen)
 
 
 def test_delete_removes_the_links_only(editor: TestClient, db: Session) -> None:

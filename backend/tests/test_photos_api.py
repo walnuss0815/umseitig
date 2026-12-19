@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tests.test_import_models import make_side, make_source
@@ -793,6 +793,27 @@ def test_resolve_tags_creates_missing_tags_once(db: Session) -> None:
     db.commit()
     assert {t.id for t in first} == {t.id for t in again}
     assert sorted(t.name for t in db.scalars(select(Tag))) == ["Zoo", "ant"]
+
+
+def test_attaching_a_tag_deleted_meanwhile_is_a_conflict(
+    api: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    photo = seed(db)
+    db.add(Tag(name="Sea", name_key="sea"))
+    db.commit()
+    real = library_history._existing
+
+    def deleted_after_the_read(session: Session, keys: Any) -> Any:
+        found = real(session, keys)
+        session.execute(delete(Tag).execution_options(synchronize_session=False))
+        return found
+
+    monkeypatch.setattr(library_history, "_existing", deleted_after_the_read)
+    response = patch(api, photo, tags=["Sea"])
+    assert (response.status_code, response.json()) == (409, {"detail": "tag_gone"})
+    db.expire_all()
+    assert db.get_one(Photo, photo.id).version == 1
+    assert db.scalars(select(PhotoTag)).all() == []
 
 
 def test_single_undo_is_not_a_batch(api: TestClient, db: Session) -> None:
