@@ -1,5 +1,5 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -14,7 +14,7 @@ from umseitig.config import get_settings
 from umseitig.db import lock_rows, make_engine
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
-from umseitig.models import Photo, PhotoSide, SourceFile
+from umseitig.models import Job, Photo, PhotoSide, SourceFile
 from umseitig.storage.child import run_in_child
 from umseitig.storage.formats import open_side_image, to_srgb
 from umseitig.storage.previews import drop_queued_renders, rerender
@@ -34,6 +34,10 @@ ASPECT = (0.4, 2.5)
 INSET = 0.004  # of the shorter side, drops the shadow along the edge
 SKIP_SKEW = 0.3  # degrees
 SKIP_MARGIN = 0.005
+NEAR_WHITE = (
+    245  # a background this bright (every channel) cannot be told from a white print border
+)
+NEAR_BLACK = 40  # likewise for a dark one
 
 Origin = Literal["auto", "unsure", "none"]
 
@@ -117,25 +121,25 @@ def _outline(mask: np.ndarray[Any, Any]) -> np.ndarray[Any, Any] | None:
 def detect(image: Image.Image) -> CropResult:
     """Finds the photo's outline: pixels that differ from the background colour at the image
     border form a region, and the smallest rotated rectangle around it is the crop."""
-    small = image.convert("RGB")
-    small.thumbnail((WORK_SIZE, WORK_SIZE), Image.Resampling.BOX)
-    rgb = np.asarray(small)
+    scale = min(1.0, WORK_SIZE / max(image.size))
+    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    rgb = np.asarray(image.resize(size, Image.Resampling.BOX).convert("RGB"))
     height, width = rgb.shape[:2]
     background, share = _background(rgb)
-    none = CropResult("none", None, background_share=share)
     if share < MIN_BACKGROUND:
-        return none
-    # shortcut: a white print border on a white scanner background cannot be told from the
-    # background and is cropped, upgrade if owners want such borders kept
+        return CropResult("none", None, background_share=share)
+    extreme = bool(background.min() >= NEAR_WHITE or background.max() < NEAR_BLACK)
+    # without a clear answer, a very bright or dark background is left to the owner
+    unclear = CropResult("unsure" if extreme else "none", None, background_share=share)
     distance = np.abs(cv2.GaussianBlur(rgb, (5, 5), 0).astype(np.int16) - background).max(axis=2)
     mask = (distance > TOLERANCE).astype(np.uint8)
     mask[:FRAME], mask[-FRAME:], mask[:, :FRAME], mask[:, -FRAME:] = 0, 0, 0, 0
     outline = _outline(mask)
     if outline is None:
-        return none
+        return unclear
     coverage = cv2.contourArea(outline) / (width * height)
     if coverage < MIN_REGION:
-        return none
+        return unclear
     box, skew = _upright(cv2.boxPoints(cv2.minAreaRect(outline)))
     edges = (np.linalg.norm(box[1] - box[0]), np.linalg.norm(box[3] - box[0]))
     fill = cv2.contourArea(cv2.convexHull(outline)) / (edges[0] * edges[1])
@@ -145,14 +149,17 @@ def detect(image: Image.Image) -> CropResult:
         box[:, 1].min() / height,
         (height - 1 - box[:, 1].max()) / height,
     )
-    if abs(skew) < SKIP_SKEW and max(margins) < SKIP_MARGIN:
+    tight = (margins[0] < SKIP_MARGIN and margins[1] < SKIP_MARGIN) or (
+        margins[2] < SKIP_MARGIN and margins[3] < SKIP_MARGIN
+    )
+    if abs(skew) < SKIP_SKEW and tight:  # as wide or as high as the scan: nothing to cut off
         return CropResult("none", None, skew, coverage, fill, 0.0, share)
     filled = cv2.fillPoly(np.zeros_like(mask), [outline], 1)
     edge_band = (filled - cv2.erode(filled, np.ones((15, 15), np.uint8))).astype(bool)
     contrast = float(np.median(distance[edge_band]))
     if contrast < TOLERANCE:
-        return CropResult("none", None, skew, coverage, fill, contrast, share)
-    sure = (
+        return replace(unclear, skew=skew, coverage=coverage, fill=fill, contrast=contrast)
+    sure = not extreme and (
         COVERAGE[0] <= coverage <= COVERAGE[1]
         and fill >= MIN_FILL
         and contrast >= CLEAR_CONTRAST
@@ -217,7 +224,7 @@ def detect_job(payload: dict[str, Any]) -> None:
     try:
         with Session(engine) as db:
             side = db.get(PhotoSide, side_id)
-            if side is None or side.crop_origin == "manual":
+            if side is None or side.crop_origin == "manual" or side.discarded_at is not None:
                 return
         result = run_in_child(
             _detect_file,
@@ -239,7 +246,8 @@ def schedule_backfill(db: Session) -> None:
 
 @register("crop.backfill")
 def backfill_job(_: dict[str, Any]) -> None:
-    """Queues a detection for every side that was never checked."""
+    """Queues a detection for every side that was never checked. A side whose detection already
+    failed for good is marked unsure instead."""
     engine = make_engine(get_settings().database_url)
     try:
         with Session(engine) as db, db.begin():
@@ -252,7 +260,15 @@ def backfill_job(_: dict[str, Any]) -> None:
                     SourceFile.stored_relpath.is_not(None),
                 )
             ).all()
+            failed = set(
+                db.scalars(
+                    select(Job.dedupe_key).where(Job.type == "crop.detect", Job.state == "failed")
+                )
+            )
             for side, file in unchecked:
-                enqueue_detect(db, side, file, priority=Priority.MAINTENANCE)
+                if f"crop:{side.id}" in failed:
+                    side.crop_origin = "unsure"  # an owner looks at it; no endless retries
+                else:
+                    enqueue_detect(db, side, file, priority=Priority.MAINTENANCE)
     finally:
         engine.dispose()
