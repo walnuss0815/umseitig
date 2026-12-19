@@ -4,9 +4,10 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from umseitig.auth.admins import count_admins, is_last_admin
 from umseitig.auth.deps import Role, require_role
 from umseitig.auth.local_login import require_local_login
 from umseitig.auth.passwords import (
@@ -89,7 +90,7 @@ def update_me(body: ProfileIn, user: Viewer) -> UserOut:
     return UserOut.from_user(user)
 
 
-@router.post("/me/password", status_code=204)
+@router.post("/me/password", status_code=204, dependencies=[Depends(require_local_login)])
 def change_own_password(body: OwnPasswordIn, request: Request, user: Viewer, db: DbSession) -> None:
     limiter = request.app.state.login_limiter
     keys = password_keys(request, user.username)
@@ -129,22 +130,15 @@ def create_user(body: UserIn, db: DbSession) -> UserOut:
 
 
 @router.patch("/{user_id}", dependencies=[Admin])
-def update_user(user_id: uuid.UUID, body: UserPatch, db: DbSession) -> UserOut:
+def update_user(user_id: uuid.UUID, body: UserPatch, request: Request, db: DbSession) -> UserOut:
+    settings = request.app.state.settings
     user = _get(db, user_id)
     ends_admin = user.role == Role.admin and user.disabled_at is None
     ends_admin = ends_admin and (
         (body.role is not None and body.role != Role.admin) or body.disabled is True
     )
-    if ends_admin:
-        # Locking every active admin row serialises concurrent demotions on PostgreSQL.
-        admins = db.scalars(
-            select(User.id)
-            .where(User.role == Role.admin, User.disabled_at.is_(None))
-            .order_by(User.id)
-            .with_for_update()
-        ).all()
-        if not any(a != user.id for a in admins):
-            raise HTTPException(status_code=409, detail="last_admin")
+    if ends_admin and is_last_admin(db, user, settings):
+        raise HTTPException(status_code=409, detail="last_admin")
     _apply(user, body)
     if body.role is not None:
         user.role = body.role
@@ -156,10 +150,7 @@ def update_user(user_id: uuid.UUID, body: UserPatch, db: DbSession) -> UserOut:
     if ends_admin:
         # SQLite only takes its write lock at the flush, so the recount sees every committed change
         db.flush()
-        active_admins = select(func.count(User.id)).where(
-            User.role == Role.admin, User.disabled_at.is_(None)
-        )
-        if db.scalar(active_admins) == 0:
+        if count_admins(db, settings) == 0:
             raise HTTPException(status_code=409, detail="last_admin")
     return UserOut.from_user(user)
 

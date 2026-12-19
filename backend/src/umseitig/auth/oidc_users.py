@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from umseitig.auth.admins import is_last_admin
 from umseitig.auth.deps import Role
-from umseitig.auth.local_login import local_login_enabled
 from umseitig.auth.oidc import Identity, OidcError
 from umseitig.auth.passwords import normalise_username, valid_username
 from umseitig.auth.sessions import end_user_sessions
@@ -67,21 +67,6 @@ def _profile(user: User, claims: dict[str, Any]) -> None:
         user.email = email
 
 
-def _last_admin(db: Session, user: User, settings: Settings) -> bool:
-    """Whether `user` is the only active admin who can still sign in."""
-    if user.role != Role.admin:
-        return False
-    stmt = (
-        select(User.id)
-        .where(User.role == Role.admin, User.disabled_at.is_(None))
-        .order_by(User.id)
-        .with_for_update()
-    )
-    if not local_login_enabled(db, settings):
-        stmt = stmt.where(User.oidc_issuer == settings.oidc_issuer)
-    return not any(i != user.id for i in db.scalars(stmt))
-
-
 def _keep_admin(user: User) -> None:
     log.warning(
         "user %s is the last admin and the groups would take that away; keeping admin", user.id
@@ -101,12 +86,12 @@ def sign_in_user(db: Session, settings: Settings, identity: Identity) -> User:
             if user.disabled_at is not None:
                 raise OidcError("disabled")
             if role is None:
-                if _last_admin(db, user, settings):
+                if is_last_admin(db, user, settings):
                     _keep_admin(user)
                     return user
                 end_user_sessions(db, user.id)
                 raise OidcError("no_group")
-            if role != user.role and user.role == Role.admin and _last_admin(db, user, settings):
+            if role != user.role and user.role == Role.admin and is_last_admin(db, user, settings):
                 _keep_admin(user)
             else:
                 user.role = role

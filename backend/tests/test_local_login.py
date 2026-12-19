@@ -5,12 +5,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from tests.oidchelpers import FakeProvider
+from tests.oidchelpers import ISSUER, FakeProvider
 from tests.test_oidc import sign_in, users
 from umseitig.app import create_app
+from umseitig.auth.passwords import hash_password
 from umseitig.cli import main
 from umseitig.config import Settings, get_settings
 from umseitig.models import AppSetting, User
+from umseitig.users import routes
+from umseitig.users.routes import ProfileIn
 
 SETTINGS = "/api/v1/settings/auth"
 PASSWORD = {"username": "root", "password": "password123"}
@@ -192,3 +195,110 @@ def test_enable_local_login_when_it_was_never_set(
         assert main(["admin", "enable-local-login"]) == 0
     finally:
         get_settings.cache_clear()
+
+
+def test_the_last_oidc_admin_cannot_be_demoted_or_disabled_while_local_login_is_off(
+    oidc_admin: TestClient, local_admin: User, db: Session
+) -> None:
+    own = oidc_admin.get("/api/v1/users/me").json()["id"]
+    assert switch(oidc_admin, False) == 200
+    for change in ({"role": "editor"}, {"disabled": True}):
+        response = oidc_admin.patch(f"/api/v1/users/{own}", json=change)
+        assert (response.status_code, response.json()) == (409, {"detail": "last_admin"})
+    assert users(db)["alice"].role == "admin"
+
+
+def test_a_local_admin_may_still_be_demoted_while_local_login_is_off(
+    oidc_admin: TestClient, local_admin: User, db: Session
+) -> None:
+    assert switch(oidc_admin, False) == 200
+    response = oidc_admin.patch(f"/api/v1/users/{local_admin.id}", json={"role": "editor"})
+    assert response.status_code == 200
+
+
+def test_the_oidc_admin_may_be_demoted_while_local_login_is_on(
+    oidc_admin: TestClient, local_admin: User
+) -> None:
+    own = oidc_admin.get("/api/v1/users/me").json()["id"]
+    assert oidc_admin.patch(f"/api/v1/users/{own}", json={"role": "editor"}).status_code == 200
+
+
+def test_another_oidc_admin_makes_a_demotion_fine_while_local_login_is_off(
+    oidc_admin: TestClient, provider: FakeProvider, local_admin: User, db: Session
+) -> None:
+    other = TestClient(oidc_admin.app, base_url="https://testserver", headers={"X-Umseitig": "1"})
+    sign_in(other, provider, {"sub": "sub-2", "preferred_username": "bob"})
+    assert switch(oidc_admin, False) == 200
+    own = oidc_admin.get("/api/v1/users/me").json()["id"]
+    assert oidc_admin.patch(f"/api/v1/users/{own}", json={"role": "editor"}).status_code == 200
+    # bob is now the last one
+    bob = other.get("/api/v1/users/me").json()["id"]
+    assert other.patch(f"/api/v1/users/{bob}", json={"disabled": True}).status_code == 409
+
+
+def test_an_admin_of_another_provider_does_not_count_while_local_login_is_off(
+    oidc_admin: TestClient, db: Session
+) -> None:
+    db.add(
+        User(
+            username="old",
+            display_name="Old",
+            role="admin",
+            language="en",
+            oidc_issuer="https://old-idp.test",
+            oidc_subject="sub-9",
+        )
+    )
+    db.commit()
+    assert switch(oidc_admin, False) == 200
+    own = oidc_admin.get("/api/v1/users/me").json()["id"]
+    assert oidc_admin.patch(f"/api/v1/users/{own}", json={"role": "editor"}).status_code == 409
+
+
+def test_the_recount_after_a_demotion_filters_the_same_way(
+    oidc_admin: TestClient, local_admin: User, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert switch(oidc_admin, False) == 200
+    own = oidc_admin.get("/api/v1/users/me").json()["id"]
+    # a second OIDC admin exists when the lock is taken but is gone before the recount
+    second = User(
+        username="late",
+        display_name="Late",
+        role="admin",
+        language="en",
+        oidc_issuer=ISSUER,
+        oidc_subject="sub-8",
+    )
+    db.add(second)
+    db.commit()
+    real = routes._apply
+
+    def apply(user: User, body: ProfileIn) -> None:
+        second.disabled_at = second.created_at
+        db.commit()
+        real(user, body)
+
+    monkeypatch.setattr(routes, "_apply", apply)
+    response = oidc_admin.patch(f"/api/v1/users/{own}", json={"role": "editor"})
+    assert (response.status_code, response.json()) == (409, {"detail": "last_admin"})
+
+
+def test_a_user_with_a_password_is_not_an_oidc_session(oidc_admin: TestClient, db: Session) -> None:
+    alice = users(db)["alice"]
+    alice.password_hash = hash_password("password123")
+    db.commit()
+    assert oidc_admin.put(SETTINGS, json={"local_login": False}).json() == {
+        "detail": "not_oidc_session"
+    }
+    assert oidc_admin.get(SETTINGS).json()["can_disable"] is False
+
+
+def test_own_password_change_is_refused_while_local_login_is_off(
+    oidc_admin: TestClient, local_admin: User
+) -> None:
+    assert switch(oidc_admin, False) == 200
+    response = oidc_admin.post(
+        "/api/v1/users/me/password",
+        json={"current_password": "password123", "new_password": "new-password123"},
+    )
+    assert (response.status_code, response.json()) == (403, {"detail": "local_login_disabled"})

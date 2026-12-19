@@ -35,9 +35,10 @@ def set_local_login(db: Session, value: bool, user_id: uuid.UUID | None) -> None
 
 
 def is_oidc_user(user: User, settings: Settings) -> bool:
-    """A user of the configured provider. They have no password, so their session is an OIDC one."""
+    """A user of the configured provider without a password, so every session is an OIDC one."""
     return (
         settings.oidc_enabled
+        and user.password_hash is None
         and user.oidc_subject is not None
         and user.oidc_issuer == settings.oidc_issuer
     )
