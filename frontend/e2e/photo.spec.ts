@@ -402,6 +402,50 @@ test('front and back are rotated and cropped separately', async () => {
 	expect([front4.width, front4.height]).toEqual([front0.width, front0.height]);
 });
 
+test('an unsure crop is confirmed with "OK as it is"', async () => {
+	// the server only marks a crop unsure after an import; here the page is told so
+	type Front = { id: string; crop: unknown; rotation: number; edit_version: number };
+	let front!: Front;
+	let version = 0;
+	const photoUrl = new RegExp(`/api/v1/photos/${withBack}$`);
+	const sideUrl = /\/api\/v1\/sides\/[0-9a-f-]+$/;
+	await page.route(photoUrl, async (route) => {
+		if (route.request().method() !== 'GET') return route.continue();
+		const response = await route.fetch();
+		const body = (await response.json()) as { version: number; front: Front };
+		({ front, version } = body);
+		await route.fulfill({
+			response,
+			json: { ...body, front: { ...body.front, crop_origin: 'unsure' } }
+		});
+	});
+	let sent: unknown;
+	await page.route(sideUrl, async (route) => {
+		sent = route.request().postDataJSON();
+		await route.fulfill({
+			json: {
+				id: front.id,
+				kind: 'front',
+				photo_id: withBack,
+				rotation: front.rotation,
+				crop: front.crop,
+				crop_origin: 'manual',
+				edit_version: front.edit_version,
+				photo_version: version + 1
+			}
+		});
+	});
+	await open(page, withBack);
+	const ok = (card: string) =>
+		page.getByTestId(card).getByRole('button', { name: m.photopage_crop_ok });
+	await expect(ok('back-card')).toHaveCount(0);
+	await ok('front-card').click();
+	await expect(ok('front-card')).toHaveCount(0);
+	expect(sent).toMatchObject({ crop: front.crop, version });
+	await page.unroute(photoUrl);
+	await page.unroute(sideUrl);
+});
+
 test('a second browser gets the conflict dialog and nothing is lost', async ({
 	browser
 }, testInfo) => {

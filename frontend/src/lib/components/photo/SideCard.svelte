@@ -176,6 +176,13 @@
 					{m.photopage_crop()}
 					<span class="sr-only">{label}</span>
 				</Button>
+				{#if side.crop_origin === 'unsure'}
+					<!-- sending the crop as it is says it is fine -->
+					<Button variant="outline" disabled={busy} onclick={() => send({ crop: saved })}>
+						{m.photopage_crop_ok()}
+						<span class="sr-only">{label}</span>
+					</Button>
+				{/if}
 			</div>
 		{/if}
 	{/if}

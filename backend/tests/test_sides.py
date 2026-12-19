@@ -388,6 +388,46 @@ def test_patch_that_changes_nothing_keeps_versions(
     assert patch(client, front, {"rotation": 0, "version": 7}).status_code == 409
 
 
+@pytest.mark.parametrize("crop", [None, RECT])
+def test_sending_the_crop_of_an_unsure_side_confirms_it(
+    scene: Scene, login_as: Callable[[str], TestClient], crop: list[list[float]] | None
+) -> None:
+    client = login_as("editor")
+    photo, front, _ = scene.photo()
+    front.crop, front.crop_origin = crop, "unsure"
+    scene.db.commit()
+    response = patch(client, front, {"crop": crop, "version": photo.version})
+    assert response.status_code == 200
+    assert response.json()["crop_origin"] == "manual"
+    assert (response.json()["photo_version"], response.json()["edit_version"]) == (2, 0)
+    scene.db.expire_all()
+    assert scene.db.get_one(PhotoSide, front.id).crop == crop
+    assert scene.db.scalars(select(Job)).all() == []
+    assert scene.db.scalars(select(ChangeLog)).all() == []
+
+
+def test_a_rotation_alone_does_not_confirm_an_unsure_crop(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    photo, front, _ = scene.photo()
+    front.crop_origin = "unsure"
+    scene.db.commit()
+    response = patch(client, front, {"rotation": 90, "version": photo.version})
+    assert response.json()["crop_origin"] == "unsure"
+
+
+def test_sending_the_crop_of_a_sure_side_changes_nothing(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    photo, front, _ = scene.photo()
+    front.crop, front.crop_origin = RECT, "auto"
+    scene.db.commit()
+    response = patch(client, front, {"crop": RECT, "version": photo.version})
+    assert (response.json()["crop_origin"], response.json()["photo_version"]) == ("auto", 1)
+
+
 def test_patch_with_a_stale_version_changes_nothing(
     scene: Scene, login_as: Callable[[str], TestClient]
 ) -> None:

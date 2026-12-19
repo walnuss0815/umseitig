@@ -286,6 +286,7 @@
 	"photopage_crop_save": "Save crop",
 	"photopage_crop_reset": "Reset",
 	"photopage_crop_cancel": "Cancel",
+	"photopage_crop_ok": "OK as it is",
 	"photopage_fields": "Details",
 	"photopage_field_date": "Date",
 	"photopage_field_own_description": "Own description",
