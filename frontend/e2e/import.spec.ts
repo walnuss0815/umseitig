@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 
 type Messages = Record<string, string>;
 
@@ -841,8 +841,8 @@ test('session view: a stale poll is ignored and drops wait for a running action'
 	let hold = false;
 	let release!: () => void;
 	const poll = new Promise<void>((resolve) => (release = resolve));
-	let heldResolve!: () => void;
-	const held = new Promise<void>((resolve) => (heldResolve = resolve));
+	let heldResolve!: (request: Request) => void;
+	const held = new Promise<Request>((resolve) => (heldResolve = resolve));
 	let finish!: () => void;
 	const action = new Promise<void>((resolve) => (finish = resolve));
 	let sent = 0;
@@ -852,7 +852,7 @@ test('session view: a stale poll is ignored and drops wait for a running action'
 		withLoad(body, shown);
 		if (hold) {
 			hold = false;
-			heldResolve();
+			heldResolve(route.request());
 			await poll;
 		}
 		await route.fulfill({ response, json: body });
@@ -888,20 +888,29 @@ test('session view: a stale poll is ignored and drops wait for a running action'
 
 	// a poll that read the old state is still on its way when the action ends
 	hold = true;
-	await held;
+	const stalePoll = await held;
+	// waits for exactly that poll, registered before anything else can answer
+	const stale = page.waitForResponse((r) => r.request() === stalePoll);
 	shown = [ghostPair(1)];
 	finish();
 	await expect(pairs).toHaveCount(1);
-	const stale = page.waitForResponse(
-		(r) => r.request().method() === 'GET' && /\/api\/v1\/sessions\/[0-9a-f-]+$/.test(r.url())
-	);
 	release();
 	await (await stale).finished();
-	// two frames: the page has read the old answer by then
-	await page.evaluate(
-		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+	// the page has read the old answer within a few frames; it must never show two pairs again
+	const most = await page.evaluate(
+		() =>
+			new Promise<number>((done) => {
+				let frames = 20;
+				let max = 0;
+				const look = () => {
+					max = Math.max(max, document.querySelectorAll('[data-testid=pair]').length);
+					if (--frames > 0) requestAnimationFrame(look);
+					else done(max);
+				};
+				look();
+			})
 	);
-	await expect(pairs).toHaveCount(1);
+	expect(most).toBe(1);
 
 	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed, {

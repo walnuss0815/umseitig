@@ -30,6 +30,13 @@
 
 	let choice = $state<string | null>(null);
 	let target = $state<PairingMode | null>(null);
+	// the title keeps naming the mode while the dialog fades out
+	let asked = $state<PairingMode>('scan_order');
+
+	function ask(mode: PairingMode) {
+		asked = mode;
+		target = mode;
+	}
 	let busy = $state(false);
 
 	const chosen = $derived(choice ?? session.pairing_mode);
@@ -64,7 +71,7 @@
 			{#if !owner}<span>{m.mode_hint_owner()}</span>{/if}
 		</p>
 		{#if canSwitch}
-			<Button class="h-11 px-3" disabled={busy} onclick={() => (target = 'scan_order')}>
+			<Button class="h-11 px-3" disabled={busy} onclick={() => ask('scan_order')}>
 				{m.mode_use_scan_order()}
 			</Button>
 		{/if}
@@ -84,7 +91,7 @@
 		<Button
 			class="h-11 px-3"
 			disabled={busy || chosen === session.pairing_mode}
-			onclick={() => (target = chosen as PairingMode)}
+			onclick={() => ask(chosen as PairingMode)}
 		>
 			{m.mode_switch()}
 		</Button>
@@ -93,7 +100,7 @@
 
 <ConfirmDialog
 	open={target !== null}
-	title={m.mode_switch_title({ mode: modes.find((mode) => mode.value === target)?.label ?? '' })}
+	title={m.mode_switch_title({ mode: modes.find((mode) => mode.value === asked)?.label ?? '' })}
 	description="{m.mode_switch_text()} {m.mode_switch_reset()}"
 	confirm={m.mode_switch()}
 	onconfirm={() => target && switchTo(target)}
