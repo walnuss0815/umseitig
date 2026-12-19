@@ -2,7 +2,7 @@
 
 Umseitig is a self-hosted web app that imports scanned paper photos together with their backs, reads what is written on them with local AI, lets people review the result, and exports the photos to Immich or to disk.
 
-Status: under development, no release yet.
+Status: under development. Releases: not yet; `edge` images are built from main.
 
 License: Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
@@ -13,9 +13,10 @@ Support: Umseitig is maintained by one person in spare time. Issues are read, bu
 You need Docker with Compose.
 
 ```sh
-mkdir data import export
-chown 1000:1000 data import export
+mkdir data import
+chown 1000:1000 data import
 cp .env.example .env
+chmod 600 .env
 ```
 
 Run `chown` with `sudo` if you are not root. With rootless Docker or Podman, skip the `chown` and set `UMSEITIG_UID=0` and `UMSEITIG_GID=0` in `.env` instead: root inside the container is your own user on the host, so the files stay yours.
@@ -26,9 +27,11 @@ Put a secret key into `.env` (`UMSEITIG_SECRET_KEY`, create one with `openssl ra
 docker compose up -d
 ```
 
-Open the base URL (by default http://localhost:8080) and create the first admin account.
+Open the base URL (by default http://localhost:8080) and create the first admin account. Alternatively create it on the command line (only works while there are no users): `docker compose exec umseitig umseitig create-admin --username <name> --display-name <name>`; it asks for the password, or reads `UMSEITIG_ADMIN_PASSWORD`.
 
-The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) with a read-only root filesystem. `data` holds the database and photos, `import` is the folder scanned photos are read from, `export` is where exports to disk are written.
+To update: `git pull && docker compose pull && docker compose up -d` (or `docker compose up -d --build` to build from source).
+
+The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) with a read-only root filesystem. `data` holds the database and photos, `import` is the folder scanned photos are read from. All settings are listed in `.env.example`.
 
 To import scans, open Import and choose Start listening, then scan into `import/<username>/` (or to the WebDAV address given in `.env.example`) while the session runs. Files that arrive without a running session become photos without an album. A file that cannot be imported is moved to `import/_error/` with a `.txt` file next to it that gives the reason.
 
