@@ -9,8 +9,9 @@ services:
     volumes:
       - ./data:/data
       - ./import:/import
-      - ./export:/export
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     restart: unless-stopped
@@ -28,6 +29,8 @@ services:
       - ./import:/data
       - ./webdav.yml:/etc/webdav/config.yml:ro
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     restart: unless-stopped

@@ -12,7 +12,6 @@ dependencies = [
     "psycopg[binary]",
     "argon2-cffi",
     "pillow",
-    "opencv-python-headless",
     "numpy",
     "pypdfium2",
     "python-multipart>=0.0.37",
@@ -28,6 +27,7 @@ dev = [
     "ruff",
     "mypy",
     "pikepdf",
+    "opencv-python-headless",
 ]
 
 [build-system]
