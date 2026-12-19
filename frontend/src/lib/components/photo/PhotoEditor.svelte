@@ -16,6 +16,7 @@
 		type UserOut
 	} from '#lib/api/client.js';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import ConflictDialog, { type Row } from '#lib/components/ConflictDialog.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -26,15 +27,14 @@
 		changedFields,
 		conflicts,
 		fromPhoto,
-		placeProblem,
 		rebase,
 		toPatch,
 		type Field,
 		type PhotoForm
-	} from '#lib/photo/form.js';
-	import { describeDate, storedReading } from '#lib/photo/dates.js';
-	import type { Neighbours } from '#lib/photo/neighbours.js';
-	import ConflictDialog, { type Row } from './ConflictDialog.svelte';
+	} from '#lib/photos/form.js';
+	import type { Neighbours } from '#lib/photos/neighbours.js';
+	import { describeDate, storedReading } from '#lib/photos/dates.js';
+	import { placeProblem } from '#lib/photos/fields.js';
 	import DateField from './DateField.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
 	import SideCard from './SideCard.svelte';
@@ -83,7 +83,7 @@
 		if (type === 'leave') cancel();
 		else if (!confirm(m.photopage_leave())) cancel();
 	});
-	const problem = $derived(placeProblem(form));
+	const problem = $derived(placeProblem(form.latitude, form.longitude));
 	const albumNames = $derived(
 		new Map([...photo.albums, ...albums].map((album) => [album.id, album.name]))
 	);
@@ -104,21 +104,6 @@
 		tags: () => m.photopage_field_tags(),
 		albums: () => m.photopage_field_albums()
 	};
-
-	const rejections: Record<string, () => string> = {
-		invalid_date: () => m.error_invalid_date(),
-		future: () => m.error_future(),
-		unrecognised: () => m.error_unrecognised(),
-		album_not_found: () => m.error_album_not_found()
-	};
-
-	function failure(error: unknown, response: Response): string {
-		const detail = (error as { detail?: unknown } | undefined)?.detail;
-		if (response.status === 422 && typeof detail === 'string' && detail in rejections) {
-			return rejections[detail]();
-		}
-		return errorText(error, response);
-	}
 
 	// The saved photo moved on to `current`. What `from` was filled from and I did not touch follows
 	// it; what I changed since stays mine, so nothing typed is lost.
@@ -154,7 +139,7 @@
 				if (current) again = askWhich(current);
 				else await reload();
 			} else {
-				toast.error(failure(error, response));
+				toast.error(errorText(error, response));
 			}
 		} catch {
 			toast.error(m.error_unknown());
@@ -218,7 +203,7 @@
 		const theirs = fromPhoto(conflict.current);
 		const reading = storedReading(conflict.current);
 		return conflict.rows.map((field) => ({
-			field,
+			key: field,
 			label: labels[field](),
 			mine: shown(field, form),
 			theirs: (field === 'date_text' && reading && describeDate(reading)) || shown(field, theirs)
@@ -444,7 +429,7 @@
 				</div>
 				{#if problem}
 					<p id="place-problem" class="text-sm text-destructive">
-						{problem === 'both' ? m.photopage_place_both() : m.photopage_place_range()}
+						{problem === 'pair' ? m.bulk_place_pair() : m.bulk_place_range()}
 					</p>
 				{/if}
 			</fieldset>
@@ -509,6 +494,8 @@
 </div>
 
 <ConflictDialog
+	title={m.photopage_conflict_title()}
+	text={m.photopage_conflict_text()}
 	rows={conflictRows}
 	busy={saving}
 	onkeep={keepMine}

@@ -9,7 +9,7 @@
 		nudgeCorner,
 		pointAt,
 		type Corners
-	} from '#lib/photo/crop.js';
+	} from '#lib/photos/crop.js';
 	import { PATIENT_DELAYS, waitForRaw } from '#lib/previewPending.js';
 
 	let {

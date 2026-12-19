@@ -1,21 +1,14 @@
 <script lang="ts">
-	import XIcon from '@lucide/svelte/icons/x';
-	import {
-		api,
-		type AlbumOut,
-		type BulkSet,
-		type ParsedDate,
-		type TagOut
-	} from '#lib/api/client.js';
+	import type { AlbumOut, BulkSet, TagOut } from '#lib/api/client.js';
 	import Field from '#lib/components/Field.svelte';
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
+	import TagInput from '#lib/components/photo/TagInput.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
-	import { Label } from '#lib/components/ui/label/index.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { dateErrorText, formatDate } from '#lib/photos/dates.js';
 	import type { PhotoBulk } from '#lib/photos/bulk.svelte.js';
+	import { readDate } from '#lib/photos/dateReading.svelte.js';
+	import { dateErrorText, formatDate } from '#lib/photos/dates.js';
 	import { addName, parseCoordinate, placeProblem, type BulkKind } from '#lib/photos/fields.js';
 
 	// Mounted while open, so every opening starts with an empty form.
@@ -37,7 +30,6 @@
 		oncloseautofocus: (event: Event) => void;
 	} = $props();
 
-	const id = $props.id();
 	const TITLES: Record<BulkKind, (params: { count: number }) => string> = {
 		date: m.bulk_date_title,
 		place: m.bulk_place_title,
@@ -50,32 +42,9 @@
 	let error = $state('');
 
 	let dateText = $state('');
-	let parsed = $state<ParsedDate | null>(null);
-	let checking = $state(false);
-	// The server reads the date; it is the one source of truth for what a text means.
-	$effect(() => {
-		const text = dateText.trim();
-		parsed = null;
-		checking = text !== '';
-		if (!text || kind !== 'date') return;
-		let current = true;
-		async function parse() {
-			try {
-				const { data } = await api.POST('/dates/parse', {
-					body: { text, album_id: null }
-				});
-				if (current) parsed = data ?? null;
-			} catch {
-				// the hint stays empty; saving asks the server again
-			}
-			if (current) checking = false;
-		}
-		const timer = setTimeout(() => void parse(), 300);
-		return () => {
-			current = false;
-			clearTimeout(timer);
-		};
-	});
+	const reading = readDate(() => (kind === 'date' ? dateText : ''));
+	const parsed = $derived(reading.result);
+	const checking = $derived(reading.checking);
 
 	let placeName = $state('');
 	let latitude = $state('');
@@ -119,11 +88,6 @@
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (set) void send(set);
-	}
-
-	function add() {
-		names = allNames;
-		typed = '';
 	}
 </script>
 
@@ -171,52 +135,15 @@
 							: ''}
 				</p>
 			{:else if kind === 'tags_add' || kind === 'tags_remove'}
-				<div class="grid gap-2">
-					<Label for="{id}-tag">{m.tag_name()}</Label>
-					<div class="flex gap-2">
-						<Input
-							id="{id}-tag"
-							bind:value={typed}
-							list="{id}-tags"
-							autocomplete="off"
-							onkeydown={(event: KeyboardEvent) => {
-								if (event.key === 'Enter') {
-									event.preventDefault();
-									add();
-								}
-							}}
-						/>
-						<Button type="button" variant="outline" onclick={add} disabled={!typed.trim()}>
-							{m.tag_add()}
-						</Button>
-					</div>
-					<datalist id="{id}-tags">
-						{#each tags as tag (tag.id)}
-							<option value={tag.name}></option>
-						{/each}
-					</datalist>
-					<p class="text-sm text-muted-foreground">
-						{kind === 'tags_add' ? m.tag_hint_add() : m.tag_hint_remove()}
-					</p>
-				</div>
-				{#if names.length}
-					<ul class="flex flex-wrap gap-2" aria-label={m.tag_chosen()}>
-						{#each names as name (name)}
-							<li>
-								<Button
-									type="button"
-									variant="secondary"
-									class="px-3"
-									aria-label={m.tag_drop({ name })}
-									onclick={() => (names = names.filter((n) => n !== name))}
-								>
-									{name}
-									<XIcon aria-hidden="true" />
-								</Button>
-							</li>
-						{/each}
-					</ul>
-				{/if}
+				<TagInput
+					bind:tags={names}
+					bind:text={typed}
+					known={tags.map((tag) => tag.name)}
+					label={m.tag_name()}
+				/>
+				<p class="text-sm text-muted-foreground">
+					{kind === 'tags_add' ? m.tag_hint_add() : m.tag_hint_remove()}
+				</p>
 			{:else}
 				<OptionSelect
 					label={m.bulk_album_label()}

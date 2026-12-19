@@ -6,15 +6,22 @@
 
 	let {
 		tags = $bindable(),
+		text = $bindable(''),
 		known,
 		label,
 		readonly = false
-	}: { tags: string[]; known: string[]; label: string; readonly?: boolean } = $props();
+	}: {
+		tags: string[];
+		// what is typed and not yet added
+		text?: string;
+		known: string[];
+		label: string;
+		readonly?: boolean;
+	} = $props();
 
 	const id = $props.id();
 	const key = (name: string) => name.trim().toLowerCase();
 
-	let text = $state('');
 	let open = $state(false);
 	let active = $state(-1);
 

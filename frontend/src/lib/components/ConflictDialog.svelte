@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type Row = { field: string; label: string; mine: string; theirs: string };
+	export type Row = { key: string; label: string; mine: string; theirs: string };
 </script>
 
 <script lang="ts">
@@ -8,12 +8,16 @@
 	import { m } from '#lib/paraglide/messages.js';
 
 	let {
+		title,
+		text,
 		rows,
 		busy,
 		onkeep,
 		ontake,
 		oncancel
 	}: {
+		title: string;
+		text: string;
 		rows: Row[] | null;
 		busy: boolean;
 		onkeep: () => void;
@@ -25,12 +29,12 @@
 <Dialog.Root open={rows !== null} onOpenChange={(open) => !open && oncancel()}>
 	<Dialog.Content class="sm:max-w-lg" data-testid="conflict">
 		<Dialog.Header>
-			<Dialog.Title>{m.photopage_conflict_title()}</Dialog.Title>
-			<Dialog.Description>{m.photopage_conflict_text()}</Dialog.Description>
+			<Dialog.Title>{title}</Dialog.Title>
+			<Dialog.Description>{text}</Dialog.Description>
 		</Dialog.Header>
 		<ul class="grid max-h-[50vh] gap-3 overflow-auto">
-			{#each rows ?? [] as row (row.field)}
-				<li class="grid gap-1 rounded-lg border p-2" data-testid="conflict-{row.field}">
+			{#each rows ?? [] as row (row.key)}
+				<li class="grid gap-1 rounded-lg border p-2" data-testid="conflict-{row.key}">
 					<p class="font-medium">{row.label}</p>
 					<dl class="grid gap-1 text-sm">
 						<div>

@@ -251,7 +251,7 @@ test('a stale save shows the conflict, and the user decides', async () => {
 	await expect(dialog.getByText('their notes')).toHaveCount(0);
 	expect((await detail(admin)).description).toBe('Changed by someone');
 
-	await dialog.getByRole('button', { name: m.album_conflict_keep_mine }).click();
+	await dialog.getByRole('button', { name: m.photopage_conflict_keep }).click();
 	await expect(dialog).toHaveCount(0);
 	await expect(stale.getByRole('status').filter({ hasText: m.saved })).toBeVisible();
 	const kept = await detail(admin);
@@ -267,7 +267,7 @@ test('a stale save shows the conflict, and the user decides', async () => {
 	await stale.getByLabel(m.album_description, { exact: true }).fill('Lost wish');
 	await stale.getByRole('button', { name: m.save, exact: true }).click();
 	await expect(dialog).toBeVisible();
-	await dialog.getByRole('button', { name: m.album_conflict_take_theirs }).click();
+	await dialog.getByRole('button', { name: m.photopage_conflict_take }).click();
 	await expect(dialog).toHaveCount(0);
 	await expect(stale.getByLabel(m.album_description, { exact: true })).toHaveValue('Third version');
 	expect((await detail(admin)).description).toBe('Third version');
@@ -333,6 +333,7 @@ test('tags are renamed and deleted in the settings', async () => {
 	await page.getByRole('button', { name: `${m.tags_delete}: Beach` }).click();
 	await confirm.getByRole('button', { name: m.tags_delete }).click();
 	await expect(row('Beach')).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: m.tags_title })).toBeFocused();
 	expect(await overflows(page)).toBe(false);
 	// the photos stay
 	const after = await editor.request.get(`/api/v1/photos?album_id=${album.albumId}&limit=100`);

@@ -18,7 +18,7 @@
 	let { data }: PageProps = $props();
 
 	const canEdit = $derived(data.user?.role === 'admin' || data.user?.role === 'editor');
-	let editor = $state<{ setCover: (side: string | null) => Promise<void> }>();
+	let editor = $state<{ setCover: (side: string | null) => Promise<void>; discard: () => void }>();
 	let editing = $state(false);
 	let deleting = $state(false);
 	let heading = $state<HTMLElement>();
@@ -42,6 +42,7 @@
 				return;
 			}
 			toast.success(m.album_deleted({ name: album.name }));
+			editor?.discard();
 			await goto(resolve('/albums'));
 		} catch {
 			toast.error(m.error_unknown());

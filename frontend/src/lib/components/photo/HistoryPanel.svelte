@@ -5,7 +5,7 @@
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
-	import { describeValue, fieldLabel } from '#lib/photo/history.js';
+	import { describeValue, fieldLabel } from '#lib/photos/history.js';
 
 	let {
 		photoId,

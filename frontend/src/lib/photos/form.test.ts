@@ -4,7 +4,6 @@ import {
 	changedFields,
 	conflicts,
 	fromPhoto,
-	placeProblem,
 	rebase,
 	same,
 	toPatch,
@@ -105,23 +104,6 @@ describe('toPatch', () => {
 	it('sends tags and albums as full sets', () => {
 		const mine = form({ tags: ['New'], albums: [] });
 		expect(toPatch(mine, ['tags', 'albums'], 1)).toEqual({ version: 1, tags: ['New'], albums: [] });
-	});
-});
-
-describe('placeProblem', () => {
-	it('accepts no coordinates and both', () => {
-		expect(placeProblem(form())).toBeNull();
-		expect(placeProblem(form({ latitude: '47.5', longitude: '-11,2' }))).toBeNull();
-	});
-
-	it('wants both or neither', () => {
-		expect(placeProblem(form({ latitude: '47.5' }))).toBe('both');
-	});
-
-	it('checks the range and numbers', () => {
-		expect(placeProblem(form({ latitude: '91', longitude: '0' }))).toBe('range');
-		expect(placeProblem(form({ latitude: '0', longitude: '181' }))).toBe('range');
-		expect(placeProblem(form({ latitude: 'x', longitude: '0' }))).toBe('range');
 	});
 });
 

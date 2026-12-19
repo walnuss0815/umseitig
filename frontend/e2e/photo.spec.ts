@@ -186,6 +186,9 @@ test('photos arrive through an import', async () => {
 test('an unknown photo is not found', async () => {
 	await page.goto('/photos/00000000-0000-4000-8000-000000000000');
 	await expect(page.getByRole('heading', { name: '404' })).toBeVisible();
+	// an id that is no id at all is not found either
+	await page.goto('/photos/not-an-id');
+	await expect(page.getByRole('heading', { name: '404' })).toBeVisible();
 });
 
 test('fields are edited, interpreted and saved', async () => {
@@ -210,10 +213,10 @@ test('fields are edited, interpreted and saved', async () => {
 	await field(page, m.photopage_field_caption).fill('Two people at a lake');
 	await field(page, m.photopage_place_name).fill('Eibsee');
 	await field(page, m.photopage_latitude).fill('47,57');
-	await expect(page.getByText(m.photopage_place_both)).toBeVisible();
+	await expect(page.getByText(m.bulk_place_pair)).toBeVisible();
 	await expect(save(page)).toBeDisabled();
 	await field(page, m.photopage_longitude).fill('10.99');
-	await expect(page.getByText(m.photopage_place_both)).toHaveCount(0);
+	await expect(page.getByText(m.bulk_place_pair)).toHaveCount(0);
 
 	const tags = page.getByRole('combobox', { name: m.photopage_field_tags, exact: true });
 	await tags.fill('Family');

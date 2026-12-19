@@ -57,19 +57,6 @@ export function coordinate(text: string): number | null {
 	return clean === '' ? null : Number(clean);
 }
 
-export type PlaceProblem = 'both' | 'range' | null;
-
-// The backend wants both coordinates or none, latitude within ±90 and longitude within ±180.
-export function placeProblem(form: PhotoForm): PlaceProblem {
-	const lat = coordinate(form.latitude);
-	const lng = coordinate(form.longitude);
-	if ((lat === null) !== (lng === null)) return 'both';
-	if (lat !== null && lng !== null) {
-		if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) return 'range';
-	}
-	return null;
-}
-
 const key = (name: string) => name.trim().toLowerCase();
 
 function sameSet(a: string[], b: string[], normalize: (s: string) => string) {

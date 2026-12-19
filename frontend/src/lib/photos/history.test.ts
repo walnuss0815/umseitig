@@ -12,7 +12,7 @@ test('empty values read as "none"', () => {
 
 test('a date shows the text and what it was understood as', () => {
 	const date = { value: '1974-06-01T12:00:00', precision: 'season', text: 'Sommer 74' };
-	expect(describeValue('date', date, albums)).toBe('Sommer 74 → 1 June 1974');
+	expect(describeValue('date', date, albums)).toBe('Sommer 74 → Summer 1974');
 	expect(describeValue('date', { value: null, text: '13.5.' }, albums)).toBe('13.5.');
 	expect(describeValue('date', { value: null, text: null }, albums)).toBe(m.photopage_none());
 });

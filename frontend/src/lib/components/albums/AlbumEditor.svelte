@@ -1,14 +1,16 @@
 <script lang="ts">
+	import { beforeNavigate } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { untrack } from 'svelte';
-	import { api, type AlbumDetail, type ParsedDate } from '#lib/api/client.js';
+	import { api, type AlbumDetail } from '#lib/api/client.js';
 	import { changes, differences, formOf, type Difference, type Patch } from '#lib/albums/form.js';
-	import AlbumConflictDialog from '#lib/components/albums/AlbumConflictDialog.svelte';
 	import AreaField from '#lib/components/AreaField.svelte';
+	import ConflictDialog, { type Row } from '#lib/components/ConflictDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { readDate } from '#lib/photos/dateReading.svelte.js';
 	import { dateErrorText, formatDate } from '#lib/photos/dates.js';
 	import { placeProblem } from '#lib/photos/fields.js';
 
@@ -41,30 +43,44 @@
 	const problem = $derived(placeProblem(form.latitude, form.longitude));
 	const dirty = $derived(Object.keys(patch).length > 0);
 
-	let parsed = $state<ParsedDate | null>(null);
-	let checking = $state(false);
-	// The server reads the period; it is the one source of truth for what a text means.
-	$effect(() => {
-		const text = form.period_text.trim();
-		parsed = null;
-		checking = text !== '';
-		if (!text) return;
-		let current = true;
-		async function parse() {
-			try {
-				const { data } = await api.POST('/dates/parse', { body: { text } });
-				if (current) parsed = data ?? null;
-			} catch {
-				// the hint stays empty; saving asks the server again
-			}
-			if (current) checking = false;
-		}
-		const timer = setTimeout(() => void parse(), 300);
-		return () => {
-			current = false;
-			clearTimeout(timer);
-		};
+	// Leaving with unsaved changes asks first: the browser asks when the tab is closed or reloaded.
+	let leaving = false;
+	beforeNavigate(({ cancel, type }) => {
+		if (leaving || !dirty) return;
+		if (type === 'leave') cancel();
+		else if (!confirm(m.photopage_leave())) cancel();
 	});
+
+	// The server reads the period; it is the one source of truth for what a text means.
+	const reading = readDate(() => form.period_text);
+	const parsed = $derived(reading.result);
+	const checking = $derived(reading.checking);
+
+	const LABELS: Record<Difference['key'], () => string> = {
+		name: m.album_name,
+		description: m.album_description,
+		period_text: m.album_period,
+		place: m.album_place,
+		notes: m.album_notes,
+		cover: m.album_cover
+	};
+	const COVERS: Record<string, () => string> = {
+		auto: m.album_cover_auto,
+		envelope: m.album_cover_envelope,
+		photo: m.album_cover_photo
+	};
+	const shown = (row: Difference, value: string) =>
+		(row.key === 'cover' ? COVERS[value]?.() : value) || m.album_conflict_empty();
+	const conflictRows = $derived.by<Row[] | null>(() =>
+		conflict
+			? conflict.rows.map((row) => ({
+					key: row.key,
+					label: LABELS[row.key](),
+					mine: shown(row, row.mine),
+					theirs: shown(row, row.theirs)
+				}))
+			: null
+	);
 
 	// The form shows its errors; the cover choice lives outside it and says so in a toast.
 	function fail(text: string, inForm: boolean) {
@@ -155,6 +171,11 @@
 		onsaved();
 	}
 
+	// The album is deleted: nothing left to keep.
+	export function discard() {
+		leaving = true;
+	}
+
 	// For the cover choice, which lives outside the form: saved at once, the form stays as it is.
 	export async function setCover(side: string | null) {
 		if (busy) return;
@@ -217,11 +238,12 @@
 	</Button>
 </form>
 
-{#if conflict}
-	<AlbumConflictDialog
-		rows={conflict.rows}
-		onmine={() => void keepMine()}
-		ontheirs={takeTheirs}
-		oncancel={() => (conflict = null)}
-	/>
-{/if}
+<ConflictDialog
+	title={m.album_conflict_title()}
+	text={m.album_conflict_text()}
+	rows={conflictRows}
+	{busy}
+	onkeep={() => void keepMine()}
+	ontake={takeTheirs}
+	oncancel={() => (conflict = null)}
+/>

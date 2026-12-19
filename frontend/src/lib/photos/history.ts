@@ -1,5 +1,5 @@
 import { m } from '#lib/paraglide/messages.js';
-import { formatDate } from './dates.js';
+import { formatDate } from '#lib/photos/dates.js';
 
 const labels: Record<string, () => string> = {
 	date: () => m.photopage_field_date(),

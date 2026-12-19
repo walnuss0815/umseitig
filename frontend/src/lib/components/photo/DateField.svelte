@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { api, type ParsedDate } from '#lib/api/client.js';
+	import type { ParsedDate } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { describeDate, formatDate, isoDay } from '#lib/photo/dates.js';
+	import { dateErrorText, describeDate, formatDate, isoDay } from '#lib/photos/dates.js';
+	import { readDate } from '#lib/photos/dateReading.svelte.js';
 
 	let {
 		value = $bindable(),
@@ -23,41 +24,15 @@
 
 	const id = $props.id();
 
-	// The server's reading of the text typed; `for` is the text it answers, so an old answer is
-	// never shown for newer text.
-	let parsed = $state<{ for: string; result: ParsedDate } | null>(null);
-
 	const savedText = $derived(stored?.text.trim() ?? null);
-
-	$effect(() => {
-		const text = value.trim();
-		const album = albumId;
-		if (!text || text === savedText) return;
-		const controller = new AbortController();
-		const timer = setTimeout(() => void ask(), 300);
-		async function ask() {
-			try {
-				const { data } = await api.POST('/dates/parse', {
-					body: { text, album_id: album },
-					signal: controller.signal
-				});
-				if (data && !controller.signal.aborted) parsed = { for: text, result: data };
-			} catch {
-				// the hint is a convenience; saving still checks the text
-			}
-		}
-		return () => {
-			clearTimeout(timer);
-			controller.abort();
-		};
-	});
+	const asked = readDate(
+		() => value,
+		() => albumId,
+		(text) => text === savedText
+	);
 
 	const result = $derived(
-		stored && value.trim() !== '' && value.trim() === savedText
-			? stored
-			: parsed && parsed.for === value.trim()
-				? parsed.result
-				: null
+		stored && value.trim() !== '' && value.trim() === savedText ? stored : asked.result
 	);
 	const error = $derived(result?.error ?? null);
 	const refused = $derived(
@@ -66,15 +41,6 @@
 	$effect(() => {
 		rejected = refused;
 	});
-
-	const errorMessage = $derived(
-		{
-			invalid_date: m.error_invalid_date(),
-			future: m.error_future(),
-			unrecognised: m.error_unrecognised(),
-			no_year: m.error_no_year()
-		}[error ?? 'no_year']
-	);
 </script>
 
 <div class="grid gap-2">
@@ -91,7 +57,7 @@
 		{#if result && !error}
 			<p class="text-muted-foreground">{describeDate(result)}</p>
 		{:else if result && error === 'no_year'}
-			<p class="text-muted-foreground">{errorMessage}</p>
+			<p class="text-muted-foreground">{dateErrorText(error)}</p>
 			{#if result.suggestion && !readonly}
 				{@const suggestion = result.suggestion}
 				<div>
@@ -101,7 +67,7 @@
 				</div>
 			{/if}
 		{:else if result && error}
-			<p class="text-destructive">{errorMessage}</p>
+			<p class="text-destructive">{dateErrorText(error)}</p>
 		{/if}
 	</div>
 </div>
