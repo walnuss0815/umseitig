@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.jobs.queue import Priority
+from umseitig.library import sides
+from umseitig.library.sides import validate_quad
 from umseitig.models import Album, ChangeLog, Job, Photo, PhotoSide, SourceFile
 from umseitig.storage import previews
 from umseitig.storage.originals import store_original
@@ -32,28 +34,50 @@ class Scene:
     db: Session
     root: Path
 
-    def source(self) -> SourceFile:
-        path = self.root / f"{uuid7()}.png"
+    def source(self, kind: str = "png") -> SourceFile:
+        path = self.root / f"{uuid7()}.{kind}"
         image = Image.new("RGB", SIZE, (255, 0, 0))  # left half red, right half blue
         image.paste((0, 0, 255), (SIZE[0] // 2, 0, SIZE[0], SIZE[1]))
-        image.save(path)
+        media_type = "image/png"
+        if kind == "jpg":
+            # stored portrait with orientation 6: shown turned clockwise, so landscape again,
+            # with the red top half on the right
+            media_type = "image/jpeg"
+            image = Image.new("RGB", (SIZE[1], SIZE[0]), (0, 0, 255))
+            image.paste((255, 0, 0), (0, 0, SIZE[1], SIZE[0] // 2))
+            exif = Image.Exif()
+            exif[0x0112] = 6
+            image.save(path, quality=100, subsampling=0, exif=exif)
+        elif kind == "tif":
+            media_type = "image/tiff"
+            green = Image.new("RGB", SIZE, (0, 255, 0))
+            green.save(path, save_all=True, append_images=[image])
+        else:
+            image.save(path)
         stored = store_original(self.settings.data_dir, path, max_bytes=1 << 30)
         file = SourceFile(
             channel="upload",
-            original_name="x.png",
+            original_name=path.name,
             state="imported",
             sha256=stored.sha256,
             stored_relpath=stored.relpath,
-            media_type="image/png",
+            media_type=media_type,
         )
         self.db.add(file)
         self.db.flush()
         return file
 
-    def side(self, kind: str, photo: Photo | None, **fields: Any) -> PhotoSide:
+    def side(
+        self,
+        kind: str,
+        photo: Photo | None,
+        source: str = "png",
+        page_index: int = 0,
+        **fields: Any,
+    ) -> PhotoSide:
         side = PhotoSide(
-            source_file_id=self.source().id,
-            page_index=0,
+            source_file_id=self.source(source).id,
+            page_index=page_index,
             photo_id=photo.id if photo else None,
             kind=kind,
             width=SIZE[0],
@@ -64,11 +88,14 @@ class Scene:
         self.db.flush()
         return side
 
-    def photo(self, **fields: Any) -> tuple[Photo, PhotoSide, PhotoSide]:
+    def photo(
+        self, source: str = "png", page_index: int = 0, **fields: Any
+    ) -> tuple[Photo, PhotoSide, PhotoSide]:
         photo = Photo(visible=fields.pop("visible", True), **fields)
         self.db.add(photo)
         self.db.flush()
-        front, back = self.side("front", photo), self.side("back", photo)
+        front = self.side("front", photo, source=source, page_index=page_index)
+        back = self.side("back", photo)
         self.db.commit()
         return photo, front, back
 
@@ -81,7 +108,8 @@ class Scene:
             side.id,
             edit_version,
             max_pixels=PIXELS,
-            media_type="image/png",
+            media_type=file.media_type or "",
+            page_index=side.page_index,
             **edits,
         )
 
@@ -141,14 +169,19 @@ def test_crop_takes_the_quad_and_rotation_turns_clockwise(scene: Scene) -> None:
     assert (top[0] > 200, bottom[2] > 200) == (True, True)  # red left edge now on top
 
 
-def test_raw_is_written_at_version_zero_only(scene: Scene) -> None:
+def test_raw_is_written_when_missing_and_not_rewritten(scene: Scene) -> None:
     _, front, back = scene.photo()
     scene.render(front, 0, rotation=90, crop=RECT)
     raw = scene.settings.data_dir / raw_relpath(front.id)
     assert size_of(raw) == SIZE
     assert size_of(scene.path(front, 0)) == (180, 320)
-    scene.render(back, 1, rotation=90)
-    assert not (scene.settings.data_dir / raw_relpath(back.id)).exists()
+    before = raw.stat().st_mtime_ns
+    scene.render(front, 1, rotation=180)
+    assert raw.stat().st_mtime_ns == before
+
+    # a side rendered before raw copies existed gets one with its next render
+    scene.render(back, 3, rotation=90)
+    assert size_of(scene.settings.data_dir / raw_relpath(back.id)) == SIZE
 
 
 def test_older_versions_are_deleted_after_a_render(scene: Scene) -> None:
@@ -213,8 +246,10 @@ def test_preview_falls_back_to_the_newest_existing_version(
         ("discarded", 404),
         ("pending", 404),
         ("envelope", 200),
-        ("cover", 200),
-        ("cover_of_trashed_photo", 200),
+        ("cover_of_trashed_photo", 404),
+        ("cover_of_hidden_photo", 404),
+        ("cover_of_visible_photo", 200),
+        ("envelope_as_cover", 200),
         ("envelope_of_no_album", 404),
     ],
 )
@@ -224,7 +259,7 @@ def test_viewer_access(
     case: str,
     viewer_status: int,
 ) -> None:
-    photo, front, back = scene.photo(visible=case != "not_visible")
+    photo, front, back = scene.photo(visible=case not in ("not_visible", "cover_of_hidden_photo"))
     side = {"visible_back": back}.get(case, front)
     if case in ("trashed", "cover_of_trashed_photo"):
         photo.deleted_at = datetime.now(UTC)
@@ -236,8 +271,11 @@ def test_viewer_access(
         side = scene.side("envelope", None)
         if case == "envelope":
             scene.db.add(Album(name="A", envelope_side_id=side.id))
-    if case in ("cover", "cover_of_trashed_photo"):
+    if case in ("cover_of_trashed_photo", "cover_of_hidden_photo", "cover_of_visible_photo"):
         scene.db.add(Album(name="A", cover_side_id=front.id))
+    if case == "envelope_as_cover":
+        side = scene.side("envelope", None)
+        scene.db.add(Album(name="A", cover_side_id=side.id))
     scene.db.commit()
     for key in ("400", "2048"):
         target = scene.path(side, side.edit_version, key)
@@ -248,8 +286,7 @@ def test_viewer_access(
     assert shown.status_code == viewer_status
     assert viewer.get(f"/api/v1/sides/{side.id}/raw").status_code == 403
     editor = login_as("editor")
-    expected = 404 if case == "discarded" else 200
-    assert fetch(editor, side).status_code == expected
+    assert fetch(editor, side).status_code == 200  # also discarded ones: the trash lists them
     if viewer_status == 404:
         assert shown.json() == {"detail": "not_found"}
 
@@ -446,3 +483,140 @@ def test_a_queued_render_applies_the_edit(
     assert size_of(scene.path(front, 1)) == (300, 200)
     assert not scene.path(front, 0).exists()
     assert UUID(job.payload["side_id"]) == front.id
+
+
+def test_discarded_sides_are_for_editors_and_admins(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    _, front, _ = scene.photo()
+    front.discarded_at = datetime.now(UTC)
+    scene.db.commit()
+    scene.render(front, 0)
+    statuses = [fetch(login_as(role), front).status_code for role in ("viewer", "editor", "admin")]
+    assert statuses == [404, 200, 200]
+
+
+def test_raw_of_a_side_without_one_queues_a_render(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    front.edit_version, front.rotation, front.crop = 2, 90, RECT
+    scene.db.commit()
+    for _ in range(2):
+        response = client.get(f"/api/v1/sides/{front.id}/raw")
+        assert (response.status_code, response.json()) == (404, {"detail": "preview_pending"})
+    scene.db.expire_all()
+    job = scene.db.scalars(select(Job)).one()  # the second request found the first one's job
+    file = scene.db.get_one(SourceFile, front.source_file_id)
+    assert (job.type, job.priority, job.dedupe_key) == (
+        "previews.render",
+        Priority.PREVIEW,
+        f"preview:{front.id}:2",
+    )
+    assert job.payload == {
+        "relpath": file.stored_relpath,
+        "side_id": str(front.id),
+        "edit_version": 2,
+        "media_type": "image/png",
+        "page_index": 0,
+        "rotation": 90,
+        "crop": RECT,
+    }
+
+
+def test_a_viewer_does_not_queue_anything(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    _, front, _ = scene.photo()
+    assert login_as("viewer").get(f"/api/v1/sides/{front.id}/raw").status_code == 403
+    assert scene.db.scalars(select(Job)).all() == []
+
+
+def test_crop_corners_are_rotated_to_start_at_the_top_left() -> None:
+    canonical = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+    assert validate_quad([[1, 0], [1, 1], [0, 1], [0, 0]]) == canonical
+    assert validate_quad([[1, 1], [0, 1], [0, 0], [1, 0]]) == canonical
+    assert validate_quad(canonical) == canonical
+
+
+def test_patch_with_rotated_corners_renders_like_the_canonical_order(
+    scene: Scene, login_as: Callable[[str], TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(previews, "get_settings", lambda: scene.settings)
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    rotated = [RIGHT_HALF[1], RIGHT_HALF[2], RIGHT_HALF[3], RIGHT_HALF[0]]
+    response = patch(client, front, {"crop": rotated, "version": 1})
+    assert response.json()["crop"] == RIGHT_HALF
+    previews.render_job(scene.db.scalars(select(Job)).one().payload)
+    assert size_of(scene.path(front, 1)) == (200, 300)
+    assert color_at(scene.path(front, 1), 100, 150)[2] > 200
+
+
+def test_a_fallback_survives_the_newest_file_being_deleted_meanwhile(
+    scene: Scene, login_as: Callable[[str], TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = login_as("viewer")
+    _, front, _ = scene.photo()
+    front.edit_version = 3
+    scene.db.commit()
+    scene.render(front, 2, rotation=90)
+    older = b"older"  # a render prunes older versions, so plant the file it would have left
+    scene.path(front, 1, "400").write_bytes(older)
+    real = previews.existing_versions
+
+    def listed_then_pruned(data_dir: Path, side_id: UUID) -> dict[int, list[Path]]:
+        found = real(data_dir, side_id)
+        for path in found[max(found)]:  # a render of a newer version finishes just now
+            path.unlink()
+        return found
+
+    monkeypatch.setattr(sides, "existing_versions", listed_then_pruned)
+    served = fetch(client, front, query="?v=3")
+    assert (served.status_code, served.content) == (200, older)
+
+
+def test_a_preview_whose_every_file_vanished_is_pending(
+    scene: Scene, login_as: Callable[[str], TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = login_as("viewer")
+    _, front, _ = scene.photo()
+    scene.render(front, 1)
+    real = previews.existing_versions
+
+    def listed_then_pruned(data_dir: Path, side_id: UUID) -> dict[int, list[Path]]:
+        found = real(data_dir, side_id)
+        for paths in found.values():
+            for path in paths:
+                path.unlink()
+        return found
+
+    monkeypatch.setattr(sides, "existing_versions", listed_then_pruned)
+    assert fetch(client, front).json() == {"detail": "preview_pending"}
+
+
+def test_revalidation_returns_304(scene: Scene, login_as: Callable[[str], TestClient]) -> None:
+    client = login_as("viewer")
+    _, front, _ = scene.photo()
+    scene.render(front, 0)
+    first = fetch(client, front)
+    again = client.get(
+        f"/api/v1/sides/{front.id}/preview/400", headers={"If-None-Match": first.headers["etag"]}
+    )
+    assert (again.status_code, again.content) == (304, b"")
+
+
+def test_crop_follows_the_exif_orientation(scene: Scene) -> None:
+    _, front, _ = scene.photo(source="jpg")
+    scene.render(front, 1, crop=RIGHT_HALF)
+    assert size_of(scene.path(front, 1)) == (200, 300)
+    red, _, blue = color_at(scene.path(front, 1), 100, 150)
+    assert red > 200 > blue  # the displayed right half is the stored top half, red
+
+
+def test_crop_uses_the_page_of_a_multi_page_source(scene: Scene) -> None:
+    _, front, _ = scene.photo(source="tif", page_index=1)
+    scene.render(front, 1, crop=RIGHT_HALF)
+    assert size_of(scene.path(front, 1)) == (200, 300)
+    assert color_at(scene.path(front, 1), 100, 150)[2] > 200  # page 1, not the green page 0

@@ -307,8 +307,8 @@ def test_preview_pending_then_served(
 
     side.discarded_at = side.created_at
     db.commit()
-    gone = editor_client.get(url)
-    assert (gone.status_code, gone.json()) == (404, {"detail": "not_found"})
+    # editors still see discarded images (the trash page shows them)
+    assert editor_client.get(url).status_code == 200
 
 
 def make_side(db: Session, user_id: UUID) -> tuple[PhotoSide, Photo]:

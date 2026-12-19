@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import get_settings
 from umseitig.db import make_engine
+from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
-from umseitig.models import PhotoSide
+from umseitig.models import PhotoSide, SourceFile
 from umseitig.storage.child import run_in_child
 from umseitig.storage.cleanup import delete_unreferenced_files
 from umseitig.storage.formats import open_side_image, to_srgb
@@ -93,7 +94,7 @@ def _render(
     upright = to_srgb(
         open_side_image(data_dir / relpath, media_type, page_index, max_pixels=max_pixels)
     )
-    if edit_version == 0:
+    if not (data_dir / raw_relpath(side_id)).exists():  # sides from before raw copies lack one
         raw = upright.copy()
         raw.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
         _save(raw, data_dir / raw_relpath(side_id), format="WEBP", quality=80)
@@ -134,6 +135,26 @@ def render_previews(
         rotation,
         crop,
         timeout=timeout,
+    )
+
+
+def enqueue_render(db: Session, side: PhotoSide) -> None:
+    """Queues the render of the side's current edit version, once per version."""
+    file = db.get_one(SourceFile, side.source_file_id)
+    enqueue(
+        db,
+        "previews.render",
+        {
+            "relpath": file.stored_relpath,
+            "side_id": str(side.id),
+            "edit_version": side.edit_version,
+            "media_type": file.media_type,
+            "page_index": side.page_index,
+            "rotation": side.rotation,
+            "crop": side.crop,
+        },
+        priority=Priority.PREVIEW,
+        dedupe_key=f"preview:{side.id}:{side.edit_version}",
     )
 
 

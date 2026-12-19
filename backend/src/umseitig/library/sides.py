@@ -1,19 +1,25 @@
+import os
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, field_validator, model_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
-from umseitig.jobs.queue import Priority, enqueue
 from umseitig.library.history import log_change
-from umseitig.models import Album, Photo, PhotoSide, SourceFile, User
-from umseitig.storage.previews import existing_versions, preview_relpaths, raw_relpath
+from umseitig.models import Album, Photo, PhotoSide, User
+from umseitig.storage.previews import (
+    enqueue_render,
+    existing_versions,
+    preview_relpaths,
+    raw_relpath,
+)
 
 router = APIRouter(prefix="/api/v1/sides")
 
@@ -26,7 +32,8 @@ FILE_SUFFIX = {"400": "400.webp", "2048": "2048.webp"}
 
 
 def validate_quad(corners: list[list[float]]) -> list[list[float]]:
-    """Four normalized corners: top-left, top-right, bottom-right, bottom-left."""
+    """Four normalized corners, clockwise; returned starting at the top-left one (smallest x + y)
+    so the render can rely on top-left, top-right, bottom-right, bottom-left."""
     if len(corners) != 4 or any(len(c) != 2 for c in corners):
         raise ValueError("a crop is four [x, y] corners")
     if any(not 0 <= v <= 1 for c in corners for v in c):
@@ -49,7 +56,8 @@ def validate_quad(corners: list[list[float]]) -> list[list[float]]:
     )
     if area <= MIN_CROP_AREA:
         raise ValueError("the crop must cover more than 1 % of the image")
-    return corners
+    start = min(range(4), key=lambda i: (sum(corners[i]), corners[i][1]))
+    return corners[start:] + corners[:start]
 
 
 class SideEditIn(BaseModel):
@@ -122,22 +130,7 @@ def edit_side(side_id: uuid.UUID, body: SideEditIn, user: Editor, db: DbSession)
             side.crop_origin = "manual"
         photo.version += 1
         side.edit_version += 1
-        file = db.get_one(SourceFile, side.source_file_id)
-        enqueue(
-            db,
-            "previews.render",
-            {
-                "relpath": file.stored_relpath,
-                "side_id": str(side.id),
-                "edit_version": side.edit_version,
-                "media_type": file.media_type,
-                "page_index": side.page_index,
-                "rotation": side.rotation,
-                "crop": side.crop,
-            },
-            priority=Priority.PREVIEW,
-            dedupe_key=f"preview:{side.id}:{side.edit_version}",
-        )
+        enqueue_render(db, side)
     return SideEditOut(
         id=side.id,
         kind=side.kind,
@@ -151,18 +144,21 @@ def edit_side(side_id: uuid.UUID, body: SideEditIn, user: Editor, db: DbSession)
 
 
 def may_view(db: Session, user: User, side: PhotoSide) -> bool:
+    if Role(user.role) != Role.viewer:
+        return True  # also discarded sides: the trash lists them
     if side.discarded_at is not None:
         return False
-    if Role(user.role) != Role.viewer:
-        return True
-    if side.photo_id is not None and side.kind in ("front", "back"):
-        shown = db.scalar(
-            select(Photo.id).where(
-                Photo.id == side.photo_id, Photo.visible.is_(True), Photo.deleted_at.is_(None)
+    if side.photo_id is not None:
+        # a cover that is a photo's front shows only while that photo does
+        return (
+            side.kind in ("front", "back")
+            and db.scalar(
+                select(Photo.id).where(
+                    Photo.id == side.photo_id, Photo.visible.is_(True), Photo.deleted_at.is_(None)
+                )
             )
+            is not None
         )
-        if shown is not None:
-            return True
     return (
         db.scalar(
             select(Album.id).where(
@@ -180,6 +176,32 @@ def _visible_side(db: Session, user: User, side_id: uuid.UUID) -> PhotoSide:
     return side
 
 
+def _read(path: Path) -> tuple[bytes, str] | None:
+    """The file's bytes and ETag, or None if it is gone: renders delete older versions."""
+    try:
+        with path.open("rb") as file:
+            stat = os.fstat(file.fileno())
+            return file.read(), f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+    except FileNotFoundError:
+        return None
+
+
+def _candidates(data_dir: Path, side_id: uuid.UUID, size: str, wanted: int) -> Iterator[Path]:
+    yield data_dir / preview_relpaths(side_id, wanted)[size]
+    # the render of this version is still queued: then the newest one that exists
+    versions = existing_versions(data_dir, side_id)
+    for number in sorted(versions, reverse=True):
+        yield from (p for p in versions[number] if p.name.endswith(FILE_SUFFIX[size]))
+
+
+def _respond(request: Request, found: tuple[bytes, str], cache: str) -> Response:
+    content, etag = found
+    headers = {"Cache-Control": cache, "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content, media_type="image/webp", headers=headers)
+
+
 @router.get("/{side_id}/preview/{size}")
 def side_preview(
     side_id: uuid.UUID,
@@ -188,29 +210,27 @@ def side_preview(
     db: DbSession,
     request: Request,
     v: Annotated[int | None, Query(ge=0)] = None,
-) -> FileResponse:
+) -> Response:
     side = _visible_side(db, user, side_id)
     data_dir: Path = request.app.state.settings.data_dir
     wanted = side.edit_version if v is None else v
-    path = data_dir / preview_relpaths(side.id, wanted)[size]
-    exact = path.is_file()
-    if not exact:
-        # the render of this version is still queued: show the newest one that exists
-        versions = existing_versions(data_dir, side.id)
-        files = [p for n in sorted(versions, reverse=True) for p in versions[n]]
-        newest = next((p for p in files if p.name.endswith(FILE_SUFFIX[size])), None)
-        if newest is None:
-            raise HTTPException(status_code=404, detail="preview_pending")
-        path = newest
-    # the URL names the version only when the client sent v, so only then is the file immutable
-    cache = IMMUTABLE if exact and v is not None else REVALIDATE
-    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": cache})
+    exact = data_dir / preview_relpaths(side.id, wanted)[size]
+    for path in _candidates(data_dir, side.id, size, wanted):
+        if found := _read(path):
+            # the URL names the version only when the client sent v, so only then is it immutable
+            return _respond(
+                request, found, IMMUTABLE if path == exact and v is not None else REVALIDATE
+            )
+    raise HTTPException(status_code=404, detail="preview_pending")
 
 
 @router.get("/{side_id}/raw")
-def side_raw(side_id: uuid.UUID, user: Editor, db: DbSession, request: Request) -> FileResponse:
+def side_raw(side_id: uuid.UUID, user: Editor, db: DbSession, request: Request) -> Response:
     side = _visible_side(db, user, side_id)
-    path = request.app.state.settings.data_dir / raw_relpath(side.id)
-    if not path.is_file():
+    found = _read(request.app.state.settings.data_dir / raw_relpath(side.id))
+    if found is None:
+        # a side from before raw copies existed: the next render writes one
+        enqueue_render(db, side)
+        db.commit()  # the 404 below would roll the job back
         raise HTTPException(status_code=404, detail="preview_pending")
-    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": IMMUTABLE})
+    return _respond(request, found, IMMUTABLE)

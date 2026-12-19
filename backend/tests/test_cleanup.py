@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from tests.test_import_models import make_side, make_source
 from umseitig.storage.cleanup import delete_unreferenced_files, sweep_orphan_originals
 from umseitig.storage.originals import original_relpath
-from umseitig.storage.previews import preview_relpaths
+from umseitig.storage.previews import preview_relpaths, raw_relpath
 
 
 def write(data_dir: Path, relpath: str) -> Path:
@@ -59,7 +59,7 @@ def test_previews_of_a_side_that_still_exists_stay(db: Session, tmp_path: Path) 
 def test_previews_of_the_given_sides_go(db: Session, tmp_path: Path) -> None:
     side, other = uuid.uuid7(), uuid.uuid7()
     mine = [write(tmp_path, p) for v in (0, 2) for p in preview_relpaths(side, v).values()]
-    mine.append(write(tmp_path, f"previews/{side.hex[:2]}/{side.hex[2:4]}/{side}-raw-2048.webp"))
+    mine.append(write(tmp_path, raw_relpath(side)))
     theirs = [write(tmp_path, p) for p in preview_relpaths(other, 0).values()]
     delete_unreferenced_files(db, tmp_path, set(), {side})
     assert not any(path.exists() for path in mine)
