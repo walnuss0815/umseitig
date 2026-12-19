@@ -15,7 +15,7 @@
 		type TagOut,
 		type UserOut
 	} from '#lib/api/client.js';
-	import ConfirmDialog from '#lib/components/import/ConfirmDialog.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
