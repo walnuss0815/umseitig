@@ -8,6 +8,10 @@ const locales = [
 	{ name: 'de', locale: 'de-DE', port: 8766 }
 ];
 
+// These build on the library the earlier specs leave and need a server that is set up already;
+// the auth spec needs one that is not, so they run in a project of their own, after the first.
+const LIBRARY = ['**/albums.spec.ts', '**/trash.spec.ts'];
+
 export default defineConfig({
 	testDir: 'e2e',
 	testMatch: '**/*.spec.ts',
@@ -17,15 +21,20 @@ export default defineConfig({
 	workers: 1,
 	reporter: process.env.CI ? 'github' : 'list',
 	use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
-	projects: locales.map(({ name, locale, port }) => ({
-		name,
-		use: { locale, baseURL: `http://localhost:${port}` }
-	})),
+	projects: locales.flatMap(({ name, locale, port }) => {
+		const use = { locale, baseURL: `http://localhost:${port}` };
+		return [
+			{ name, use, testIgnore: LIBRARY },
+			{ name: `${name}-library`, use, testMatch: LIBRARY, dependencies: [name] }
+		];
+	}),
 	webServer: locales.map(({ port }) => ({
 		command: `rm -rf ${serverDir(port)}; mkdir -p ${serverDir(port)}/data ${serverDir(port)}/import; export UMSEITIG_DATA_DIR=${serverDir(port)}/data UMSEITIG_IMPORT_DIR=${serverDir(port)}/import; exec uv run --locked --project ../backend umseitig serve --port ${port}`,
 		url: `http://localhost:${port}/health/ready`,
 		env: {
 			UMSEITIG_SECRET_KEY: 'playwright-secret-key-0123456789abcdef',
+			// the folder import of the library specs need not wait for files to settle
+			UMSEITIG_STABLE_SECONDS: '0',
 			UMSEITIG_STATIC_DIR: 'build'
 		}
 	}))
