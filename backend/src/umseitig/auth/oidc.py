@@ -23,6 +23,9 @@ STATE_PATH = "/api/v1/auth/oidc"
 STATE_SECONDS = 600
 CACHE_SECONDS = 3600
 LEEWAY_SECONDS = 60
+FAILURE_SECONDS = 30
+REFETCH_SECONDS = 60
+MAX_BODY = 1024 * 1024
 MAX_RETURN_TO = 2000
 # asymmetric algorithms only: a symmetric one would let anyone who knows the client secret sign
 ALGORITHMS = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"]
@@ -91,10 +94,14 @@ class OidcClient:
     ) -> None:
         self.settings = settings
         self.clock = clock
-        self._http = httpx2.Client(transport=transport, timeout=10, follow_redirects=False)
+        self._http = httpx2.Client(
+            transport=transport, timeout=httpx2.Timeout(10, connect=3), follow_redirects=False
+        )
         self._lock = threading.Lock()
         self._discovery: tuple[float, Discovery] | None = None
         self._keys: tuple[float, KeySet] | None = None
+        self._keys_fetched = 0.0
+        self._failed_until: dict[str, float] = {}
         secret = settings.secret_key.get_secret_value().encode()
         self._seal_key = hashlib.sha256(b"umseitig-oidc-state\0" + secret).digest()
 
@@ -102,55 +109,81 @@ class OidcClient:
         self, method: str, url: str, refused: str = "unavailable", **kwargs: Any
     ) -> dict[str, Any]:
         """JSON from the provider; `refused` is the code when it answers with an error."""
+        body = bytearray()
         try:
-            response = self._http.request(method, url, **kwargs)
+            with self._http.stream(method, url, **kwargs) as response:
+                if response.status_code != 200:
+                    raise OidcError(refused)
+                for chunk in response.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BODY:
+                        raise OidcError(refused)
         except httpx2.HTTPError:
             raise OidcError("unavailable") from None
         try:
-            body = response.json() if response.status_code == 200 else None
+            parsed = json.loads(body)
         except ValueError:
-            body = None
-        if not isinstance(body, dict):
+            parsed = None
+        if not isinstance(parsed, dict):
             raise OidcError(refused)
-        return body
+        return parsed
+
+    def _fetch(self, name: str, fetch: Callable[[], Any]) -> Any:
+        """Runs `fetch`, but not again for a while after it failed. Call with the lock held."""
+        if self._failed_until.get(name, 0.0) > self.clock():
+            raise OidcError("unavailable")
+        try:
+            return fetch()
+        except OidcError:
+            self._failed_until[name] = self.clock() + FAILURE_SECONDS
+            raise
 
     def discover(self) -> Discovery:
         with self._lock:
             if self._discovery and self._discovery[0] > self.clock():
                 return self._discovery[1]
-            issuer = self.settings.oidc_issuer
-            doc = self._request("GET", f"{issuer.rstrip('/')}/.well-known/openid-configuration")
-            endpoints = [
-                doc.get(k) for k in ("authorization_endpoint", "token_endpoint", "jwks_uri")
-            ]
-            userinfo = doc.get("userinfo_endpoint")
-            methods = doc.get("token_endpoint_auth_methods_supported")
-            if doc.get("issuer") != issuer or not all(_allowed_url(e) for e in endpoints):
-                raise OidcError("unavailable")
-            if userinfo is not None and not _allowed_url(userinfo):
-                raise OidcError("unavailable")
-            found = Discovery(
-                authorization_endpoint=str(endpoints[0]),
-                token_endpoint=str(endpoints[1]),
-                jwks_uri=str(endpoints[2]),
-                userinfo_endpoint=userinfo,
-                auth_methods=tuple(_strings(methods)) or ("client_secret_basic",),
-            )
+            found: Discovery = self._fetch("discovery", self._fetch_discovery)
             self._discovery = (self.clock() + CACHE_SECONDS, found)
             return found
 
+    def _fetch_discovery(self) -> Discovery:
+        issuer = self.settings.oidc_issuer
+        doc = self._request("GET", f"{issuer.rstrip('/')}/.well-known/openid-configuration")
+        endpoints = [doc.get(k) for k in ("authorization_endpoint", "token_endpoint", "jwks_uri")]
+        userinfo = doc.get("userinfo_endpoint")
+        methods = doc.get("token_endpoint_auth_methods_supported")
+        if doc.get("issuer") != issuer or not all(_allowed_url(e) for e in endpoints):
+            raise OidcError("unavailable")
+        if userinfo is not None and not _allowed_url(userinfo):
+            raise OidcError("unavailable")
+        return Discovery(
+            authorization_endpoint=str(endpoints[0]),
+            token_endpoint=str(endpoints[1]),
+            jwks_uri=str(endpoints[2]),
+            userinfo_endpoint=userinfo,
+            auth_methods=tuple(_strings(methods)) or ("client_secret_basic",),
+        )
+
     def keys(self, *, refresh: bool = False) -> KeySet:
+        """The signing keys. `refresh` asks for new ones, but at most once a minute."""
         uri = self.discover().jwks_uri
         with self._lock:
-            if self._keys and self._keys[0] > self.clock() and not refresh:
-                return self._keys[1]
-            document = self._request("GET", uri)
-            try:
-                keys = KeySet.import_key_set(document)  # type: ignore[arg-type]
-            except JoseError, KeyError, TypeError:
-                raise OidcError("unavailable") from None
+            if self._keys:
+                fresh = self._keys[0] > self.clock()
+                recent = self.clock() - self._keys_fetched < REFETCH_SECONDS
+                if (fresh and not refresh) or (refresh and recent):
+                    return self._keys[1]
+            keys: KeySet = self._fetch("keys", lambda: self._fetch_keys(uri))
             self._keys = (self.clock() + CACHE_SECONDS, keys)
+            self._keys_fetched = self.clock()
             return keys
+
+    def _fetch_keys(self, uri: str) -> KeySet:
+        document = self._request("GET", uri)
+        try:
+            return KeySet.import_key_set(document)  # type: ignore[arg-type]
+        except JoseError, KeyError, TypeError:
+            raise OidcError("unavailable") from None
 
     def seal(self, payload: dict[str, Any]) -> str:
         body = _b64(json.dumps({**payload, "exp": int(self.clock()) + STATE_SECONDS}).encode())
@@ -260,6 +293,7 @@ class OidcClient:
             iss={"essential": True, "value": settings.oidc_issuer},
             aud={"essential": True, "value": settings.oidc_client_id},
             exp={"essential": True},
+            iat={"essential": True},
             sub={"essential": True},
             nonce={"essential": True, "value": nonce},
         )
@@ -267,8 +301,12 @@ class OidcClient:
             registry.validate(claims)
         except JoseError:
             raise OidcError("invalid_token") from None
-        if not isinstance(claims["sub"], str) or claims.get("azp", settings.oidc_client_id) != (
-            settings.oidc_client_id
+        # with several audiences the party the token was issued to must be named, and be us
+        audiences = claims["aud"]
+        several = isinstance(audiences, list) and len(audiences) > 1
+        authorised = claims.get("azp")
+        if not isinstance(claims["sub"], str) or (
+            (several or authorised is not None) and authorised != settings.oidc_client_id
         ):
             raise OidcError("invalid_token")
         return claims

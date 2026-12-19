@@ -265,6 +265,7 @@ def test_provider_error(oidc_client: TestClient, provider: FakeProvider) -> None
         {"aud": ["someone-else", "another"]},
         {"iss": "https://evil.test"},
         {"sub": None},
+        {"iat": None},
         {"iat": int(time.time()) + 3600},
     ],
 )
@@ -281,6 +282,13 @@ def test_audience_list_with_the_client_id(
 ) -> None:
     sign_in(oidc_client, provider, aud=["other", CLIENT_ID], azp=CLIENT_ID)
     assert_signed_in(oidc_client)
+
+
+def test_several_audiences_need_the_authorised_party(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    response = sign_in(oidc_client, provider, aud=["other", CLIENT_ID])
+    assert error_code(response) == "invalid_token"
 
 
 def test_audience_list_with_another_authorised_party(
@@ -326,6 +334,8 @@ def test_the_signing_key_is_cached_and_refetched_for_an_unknown_kid(
     sign_in(oidc_client, provider)
     sign_in(oidc_client, provider, {"sub": "sub-2", "preferred_username": "bob"})
     assert provider.hits["/jwks"] == 1
+    oidc: OidcClient = oidc_client.app.state.oidc  # type: ignore[attr-defined]
+    oidc.clock = lambda: time.time() + 61
     provider.rotate("k2")
     response = sign_in(oidc_client, provider, {"sub": "sub-3", "preferred_username": "carol"})
     assert response.status_code == 303
@@ -337,9 +347,25 @@ def test_an_unknown_kid_is_refetched_once_then_refused(
     oidc_client: TestClient, provider: FakeProvider, admin: User
 ) -> None:
     sign_in(oidc_client, provider)
+    oidc: OidcClient = oidc_client.app.state.oidc  # type: ignore[attr-defined]
+    oidc.clock = lambda: time.time() + 61
     provider.key = ECKey.generate_key("P-256", {"kid": "unpublished"})
     response = sign_in(oidc_client, provider)
     assert error_code(response) == "invalid_token"
+    assert provider.hits["/jwks"] == 2
+
+
+def test_forced_key_refetches_are_a_minute_apart(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    sign_in(oidc_client, provider)
+    provider.key = ECKey.generate_key("P-256", {"kid": "unpublished"})
+    for _ in range(3):
+        assert error_code(sign_in(oidc_client, provider)) == "invalid_token"
+    assert provider.hits["/jwks"] == 1
+    oidc: OidcClient = oidc_client.app.state.oidc  # type: ignore[attr-defined]
+    oidc.clock = lambda: time.time() + 61
+    assert error_code(sign_in(oidc_client, provider)) == "invalid_token"
     assert provider.hits["/jwks"] == 2
 
 
@@ -790,3 +816,131 @@ def test_an_unsigned_token_is_refused(
         "/api/v1/auth/oidc/callback", params={"code": code, "state": state}, follow_redirects=False
     )
     assert error_code(response) == "invalid_token"
+
+
+def test_a_key_for_encryption_is_not_used_to_verify(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    provider.jwk_override = {"use": "enc"}
+    assert error_code(sign_in(oidc_client, provider)) == "invalid_token"
+
+
+def test_a_key_without_a_use_verifies(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    provider.jwk_override = {"use": None}
+    assert sign_in(oidc_client, provider).status_code == 303
+
+
+def test_a_key_that_may_not_verify_is_not_used(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    provider.jwk_override = {"use": None, "key_ops": ["encrypt"]}
+    assert error_code(sign_in(oidc_client, provider)) == "invalid_token"
+
+
+def test_a_failed_discovery_is_not_retried_for_half_a_minute(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    oidc: OidcClient = oidc_client.app.state.oidc  # type: ignore[attr-defined]
+    base = time.time()
+    oidc.clock = lambda: base
+    provider.down = {"/.well-known/openid-configuration"}
+    assert error_code(oidc_client.get("/api/v1/auth/oidc/start", follow_redirects=False)) == (
+        "unavailable"
+    )
+    assert error_code(oidc_client.get("/api/v1/auth/oidc/start", follow_redirects=False)) == (
+        "unavailable"
+    )
+    assert provider.hits["/.well-known/openid-configuration"] == 1
+    provider.down = set()
+    oidc.clock = lambda: base + 29
+    assert error_code(oidc_client.get("/api/v1/auth/oidc/start", follow_redirects=False)) == (
+        "unavailable"
+    )
+    oidc.clock = lambda: base + 31
+    assert sign_in(oidc_client, provider).status_code == 303
+
+
+def test_failed_keys_are_not_refetched_for_half_a_minute(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    oidc: OidcClient = oidc_client.app.state.oidc  # type: ignore[attr-defined]
+    base = time.time()
+    oidc.clock = lambda: base
+    provider.down = {"/jwks"}
+    assert error_code(sign_in(oidc_client, provider)) == "unavailable"
+    assert error_code(sign_in(oidc_client, provider)) == "unavailable"
+    assert provider.hits["/jwks"] == 1
+    provider.down = set()
+    oidc.clock = lambda: base + 31
+    assert sign_in(oidc_client, provider).status_code == 303
+
+
+def test_provider_requests_time_out_after_ten_seconds_and_connect_after_three(
+    oidc_client: TestClient,
+) -> None:
+    oidc: OidcClient = oidc_client.app.state.oidc  # type: ignore[attr-defined]
+    assert oidc._http.timeout == httpx2.Timeout(10, connect=3)
+
+
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [
+        ("/.well-known/openid-configuration", "unavailable"),
+        ("/jwks", "unavailable"),
+        ("/token", "token_exchange"),
+        ("/userinfo", "unavailable"),
+    ],
+)
+def test_huge_provider_responses_are_refused(
+    oidc_client: TestClient, provider: FakeProvider, admin: User, path: str, code: str
+) -> None:
+    provider.pad[path] = 2 * 1024 * 1024
+    claims = {"groups": None} if path == "/userinfo" else {}
+    provider.userinfo = {"sub": "sub-1", "groups": ["admins"]}
+    if path == "/.well-known/openid-configuration":
+        response = oidc_client.get("/api/v1/auth/oidc/start", follow_redirects=False)
+    else:
+        response = sign_in(oidc_client, provider, claims)
+    assert error_code(response) == code
+    assert_signed_out(oidc_client)
+
+
+def test_a_large_but_fine_response_is_accepted(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    provider.pad["/jwks"] = 512 * 1024
+    assert sign_in(oidc_client, provider).status_code == 303
+
+
+def test_failed_callbacks_are_rate_limited_per_address(
+    oidc_client: TestClient, provider: FakeProvider
+) -> None:
+    for _ in range(5):
+        response = oidc_client.get(
+            "/api/v1/auth/oidc/callback", params={"code": "x", "state": "y"}, follow_redirects=False
+        )
+        assert error_code(response) == "invalid_state"
+    blocked = oidc_client.get(
+        "/api/v1/auth/oidc/callback", params={"code": "x", "state": "y"}, follow_redirects=False
+    )
+    assert error_code(blocked) == "rate_limited"
+    assert provider.token_requests == []
+    # a blocked address cannot start either; starting itself is not counted
+    assert error_code(oidc_client.get("/api/v1/auth/oidc/start", follow_redirects=False)) == (
+        "rate_limited"
+    )
+
+
+def test_starting_alone_is_not_counted(oidc_client: TestClient) -> None:
+    for _ in range(12):
+        start(oidc_client)
+
+
+def test_successful_sign_ins_do_not_trip_the_limit(
+    oidc_client: TestClient, provider: FakeProvider, admin: User
+) -> None:
+    for _ in range(8):
+        assert sign_in(oidc_client, provider).status_code == 303
+        oidc_client.cookies.clear()

@@ -54,9 +54,16 @@ def _refused(code: str) -> RedirectResponse:
     return response
 
 
+def _keys(request: Request) -> list[str]:
+    return [f"oidc:{request.client.host if request.client else 'unknown'}"]
+
+
 @router.get("/auth/oidc/start", dependencies=[Depends(public)], responses=REDIRECT)
 def oidc_start(request: Request, return_to: str | None = None) -> RedirectResponse:
     oidc = _oidc(request)
+    limiter = request.app.state.login_limiter
+    if limiter.retry_after(_keys(request)) is not None:
+        return _refused("rate_limited")
     try:
         url, cookie = oidc.start(return_to)
     except OidcError as error:
@@ -85,6 +92,9 @@ def oidc_callback(
 ) -> RedirectResponse:
     oidc = _oidc(request)
     settings: Settings = request.app.state.settings
+    limiter = request.app.state.login_limiter
+    if limiter.retry_after(_keys(request)) is not None:
+        return _refused("rate_limited")
     try:
         if error:
             raise OidcError("provider_error")
@@ -94,7 +104,9 @@ def oidc_callback(
         token = create_session(db, sign_in_user(db, settings, identity))
     except OidcError as failure:
         log.warning("OIDC sign-in refused: %s", failure.code)
+        limiter.failed(_keys(request))
         return _refused(failure.code)
+    limiter.succeeded(_keys(request))
     response = RedirectResponse(identity.return_to, status_code=303)
     set_cookie(response, token, settings)
     response.delete_cookie(STATE_COOKIE, path=STATE_PATH, httponly=True, samesite="lax")

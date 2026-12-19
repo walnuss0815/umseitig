@@ -29,6 +29,9 @@ class FakeProvider:
         self.codes: dict[str, dict[str, Any]] = {}
         self.token_requests: list[httpx2.Request] = []
         self.token_override: dict[str, Any] = {}
+        self.jwk_override: dict[str, Any] = {}
+        self.down: set[str] = set()
+        self.pad: dict[str, int] = {}
         self.transport = httpx2.MockTransport(self.handle)
 
     def discovery(self) -> dict[str, Any]:
@@ -76,17 +79,28 @@ class FakeProvider:
     def handle(self, request: httpx2.Request) -> httpx2.Response:
         path = urlsplit(str(request.url)).path
         self.hits[path] = self.hits.get(path, 0) + 1
+        if path in self.down:
+            return httpx2.Response(503)
         if path == "/.well-known/openid-configuration":
-            return httpx2.Response(200, json=self.discovery())
+            return self.reply(path, self.discovery())
         if path == "/jwks":
-            return httpx2.Response(200, json=KeySet(self.published).as_dict(private=False))
+            jwks = KeySet(self.published).as_dict(private=False)
+            keys = [{**k, **self.jwk_override} for k in jwks["keys"]]
+            return self.reply(
+                path, {"keys": [{k: v for k, v in j.items() if v is not None} for j in keys]}
+            )
         if path == "/userinfo":
             if request.headers.get("authorization") != "Bearer access-token":
                 return httpx2.Response(401)
-            return httpx2.Response(200, json=self.userinfo)
+            return self.reply(path, self.userinfo)
         if path == "/token":
             return self.token(request)
         return httpx2.Response(404)
+
+    def reply(self, path: str, body: dict[str, Any]) -> httpx2.Response:
+        # trailing blanks keep the JSON valid while making the body as large as asked
+        content = json.dumps(body) + " " * self.pad.get(path, 0)
+        return httpx2.Response(200, content=content, headers={"content-type": "application/json"})
 
     def token(self, request: httpx2.Request) -> httpx2.Response:
         self.token_requests.append(request)
@@ -111,6 +125,4 @@ class FakeProvider:
             "token_type": "Bearer",
             "id_token": self.sign(stored["claims"]),
         } | self.token_override
-        return httpx2.Response(
-            200, content=json.dumps(body), headers={"content-type": "application/json"}
-        )
+        return self.reply("/token", body)
