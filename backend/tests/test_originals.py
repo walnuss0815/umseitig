@@ -1,4 +1,5 @@
 import hashlib
+import os
 import shutil
 from pathlib import Path
 
@@ -101,3 +102,20 @@ def test_unsupported_and_too_large(
     with pytest.raises(FileTooLarge):
         store_original(data_dir, test_photos["front"][0], max_bytes=10)
     assert not any(p.is_file() for p in data_dir.rglob("*"))
+
+
+@pytest.mark.skipif(not hasattr(os, "posix_fadvise"), reason="no page cache hint on this OS")
+def test_read_back_bypasses_the_page_cache(
+    data_dir: Path, test_photos: dict[str, list[Path]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[int, int, int, int]] = []
+    real = os.posix_fadvise
+
+    def spy(fd: int, offset: int, length: int, advice: int) -> None:
+        calls.append((os.fstat(fd).st_ino, offset, length, advice))
+        real(fd, offset, length, advice)
+
+    monkeypatch.setattr(os, "posix_fadvise", spy)
+    stored = store_original(data_dir, test_photos["front"][0], max_bytes=MAX)
+    inode = (data_dir / stored.relpath).stat().st_ino
+    assert calls == [(inode, 0, 0, os.POSIX_FADV_DONTNEED)]

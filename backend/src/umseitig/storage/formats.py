@@ -82,7 +82,7 @@ def _pdf_page(path: Path, page_index: int, max_pixels: int) -> Image.Image:
                 px_width, px_height = scan.get_px_size()
                 _check_size(px_width, px_height, max_pixels)
                 image: Image.Image = scan.get_bitmap().to_pil()
-                dpi = round(image.width / (width_pt / 72))
+                dpi = round(image.width / (abs(matrix.a) / 72))
                 image.info["dpi"] = (dpi, dpi)
                 return image
         scale = PDF_DPI / 72

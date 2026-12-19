@@ -157,3 +157,25 @@ def test_extra_frames_are_not_pages(tmp_path: Path, fmt: str, media_type: str, n
     with Image.open(path) as saved:
         assert getattr(saved, "n_frames", 1) == 2
     assert len(inspect_file(path, media_type, max_pixels=PIXELS)) == 1
+
+
+def test_pdf_dpi_comes_from_the_drawn_width(tmp_path: Path) -> None:
+    pdf = pikepdf.Pdf.new()
+    page = pdf.add_blank_page(page_size=(595, 842))
+    scan = pikepdf.Stream(
+        pdf,
+        bytes(1800 * 1200 * 3),
+        Type=pikepdf.Name.XObject,
+        Subtype=pikepdf.Name.Image,
+        Width=1800,
+        Height=1200,
+        ColorSpace=pikepdf.Name.DeviceRGB,
+        BitsPerComponent=8,
+    )
+    page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=scan))
+    # a 6 x 4 inch photo placed on an A4 page
+    page.Contents = pdf.make_stream(b"q 432 0 0 288 81 300 cm /Im0 Do Q")
+    path = tmp_path / "small.pdf"
+    pdf.save(path)
+    image = open_side_image(path, "application/pdf", 0, max_pixels=PIXELS)
+    assert image.info["dpi"] == (300, 300)

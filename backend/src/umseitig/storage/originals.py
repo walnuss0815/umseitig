@@ -35,9 +35,12 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def sha256_file(path: Path) -> str:
+def sha256_file(path: Path, *, uncached: bool = False) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as file:
+        if uncached and hasattr(os, "posix_fadvise"):
+            # the pages are clean after the fsync; dropping them makes the read come from disk
+            os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
         while chunk := file.read(1 << 20):
             digest.update(chunk)
     return digest.hexdigest()
@@ -76,7 +79,7 @@ def store_original(data_dir: Path, source: Path, *, max_bytes: int) -> StoredOri
         finally:
             tmp.unlink(missing_ok=True)
     fsync_dir(target.parent)
-    if sha256_file(target) != sha256:
+    if sha256_file(target, uncached=True) != sha256:
         target.unlink()
         raise OSError(f"stored copy of {source.name} does not match its checksum")
     target.chmod(0o444)
