@@ -1,3 +1,5 @@
+import logging
+import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -6,19 +8,22 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, event, func, select
 from sqlalchemy.orm import Session
 
 from tests.test_check import act, seed, side
 from tests.test_import_models import make_side, make_source
 from tests.test_queue import run_until
 from umseitig.config import Settings
+from umseitig.imports.sessions import switch_mode
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.library import trash, trash_routes
 from umseitig.models import (
     Album,
     AlbumPhoto,
     ChangeLog,
+    ImportLoad,
+    ImportSession,
     Job,
     Photo,
     PhotoSide,
@@ -286,7 +291,9 @@ def test_purge_removes_dependent_rows(db: Session, settings: Settings) -> None:
     db.expire_all()
     assert [count(db, m) for m in (Photo, PhotoSide, AlbumPhoto, PhotoTag, ChangeLog)] == [0] * 5
     assert count(db, Tag) == 1
-    assert db.get_one(Album, album.id).cover_side_id is None
+    cleared = db.get_one(Album, album.id)
+    assert cleared.cover_side_id is None
+    assert cleared.version == 2
 
 
 def test_purge_keeps_an_original_that_is_shared(db: Session, settings: Settings) -> None:
@@ -368,3 +375,164 @@ def test_worker_queues_the_purge_at_start(
         return sorted(db.scalars(select(Job.state).where(Job.type == "trash.purge")))
 
     run_until(settings, lambda: states() == ["done", "queued"])
+
+
+def test_delete_for_good_leaves_a_fresh_original_to_the_sweep(
+    client: TestClient, login_as: Callable[[str], TestClient], db: Session, settings: Settings
+) -> None:
+    live_photo(db, settings)
+    gone = trashed(db, settings.data_dir, YOUNG).id
+    stray = put(settings.data_dir, "originals/ab/cd/not-a-digest.txt")
+    login_as("admin")
+    assert client.post("/api/v1/trash/delete", json={"photo_ids": [str(gone)]}).status_code == 200
+    originals = settings.data_dir / "originals"
+    assert len(list(originals.rglob("*.jpg"))) == 4  # the deleted photo's two are too fresh
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    assert len(list(originals.rglob("*.jpg"))) == 2  # the live photo's stay
+    assert stray.exists()
+
+
+def test_purge_checks_the_age_again_under_the_lock(db: Session, settings: Settings) -> None:
+    photo = trashed(db, settings.data_dir, YOUNG)  # restored and trashed again since the look
+    row = discarded(db, settings.data_dir, YOUNG)
+    cutoff = CLOCK - trash.RETENTION
+    trash.purge(db, settings.data_dir, CLOCK, [photo.id], [row.id], cutoff=cutoff)
+    assert db.get(Photo, photo.id) is not None and db.get(PhotoSide, row.id) is not None
+    photo.deleted_at = row.discarded_at = OLD
+    db.commit()
+    trash.purge(db, settings.data_dir, CLOCK, [photo.id], [row.id], cutoff=cutoff)
+    db.expire_all()
+    assert count(db, Photo) == 0 and count(db, PhotoSide) == 0
+
+
+def test_purge_locks_albums_before_photos(db: Session, engine: Engine, settings: Settings) -> None:
+    photo = trashed(db, settings.data_dir, OLD)
+    album = Album(name="a")
+    db.add(album)
+    db.flush()
+    db.add(AlbumPhoto(album_id=album.id, photo_id=photo.id, position=0))
+    db.commit()
+    seen: list[str] = []
+    event.listen(engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    def first(table: str) -> int:
+        write = rf"^(UPDATE {table} SET|SELECT [^;]*?FROM {table}\s+WHERE[^;]*FOR UPDATE)"
+        return next(i for i, sql in enumerate(seen) if re.match(write, sql, re.S))
+
+    assert first("album") < first("photo")
+    assert first("album") < next(i for i, q in enumerate(seen) if "DELETE FROM album_photo" in q)
+
+
+def test_a_failing_batch_does_not_stop_the_others(
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    for _ in range(3):
+        trashed(db, settings.data_dir, OLD)
+    real = trash.purge
+    calls: list[int] = []
+
+    def flaky(*args: Any, **kwargs: Any) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(trash, "BATCH", 1)
+    monkeypatch.setattr(trash, "purge", flaky)
+    with caplog.at_level(logging.ERROR):
+        trash.purge_expired(db, settings.data_dir, CLOCK)
+    assert len(calls) == 3
+    assert count(db, Photo) == 1
+    assert "boom" in caplog.text
+
+
+def test_import_reset_deletes_what_hidden_photos_collected(
+    db: Session, make_user: Callable[..., User]
+) -> None:
+    owner = make_user("editor", username="anna")
+    session = seed(db, owner, ["a", "b", "c"])
+    photo_id = db.get_one(Photo, side(db, "a").photo_id).id
+    tag = Tag(name="Beach", name_key="beach")
+    db.add(tag)
+    db.flush()
+    db.add_all(
+        [
+            PhotoTag(photo_id=photo_id, tag_id=tag.id),
+            ChangeLog(photo_id=photo_id, field="caption", old_value=None, new_value="x"),
+        ]
+    )
+    db.commit()
+    switch_mode(db, session.id, "fronts_only", owner)
+    db.commit()
+    assert count(db, PhotoTag) == 0 and count(db, ChangeLog) == 0
+    assert db.get(Photo, photo_id) is None
+
+
+def test_restore_in_an_open_session_withdraws_the_confirmation(
+    editor: TestClient, db: Session, make_user: Callable[..., User]
+) -> None:
+    session = seed(db, make_user("editor", username="anna"), ["a", "b", "c", "d"])
+    session.state = "checking"
+    db.commit()
+    assert editor.post("/api/v1/pairs/discard", json=act(db, "a")).status_code == 200
+    load = db.get_one(ImportLoad, (session.id, 1))
+    load.confirmed_by, load.confirmed_at = session.user_id, CLOCK
+    db.commit()
+
+    response = editor.post("/api/v1/trash/restore", json={"side_ids": [str(side(db, "a").id)]})
+
+    assert response.status_code == 200
+    db.expire_all()
+    assert db.get_one(ImportLoad, (session.id, 1)).confirmed_at is None
+    assert db.get_one(ImportSession, session.id).state == "closed"
+    assert [side(db, n).kind for n in "abcd"] == ["front", "back", "front", "back"]
+    assert all(p.visible for p in db.scalars(select(Photo)))
+
+
+def test_purge_keeps_a_file_that_still_holds_an_envelope_page(
+    db: Session, settings: Settings
+) -> None:
+    source = make_source(db)
+    source.sha256 = "ab" * 32
+    envelope = make_side(source, 0, kind="envelope")
+    row = make_side(source, 1, discarded_at=OLD)
+    db.add_all([envelope, row])
+    kept = put(settings.data_dir, original_relpath(source.sha256, "jpg"))
+    db.commit()
+    row_id, envelope_id, source_id = row.id, envelope.id, source.id
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    db.expire_all()
+    assert db.get(PhotoSide, row_id) is None
+    assert db.get(PhotoSide, envelope_id) is not None and db.get(SourceFile, source_id) is not None
+    assert kept.exists()
+
+
+def test_admin_deletes_a_discarded_side_of_a_session_in_the_check(
+    client: TestClient,
+    login_as: Callable[[str], TestClient],
+    db: Session,
+    make_user: Callable[..., User],
+) -> None:
+    session = seed(db, make_user("editor", username="anna"), ["a", "b", "c"])
+    api = login_as("admin")
+    assert api.post("/api/v1/pairs/discard", json=act(db, "a")).status_code == 200
+    discarded_id = side(db, "a").id
+
+    body = {"side_ids": [str(discarded_id)]}
+    assert api.post("/api/v1/trash/delete", json=body).status_code == 200
+
+    db.expire_all()
+    assert db.get(PhotoSide, discarded_id) is None
+    assert db.get_one(ImportSession, session.id).state == "checking"
+    assert api.get(f"/api/v1/sessions/{session.id}").status_code == 200
+    assert api.get("/api/v1/import/check").status_code == 200
+    assert {s.kind for n in "bc" for s in [side(db, n)]} == {"back"}

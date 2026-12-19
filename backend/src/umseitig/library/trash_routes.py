@@ -53,6 +53,7 @@ class TrashDone(BaseModel):
 
 @router.get("")
 def list_trash(_: Editor, db: DbSession) -> TrashOut:
+    # shortcut: no pagination, add keyset paging if trash lists get into the thousands
     now = utcnow()
     photos = db.execute(
         select(Photo, PhotoSide, User.display_name)

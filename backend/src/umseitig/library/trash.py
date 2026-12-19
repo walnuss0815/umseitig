@@ -1,3 +1,4 @@
+import logging
 import math
 from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
@@ -27,7 +28,9 @@ from umseitig.models import (
     SourceFile,
 )
 from umseitig.models import now as utcnow
-from umseitig.storage.cleanup import delete_unreferenced_files
+from umseitig.storage.cleanup import delete_unreferenced_files, sweep_orphan_originals
+
+log = logging.getLogger(__name__)
 
 RETENTION = timedelta(days=30)
 BATCH = 500
@@ -41,7 +44,7 @@ def days_left(at: datetime, now: datetime) -> int:
 
 
 def _lock_rows(
-    db: Session, model: type[Photo] | type[PhotoSide], ids: Collection[UUID]
+    db: Session, model: type[Photo] | type[PhotoSide] | type[Album], ids: Collection[UUID]
 ) -> list[Any]:
     """The rows, locked in id order; SQLite ignores row locks, so it takes its write lock first."""
     if not ids:
@@ -199,14 +202,27 @@ def purge(
     now: datetime,
     photo_ids: Collection[UUID] = (),
     side_ids: Collection[UUID] = (),
+    *,
+    cutoff: datetime | None = None,
 ) -> None:
     """Deletes trashed photos and discarded sides for good, files last.
 
-    Rows that left the trash since the caller looked are skipped. Dependent rows go before the
-    photo, the files only after the commit, when no row can be seen using them any more.
+    Rows that left the trash since the caller looked are skipped, and with a `cutoff` so are rows
+    trashed after it. Dependent rows go before the photo, the files only after the commit, when
+    no row can be seen using them any more.
     """
-    photos = [p.id for p in _lock_rows(db, Photo, photo_ids) if p.deleted_at is not None]
-    sides = {s.id for s in _lock_rows(db, PhotoSide, side_ids) if s.discarded_at is not None}
+
+    def due(at: datetime | None) -> bool:
+        return at is not None and (cutoff is None or at <= cutoff)
+
+    # album rows come first, as everywhere: they are read unlocked to know which ones to take
+    near = set(db.scalars(select(PhotoSide.id).where(PhotoSide.photo_id.in_(photo_ids))))
+    near |= set(side_ids)
+    albums = set(db.scalars(select(AlbumPhoto.album_id).where(AlbumPhoto.photo_id.in_(photo_ids))))
+    albums |= set(db.scalars(select(Album.id).where(Album.cover_side_id.in_(near))))
+    _lock_rows(db, Album, albums)
+    photos = [p.id for p in _lock_rows(db, Photo, photo_ids) if due(p.deleted_at)]
+    sides = {s.id for s in _lock_rows(db, PhotoSide, side_ids) if due(s.discarded_at)}
     sides |= set(db.scalars(select(PhotoSide.id).where(PhotoSide.photo_id.in_(photos))))
     file_ids = set(db.scalars(select(PhotoSide.source_file_id).where(PhotoSide.id.in_(sides))))
     sha256s = {
@@ -214,13 +230,13 @@ def purge(
         for h in db.scalars(select(SourceFile.sha256).where(SourceFile.id.in_(file_ids)))
         if h is not None
     }
-    for table in (ChangeLog, PhotoTag, AlbumPhoto):
-        db.execute(delete(table).where(table.photo_id.in_(photos)))
     db.execute(
         update(Album)
         .where(Album.cover_side_id.in_(sides))
         .values(cover_side_id=None, version=Album.version + 1)
     )
+    for table in (ChangeLog, PhotoTag, AlbumPhoto):
+        db.execute(delete(table).where(table.photo_id.in_(photos)))
     db.execute(
         delete(Job).where(
             Job.type == "previews.render",
@@ -242,10 +258,18 @@ def purge_expired(db: Session, data_dir: Path, now: datetime) -> None:
     cutoff = now - RETENTION
     photos = list(db.scalars(select(Photo.id).where(Photo.deleted_at <= cutoff)))
     sides = list(db.scalars(select(PhotoSide.id).where(PhotoSide.discarded_at <= cutoff)))
-    for start in range(0, len(photos), BATCH):
-        purge(db, data_dir, now, photo_ids=photos[start : start + BATCH])
-    for start in range(0, len(sides), BATCH):
-        purge(db, data_dir, now, side_ids=sides[start : start + BATCH])
+    batches: list[tuple[list[UUID], list[UUID]]] = [
+        (photos[i : i + BATCH], []) for i in range(0, len(photos), BATCH)
+    ]
+    batches += [([], sides[i : i + BATCH]) for i in range(0, len(sides), BATCH)]
+    for photo_ids, side_ids in batches:
+        try:
+            purge(db, data_dir, now, photo_ids, side_ids, cutoff=cutoff)
+        except Exception:
+            log.exception("trash purge batch failed")
+            db.rollback()
+    # what the batches could not remove (files newer than an hour at their time) goes now
+    sweep_orphan_originals(db, data_dir, now=now.timestamp())
 
 
 def schedule(db: Session, run_after: datetime) -> None:

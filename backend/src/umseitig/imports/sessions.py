@@ -38,11 +38,13 @@ from umseitig.models import (
     Album,
     AlbumPhoto,
     AppSetting,
+    ChangeLog,
     ImportLoad,
     ImportSession,
     Job,
     Photo,
     PhotoSide,
+    PhotoTag,
     SourceFile,
     User,
 )
@@ -228,7 +230,9 @@ def _reset(db: Session, file_ids: Any, *, keep_envelope: bool = False) -> None:
     db.execute(
         update(PhotoSide).where(side_filter).values(kind="pending", photo_id=None, position=None)
     )
-    db.execute(delete(AlbumPhoto).where(AlbumPhoto.photo_id.in_(photo_ids)))
+    # hidden photos can have been edited or tagged by now
+    for table in (ChangeLog, PhotoTag, AlbumPhoto):
+        db.execute(delete(table).where(table.photo_id.in_(photo_ids)))
     db.execute(delete(Photo).where(Photo.id.in_(photo_ids)))
 
 
