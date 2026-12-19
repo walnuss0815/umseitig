@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -7,6 +7,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -18,7 +19,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.engine import Dialect
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
 from umseitig.db import Base
@@ -131,14 +132,48 @@ def enum_check(column: str, values: tuple[str, ...], name: str) -> CheckConstrai
     return CheckConstraint(f"{column} IN ({quoted})", name=name)
 
 
+DATE_PRECISIONS = ("minute", "day", "month", "season", "year", "decade")
+
+
+def place_checks(table: str) -> tuple[CheckConstraint, ...]:
+    return (
+        CheckConstraint(
+            "(latitude IS NULL) = (longitude IS NULL)", name=f"ck_{table}_coordinates_pair"
+        ),
+        CheckConstraint(
+            "latitude IS NULL OR latitude BETWEEN -90 AND 90", name=f"ck_{table}_latitude_range"
+        ),
+        CheckConstraint(
+            "longitude IS NULL OR longitude BETWEEN -180 AND 180",
+            name=f"ck_{table}_longitude_range",
+        ),
+    )
+
+
 class Album(Base):
     __tablename__ = "album"
+    __table_args__ = place_checks("album")
 
     id: Mapped[uuid.UUID] = id_column()
     name: Mapped[str] = mapped_column(String)
     envelope_side_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("photo_side.id", use_alter=True, name="fk_album_envelope_side_id")
     )
+    # SET NULL keeps a deleted cover side from blocking the delete of its photo or envelope
+    cover_side_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "photo_side.id", ondelete="SET NULL", use_alter=True, name="fk_album_cover_side_id"
+        )
+    )
+    description: Mapped[str | None] = mapped_column(String)
+    notes: Mapped[str | None] = mapped_column(String)
+    period_start: Mapped[date | None] = mapped_column(Date)
+    period_end: Mapped[date | None] = mapped_column(Date)
+    period_text: Mapped[str | None] = mapped_column(String)
+    place_name: Mapped[str | None] = mapped_column(String)
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    place_id: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
@@ -146,16 +181,39 @@ class Album(Base):
 
 class Photo(Base):
     __tablename__ = "photo"
+    __table_args__ = (
+        enum_check("date_precision", DATE_PRECISIONS, "ck_photo_date_precision"),
+        CheckConstraint(
+            "(date_value IS NULL) = (date_precision IS NULL)", name="ck_photo_date_pair"
+        ),
+        *place_checks("photo"),
+        Index("ix_photo_deleted_at_visible_date_value", "deleted_at", "visible", "date_value"),
+    )
 
     id: Mapped[uuid.UUID] = id_column()
     origin_album_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("album.id"))
     scanned_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     visible: Mapped[bool] = mapped_column(Boolean, default=False)
+    own_description: Mapped[str | None] = mapped_column(String)
+    back_text: Mapped[str | None] = mapped_column(String)
+    back_names: Mapped[str | None] = mapped_column(String)
+    caption: Mapped[str | None] = mapped_column(String)
+    # a calendar value as written on the photo: no time zone
+    date_value: Mapped[datetime | None] = mapped_column(DateTime)
+    date_precision: Mapped[str | None] = mapped_column(String)
+    date_approximate: Mapped[bool] = mapped_column(Boolean, default=False)
+    date_text: Mapped[str | None] = mapped_column(String)
+    place_name: Mapped[str | None] = mapped_column(String)
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    place_id: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     deleted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+    tags: Mapped[list[Tag]] = relationship(secondary="photo_tag", order_by="Tag.name_key")
 
 
 class AlbumPhoto(Base):
@@ -299,3 +357,37 @@ class PhotoSide(Base):
     discarded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+
+
+class Tag(Base):
+    __tablename__ = "tag"
+
+    id: Mapped[uuid.UUID] = id_column()
+    name: Mapped[str] = mapped_column(String)
+    name_key: Mapped[str] = mapped_column(String, unique=True)
+    system_key: Mapped[str | None] = mapped_column(String, unique=True)
+
+
+class PhotoTag(Base):
+    __tablename__ = "photo_tag"
+    __table_args__ = (Index("ix_photo_tag_tag_id", "tag_id"),)
+
+    photo_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo.id"), primary_key=True)
+    tag_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tag.id"), primary_key=True)
+
+
+class ChangeLog(Base):
+    __tablename__ = "change_log"
+    __table_args__ = (
+        Index("ix_change_log_photo_id_changed_at", "photo_id", "changed_at"),
+        Index("ix_change_log_batch_id", "batch_id"),
+    )
+
+    id: Mapped[uuid.UUID] = id_column()
+    photo_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo.id"))
+    field: Mapped[str] = mapped_column(String)
+    old_value: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
+    new_value: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
+    changed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    changed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)

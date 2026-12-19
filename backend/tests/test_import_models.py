@@ -116,9 +116,10 @@ def test_downgrade_and_upgrade_again(settings: Settings, engine: Engine) -> None
 
 
 def test_added_back_is_backfilled(
-    settings: Settings, engine: Engine, make_user: Callable[..., User]
+    settings: Settings, engine: Engine, db: Session, make_user: Callable[..., User]
 ) -> None:
-    user = make_user("editor")
+    user_id = make_user("editor").id
+    db.rollback()  # an open read lock on "user" would block the migrations that drop tables
     config = _config(settings.database_url)
     command.downgrade(config, "0002")
     assert "added_back" not in {c["name"] for c in inspect(engine).get_columns("source_file")}
@@ -179,7 +180,7 @@ def test_added_back_is_backfilled(
             sa.insert(session),
             {
                 "id": sid,
-                "user_id": user.id,
+                "user_id": user_id,
                 "kind": "folder",
                 "pairing_mode": "two_page",
                 "state": "checking",
