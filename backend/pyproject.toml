@@ -23,7 +23,7 @@ umseitig = "umseitig.cli:main"
 [dependency-groups]
 dev = [
     "pytest",
-    "httpx",
+    "httpx2",
     "ruff",
     "mypy",
     "pikepdf",

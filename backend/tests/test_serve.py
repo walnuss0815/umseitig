@@ -9,7 +9,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from umseitig.config import Settings
@@ -118,7 +118,7 @@ def test_serve_imports_a_dropped_file_and_renders_its_preview(
     pids: set[int] = set()
     try:
         wait_for("/health/ready", lambda: ready(port), 20)
-        with httpx.Client(base_url=base, headers={"X-Umseitig": "1"}, timeout=10) as api:
+        with httpx2.Client(base_url=base, headers={"X-Umseitig": "1"}, timeout=10) as api:
             setup = {"username": "anna", "display_name": "Anna", "password": "password123"}
             api.post("/api/v1/setup", json={**setup, "language": "en"}).raise_for_status()
             body = {"album_name": "Test", "pairing_mode": "fronts_only", "expects_envelope": False}
