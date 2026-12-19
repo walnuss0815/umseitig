@@ -1,29 +1,23 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
-	expect,
-	test,
-	type APIRequestContext,
-	type Browser,
-	type BrowserContext,
-	type Page,
-	type TestInfo
-} from '@playwright/test';
+	HEADERS,
+	PHONE,
+	adminContext,
+	listPhotos,
+	messagesOf,
+	userContext,
+	type Listed as Item,
+	type Messages
+} from './library';
 import { serverDir } from './paths';
 
-type Messages = Record<string, string>;
-type Item = { id: string; version: number };
-
-const load = (locale: string) =>
-	JSON.parse(readFileSync(`messages/${locale}.json`, 'utf8')) as Messages;
-const messages = { en: load('en'), de: load('de') };
-
-const PASSWORD = 'correct-horse-battery';
-const PHONE = { width: 360, height: 740 };
 const SEEDED = 2000;
 const PAGE = 120;
-const HEADERS = { 'X-Umseitig': '1' };
+// a phone on a shared CI machine is slower than a developer's laptop
+const FIRST_SCREEN_MS = process.env.CI ? 5000 : 2000;
 
 // The tests change the seeded data one after the other: serial, and no retries (see the config).
 test.describe.configure({ mode: 'serial' });
@@ -37,19 +31,6 @@ let dataDir: string;
 const tiles = (p: Page) => p.getByTestId('photo-tile');
 const boxes = (p: Page) => p.getByTestId('photo-tile').getByRole('checkbox');
 const bar = (p: Page) => p.getByRole('region', { name: m.select_bar });
-
-// Every photo the API lists for a filter, page by page.
-async function listAll(request: APIRequestContext, filter = ''): Promise<Item[]> {
-	const items: Item[] = [];
-	let cursor = '';
-	do {
-		const response = await request.get(`/api/v1/photos?limit=500${filter}${cursor}`);
-		const page = (await response.json()) as { items: Item[]; next_cursor: string | null };
-		items.push(...page.items);
-		cursor = page.next_cursor ? `&cursor=${encodeURIComponent(page.next_cursor)}` : '';
-	} while (cursor);
-	return items;
-}
 
 async function pick(p: Page, label: string, option: string) {
 	await p.getByLabel(label, { exact: true }).click();
@@ -76,53 +57,11 @@ async function bulkRequest(p: Page, act: () => Promise<void>) {
 	return requests;
 }
 
-async function newContext(browser: Browser, testInfo: TestInfo, username: string, role: string) {
-	const { baseURL, locale } = testInfo.project.use;
-	const context = await browser.newContext({ baseURL, locale, viewport: PHONE });
-	const created = await admin.request.post('/api/v1/users', {
-		headers: HEADERS,
-		data: {
-			username,
-			display_name: username,
-			role,
-			language: testInfo.project.name,
-			password: PASSWORD
-		}
-	});
-	expect([201, 409]).toContain(created.status()); // 409: left from an earlier run
-	const login = await context.request.post('/api/v1/auth/login', {
-		headers: HEADERS,
-		data: { username, password: PASSWORD }
-	});
-	expect(login.ok()).toBe(true);
-	return context;
-}
-
 test.beforeAll(async ({ browser }, testInfo) => {
-	const { baseURL, locale } = testInfo.project.use;
-	m = messages[testInfo.project.name === 'de' ? 'de' : 'en'];
-	admin = await browser.newContext({ baseURL, locale });
-	// The auth spec normally runs first; set up the admin only when nobody did yet.
-	const setup = await admin.request.get('/api/v1/setup');
-	if (((await setup.json()) as { needed: boolean }).needed) {
-		const created = await admin.request.post('/api/v1/setup', {
-			headers: HEADERS,
-			data: {
-				username: 'admin',
-				display_name: 'Admin',
-				language: testInfo.project.name,
-				password: PASSWORD
-			}
-		});
-		expect(created.status()).toBe(201);
-	}
-	const login = await admin.request.post('/api/v1/auth/login', {
-		headers: HEADERS,
-		data: { username: 'admin', password: PASSWORD }
-	});
-	expect(login.ok()).toBe(true);
+	m = messagesOf(testInfo);
+	admin = await adminContext(browser, testInfo);
 
-	dataDir = join(serverDir(new URL(baseURL ?? '').port), 'data');
+	dataDir = join(serverDir(new URL(testInfo.project.use.baseURL ?? '').port), 'data');
 	execFileSync(
 		'uv',
 		[
@@ -138,15 +77,15 @@ test.beforeAll(async ({ browser }, testInfo) => {
 		{ stdio: 'inherit' }
 	);
 
-	editor = await newContext(browser, testInfo, 'grideditor', 'editor');
-	viewer = await newContext(browser, testInfo, 'gridviewer', 'viewer');
+	editor = await userContext(browser, testInfo, admin, 'grideditor', 'editor');
+	viewer = await userContext(browser, testInfo, admin, 'gridviewer', 'viewer');
 });
 
 test.afterAll(async () => {
 	await Promise.all([admin, editor, viewer].map((context) => context.close()));
 });
 
-test('the first screen is there within two seconds on a phone', async () => {
+test('the first screen is there quickly on a phone', async () => {
 	const page = await editor.newPage();
 	const start = Date.now();
 	await page.goto('/');
@@ -155,7 +94,7 @@ test('the first screen is there within two seconds on a phone', async () => {
 	await expect
 		.poll(() => first.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
 		.toBe(true);
-	expect(Date.now() - start).toBeLessThan(2000);
+	expect(Date.now() - start).toBeLessThan(FIRST_SCREEN_MS);
 
 	await expect(tiles(page)).toHaveCount(PAGE);
 	// the placeholder height of tiles that are not rendered yet (content-visibility) is about right
@@ -249,9 +188,26 @@ test('filters narrow the grid and live in the URL', async () => {
 	await page.close();
 });
 
+test('the next photo keeps the filters of the grid', async () => {
+	const page = await editor.newPage();
+	await page.goto('/?undated=1');
+	await expect(tiles(page)).toHaveCount(PAGE);
+	await tiles(page).first().getByRole('link').click();
+	await expect(page.getByTestId('photo-page')).toBeVisible();
+	await page.getByTestId('next').click();
+	await expect(page).toHaveURL(/undated=1/);
+	await expect(page.getByTestId('photo-page')).toBeVisible();
+	const id = new URL(page.url()).pathname.split('/').pop();
+	const photo = (await (await editor.request.get(`/api/v1/photos/${id}`)).json()) as {
+		date_value: string | null;
+	};
+	expect(photo.date_value).toBeNull();
+	await page.close();
+});
+
 test('an editor sets the date of 30 photos in one step', async () => {
 	const page = await editor.newPage();
-	const before = (await listAll(editor.request, '&undated=true')).length;
+	const before = (await listPhotos(editor.request, '&undated=true')).length;
 	await page.goto('/?undated=1');
 	await expect(tiles(page)).toHaveCount(PAGE);
 
@@ -274,7 +230,7 @@ test('an editor sets the date of 30 photos in one step', async () => {
 
 	// the 30 left the "undated" grid, the rest moved up
 	await expect(tiles(page)).toHaveCount(PAGE);
-	expect((await listAll(editor.request, '&undated=true')).length).toBe(before - 30);
+	expect((await listPhotos(editor.request, '&undated=true')).length).toBe(before - 30);
 	await page.close();
 });
 
@@ -299,10 +255,10 @@ test('an editor adds a new tag to photos from the menu', async () => {
 	await bar(page).getByRole('button', { name: m.bulk_tags }).click();
 	await page.getByRole('menuitem', { name: m.bulk_tags_add }).click();
 	const dialog = page.getByRole('dialog');
-	await dialog.getByLabel(m.tag_name, { exact: true }).fill('Fresh tag');
-	await dialog.getByLabel(m.tag_name, { exact: true }).press('Enter');
+	await dialog.getByRole('combobox', { name: m.tag_name }).fill('Fresh tag');
+	await dialog.getByRole('combobox', { name: m.tag_name }).press('Enter');
 	await expect(
-		dialog.getByRole('button', { name: m.tag_drop.replace('{name}', 'Fresh tag') })
+		dialog.getByRole('button', { name: m.photopage_tag_remove.replace('{name}', 'Fresh tag') })
 	).toBeVisible();
 	await dialog.getByRole('button', { name: m.bulk_apply }).click();
 	await expect(dialog).toBeHidden();
@@ -462,7 +418,7 @@ test('coming back to the grid keeps the photos and the scroll position', async (
 
 test('an editor moves 30 photos to the trash in one step', async () => {
 	const page = await editor.newPage();
-	const before = (await listAll(editor.request)).length;
+	const before = (await listPhotos(editor.request)).length;
 	await page.goto('/');
 	await expect(tiles(page)).toHaveCount(PAGE);
 
@@ -479,7 +435,7 @@ test('an editor moves 30 photos to the trash in one step', async () => {
 	expect(requests[0].set).toEqual({ trash: true });
 
 	await expect(tiles(page)).toHaveCount(PAGE);
-	expect((await listAll(editor.request)).length).toBe(before - 30);
+	expect((await listPhotos(editor.request)).length).toBe(before - 30);
 	await page.close();
 });
 

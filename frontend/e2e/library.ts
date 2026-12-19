@@ -23,7 +23,7 @@ export const HEADERS = { 'X-Umseitig': '1' };
 export const messagesOf = (testInfo: TestInfo): Messages =>
 	messages[testInfo.project.use.locale?.startsWith('de') ? 'de' : 'en'];
 
-const language = (testInfo: TestInfo) =>
+export const language = (testInfo: TestInfo) =>
 	testInfo.project.use.locale?.startsWith('de') ? 'de' : 'en';
 
 // The admin the auth spec created; the first spec to need one sets it up when nobody did yet.
@@ -192,15 +192,22 @@ export async function importAlbum(
 	};
 }
 
-// Everything the API lists for a filter, page by page, as text to look in.
-export async function listedPhotos(request: APIRequestContext, filter = ''): Promise<string> {
-	let text = '';
+export type Listed = { id: string; version: number };
+
+// Every photo the API lists for a filter, page by page.
+export async function listPhotos(request: APIRequestContext, filter = ''): Promise<Listed[]> {
+	const items: Listed[] = [];
 	let cursor = '';
 	do {
 		const response = await request.get(`/api/v1/photos?limit=500${filter}${cursor}`);
-		const page = (await response.json()) as { next_cursor: string | null };
-		text += JSON.stringify(page);
+		const page = (await response.json()) as { items: Listed[]; next_cursor: string | null };
+		items.push(...page.items);
 		cursor = page.next_cursor ? `&cursor=${encodeURIComponent(page.next_cursor)}` : '';
 	} while (cursor);
-	return text;
+	return items;
+}
+
+// The same as text to look in.
+export async function listedPhotos(request: APIRequestContext, filter = ''): Promise<string> {
+	return JSON.stringify(await listPhotos(request, filter));
 }
