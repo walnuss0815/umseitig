@@ -10,7 +10,8 @@
 		confirm,
 		destructive = false,
 		onconfirm,
-		oncancel
+		oncancel,
+		oncloseautofocus
 	}: {
 		open: boolean;
 		title: string;
@@ -19,11 +20,12 @@
 		destructive?: boolean;
 		onconfirm: () => void;
 		oncancel: () => void;
+		oncloseautofocus?: (event: Event) => void;
 	} = $props();
 </script>
 
 <Dialog.Root {open} onOpenChange={(next) => !next && oncancel()}>
-	<Dialog.Content>
+	<Dialog.Content onCloseAutoFocus={oncloseautofocus}>
 		<Dialog.Header>
 			<Dialog.Title>{title}</Dialog.Title>
 			<Dialog.Description>{description}</Dialog.Description>

@@ -8,6 +8,9 @@ import type { PhotoList } from './list.svelte.js';
 // The bulk edits of the selected photos: one request, all or nothing.
 export class PhotoBulk {
 	busy = $state(false);
+	// The last run went through; a dialog that closes then must not hand focus back to a button
+	// that is gone.
+	saved = false;
 	// The ids of the photos someone else changed, when a request was refused for that.
 	conflict = $state<string[] | null>(null);
 
@@ -21,6 +24,7 @@ export class PhotoBulk {
 	async run(set: BulkSet): Promise<string | null> {
 		if (this.busy) return null;
 		this.busy = true;
+		this.saved = false;
 		try {
 			const { data, error, response } = await api.POST('/photos/bulk', {
 				body: { items: this.selection.items, set }
@@ -33,6 +37,7 @@ export class PhotoBulk {
 				}
 				return errorText(error, response);
 			}
+			this.saved = true;
 			toast.success(m.bulk_done({ count: data.items.length }));
 			this.selection.clear();
 			this.onsaved();

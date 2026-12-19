@@ -25,7 +25,8 @@
 		bulk,
 		albums,
 		tags,
-		onclose
+		onclose,
+		oncloseautofocus
 	}: {
 		kind: BulkKind;
 		count: number;
@@ -33,6 +34,7 @@
 		albums: AlbumOut[];
 		tags: TagOut[];
 		onclose: () => void;
+		oncloseautofocus: (event: Event) => void;
 	} = $props();
 
 	const id = $props.id();
@@ -126,7 +128,7 @@
 </script>
 
 <Dialog.Root open onOpenChange={(open) => !open && onclose()}>
-	<Dialog.Content>
+	<Dialog.Content onCloseAutoFocus={oncloseautofocus}>
 		<Dialog.Header>
 			<Dialog.Title>{TITLES[kind]({ count })}</Dialog.Title>
 			<Dialog.Description>

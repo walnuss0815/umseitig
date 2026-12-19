@@ -1,3 +1,12 @@
+<script lang="ts" module>
+	import { PhotoList } from '#lib/photos/list.svelte.js';
+
+	// Kept across visits: coming back from a photo shows the grid where it was left, with the
+	// scroll position, and brings it up to date.
+	const list = new PhotoList();
+	let owner: string | undefined;
+</script>
+
 <script lang="ts">
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -13,6 +22,14 @@
 
 	// Viewers browse; selecting and editing is for editors.
 	const canEdit = $derived(data.user?.role === 'admin' || data.user?.role === 'editor');
+
+	// Another user must not see the tiles of the one before.
+	untrack(() => {
+		if (owner !== data.user?.id) list.clear();
+		owner = data.user?.id;
+	});
+
+	let heading = $state<HTMLElement>();
 
 	// The filters are held here and mirrored into the URL, so two quick changes both count; a
 	// change of the URL from outside (back, a link) is taken over.
@@ -36,9 +53,11 @@
 </script>
 
 <div class="grid gap-4 p-4">
-	<h1 class="text-xl font-semibold">{m.photos_title()}</h1>
+	<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.photos_title()}</h1>
 	<FilterBar {query} albums={data.albums} tags={data.tags} onchange={filter} />
 	<PhotoBrowser
+		{list}
+		{heading}
 		{query}
 		albums={data.albums}
 		tags={data.tags}
