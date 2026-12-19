@@ -4,7 +4,7 @@ from uuid import UUID, uuid7
 
 import pytest
 from PIL import Image
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from tests import jobhelpers
@@ -13,7 +13,7 @@ from tests.test_import_models import make_side, make_source
 from tests.test_queue import load, run_until
 from umseitig.config import Settings
 from umseitig.jobs.queue import Priority, enqueue
-from umseitig.models import PhotoSide
+from umseitig.models import Job, PhotoSide
 from umseitig.storage import child, formats, previews
 from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths, render_previews
@@ -256,3 +256,13 @@ def test_page_aware_previews(
         page_index=page_index,
     )
     assert all((settings.data_dir / p).is_file() for p in preview_relpaths(side_id, 1).values())
+
+
+def test_no_render_is_queued_without_a_stored_original(db: Session) -> None:
+    source = make_source(db)  # never stored: no stored_relpath
+    side = make_side(source)
+    db.add(side)
+    db.flush()
+    assert previews.enqueue_render(db, side) is False
+    previews.rerender(db, side)
+    assert db.scalars(select(Job)).all() == []

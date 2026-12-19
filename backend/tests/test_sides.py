@@ -667,6 +667,18 @@ def test_raw_reports_a_failed_render_without_queueing_it_again(
     assert raw_job_states(scene, front) == ["failed"]
 
 
+def test_raw_without_a_stored_original_is_failed_and_queues_nothing(
+    scene: Scene, login_as: Callable[[str], TestClient]
+) -> None:
+    client = login_as("editor")
+    _, front, _ = scene.photo()
+    scene.db.get_one(SourceFile, front.source_file_id).stored_relpath = None
+    scene.db.commit()
+    response = client.get(f"/api/v1/sides/{front.id}/raw")
+    assert (response.status_code, response.json()) == (404, {"detail": "preview_failed"})
+    assert raw_job_states(scene, front) == []
+
+
 def test_raw_survives_two_requests_queueing_at_once(
     scene: Scene, login_as: Callable[[str], TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:

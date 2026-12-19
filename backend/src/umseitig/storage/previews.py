@@ -176,9 +176,14 @@ def render_dedupe_key(side: PhotoSide) -> str:
     return f"preview:{side.id}:{side.edit_version}"
 
 
-def enqueue_render(db: Session, side: PhotoSide) -> None:
-    """Queues the render of the side's current edit version, once per version."""
+def enqueue_render(db: Session, side: PhotoSide) -> bool:
+    """Queues the render of the side's current edit version, once per version.
+
+    False when there is nothing to render from: the source file was never stored.
+    """
     file = db.get_one(SourceFile, side.source_file_id)
+    if file.stored_relpath is None:
+        return False
     enqueue(
         db,
         "previews.render",
@@ -194,6 +199,7 @@ def enqueue_render(db: Session, side: PhotoSide) -> None:
         priority=Priority.PREVIEW,
         dedupe_key=render_dedupe_key(side),
     )
+    return True
 
 
 def rerender(db: Session, side: PhotoSide, *, crop_changed: bool = False) -> None:

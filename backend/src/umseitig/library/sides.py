@@ -222,9 +222,12 @@ def side_raw(side_id: uuid.UUID, user: Editor, db: DbSession, request: Request) 
         if latest is None:
             try:
                 with db.begin_nested():
-                    enqueue_render(db, side)
+                    stored = enqueue_render(db, side)
             except IntegrityError:
                 pass  # another request queued it first
+            else:
+                if not stored:
+                    raise HTTPException(status_code=404, detail="preview_failed")
             db.commit()  # the 404 below would roll the job back
         raise HTTPException(status_code=404, detail="preview_pending")
     return _respond(request, found, IMMUTABLE)
