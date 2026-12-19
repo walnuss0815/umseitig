@@ -89,14 +89,15 @@ def test_place_round_trips(db: Session, photo: Photo) -> None:
 
 
 def test_tags_and_albums_are_sorted(db: Session, photo: Photo) -> None:
-    photo.tags = [Tag(name="b", name_key="b"), Tag(name="a", name_key="a")]
+    photo.tags = [Tag(name="Zoo", name_key="zoo"), Tag(name="anna", name_key="anna")]
     albums = [Album(name="A"), Album(name="B")]
     db.add_all(albums)
     db.flush()
     for position, album in enumerate(albums):
         db.add(AlbumPhoto(album_id=album.id, photo_id=photo.id, position=position))
     db.flush()
-    assert field_value(photo, "tags") == ["a", "b"]
+    db.expire(photo)  # the relationship orders on load, not on assignment
+    assert field_value(photo, "tags") == ["anna", "Zoo"]
     assert field_value(photo, "albums") == sorted(str(a.id) for a in albums)
 
 
