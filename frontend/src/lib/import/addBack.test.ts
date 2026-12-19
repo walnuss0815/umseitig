@@ -34,6 +34,12 @@ test('a failure to store the back says so, not "unknown"', async () => {
 	expect(toast.error).toHaveBeenNthCalledWith(2, m.error_unknown());
 });
 
+test('a back with several pages says so', async () => {
+	post.mockResolvedValueOnce(refused('one_page_only'));
+	await addBack('p', 1, file);
+	expect(toast.error).toHaveBeenCalledWith(m.failure_one_page_only());
+});
+
 test('a 422 without a known code keeps the old text', async () => {
 	post.mockResolvedValueOnce(refused([{ loc: ['body', 'file'], msg: 'x', type: 'x' }]));
 	post.mockResolvedValueOnce(refused('from_the_future'));
