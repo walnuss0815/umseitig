@@ -146,6 +146,14 @@ def test_added_back_is_backfilled(
         *(sa.column(n, when) for n in ("first_seen_at", "last_change_at", "created_at")),
         sa.column("updated_at", when),
     )
+    side = sa.table(
+        "photo_side",
+        *(sa.column(n, sa.Uuid()) for n in ("id", "source_file_id")),
+        *(sa.column(n, sa.Integer()) for n in ("page_index", "width", "height")),
+        *(sa.column(n, sa.Integer()) for n in ("rotation", "edit_version")),
+        *(sa.column(n) for n in ("kind", "crop_origin")),
+        *(sa.column(n, when) for n in ("created_at", "updated_at")),
+    )
     t0 = dt.datetime(2026, 1, 1, 12, tzinfo=dt.UTC)
     closed = t0 + dt.timedelta(minutes=5)
     after = closed + dt.timedelta(minutes=5)
@@ -188,14 +196,29 @@ def test_added_back_is_backfilled(
                 {"session_id": sid, "number": 2, "closed_at": None, "created_at": t0},
             ],
         )
+        files = [
+            row("scan", 1, t0),
+            row("added", 1, after),
+            row("open-load", 2, after),
+            row("loose", None, after, in_session=False),
+        ]
+        conn.execute(sa.insert(file), files)
+        # a row pointing at source_file makes the table rebuild of the downgrade hit the foreign key
         conn.execute(
-            sa.insert(file),
-            [
-                row("scan", 1, t0),
-                row("added", 1, after),
-                row("open-load", 2, after),
-                row("loose", None, after, in_session=False),
-            ],
+            sa.insert(side),
+            {
+                "id": uuid.uuid4(),
+                "source_file_id": files[0]["id"],
+                "page_index": 0,
+                "width": 10,
+                "height": 10,
+                "rotation": 0,
+                "edit_version": 0,
+                "kind": "pending",
+                "crop_origin": "none",
+                "created_at": t0,
+                "updated_at": t0,
+            },
         )
 
     def marked() -> dict[str, bool]:
