@@ -579,12 +579,28 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlbumConflict */
+        AlbumConflict: {
+            current: components["schemas"]["AlbumDetail"];
+            /**
+             * Detail
+             * @constant
+             */
+            detail: "version_conflict";
+        };
+        /** AlbumCover */
+        AlbumCover: {
+            /** Edit Version */
+            edit_version: number;
+            /**
+             * Side Id
+             * Format: uuid
+             */
+            side_id: string;
+        };
         /** AlbumDetail */
         AlbumDetail: {
-            /** Chosen Cover Side Id */
-            chosen_cover_side_id: string | null;
-            /** Cover Edit Version */
-            cover_edit_version: number | null;
+            cover: components["schemas"]["AlbumCover"] | null;
             /** Cover Side Id */
             cover_side_id: string | null;
             /** Dated Count */
@@ -638,10 +654,7 @@ export interface components {
         };
         /** AlbumOut */
         AlbumOut: {
-            /** Cover Edit Version */
-            cover_edit_version: number | null;
-            /** Cover Side Id */
-            cover_side_id: string | null;
+            cover: components["schemas"]["AlbumCover"] | null;
             /** Dated Count */
             dated_count: number;
             /**
@@ -907,6 +920,8 @@ export interface components {
         ParsedDate: {
             /** Approximate */
             approximate: boolean;
+            /** End */
+            end?: string | null;
             /** Error */
             error: ("invalid_date" | "future" | "unrecognised" | "no_year") | null;
             /** Precision */
@@ -1332,7 +1347,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AlbumDetail"];
+                    "application/json": components["schemas"]["AlbumConflict"];
                 };
             };
             /** @description Validation Error */

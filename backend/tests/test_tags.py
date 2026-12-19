@@ -81,3 +81,26 @@ def test_viewer_reads_and_editor_writes(
     assert client.post("/api/v1/tags", json={"name": "x"}).status_code == 403
     assert client.patch(f"/api/v1/tags/{tag.id}", json={"name": "x"}).status_code == 403
     assert client.delete(f"/api/v1/tags/{tag.id}").status_code == 403
+
+
+def test_delete_logs_and_bumps_every_tagged_photo(editor: TestClient, db: Session) -> None:
+    gone = uuid.UUID(editor.post("/api/v1/tags", json={"name": "Oma"}).json()["id"])
+    stays = uuid.UUID(editor.post("/api/v1/tags", json={"name": "Zoo"}).json()["id"])
+    both, _ = add_photo(db)
+    trashed, _ = add_photo(db, deleted=True)
+    outsider, _ = add_photo(db)
+    db.add_all([PhotoTag(photo_id=both.id, tag_id=t) for t in (gone, stays)])
+    db.add(PhotoTag(photo_id=trashed.id, tag_id=gone))
+    db.add(PhotoTag(photo_id=outsider.id, tag_id=stays))
+    db.commit()
+    assert editor.delete(f"/api/v1/tags/{gone}").status_code == 204
+    db.expire_all()
+    assert [p.version for p in (both, trashed, outsider)] == [2, 2, 1]
+    changes = {
+        c.photo_id: c for c in db.scalars(select(ChangeLog).where(ChangeLog.field == "tags"))
+    }
+    assert set(changes) == {both.id, trashed.id}
+    assert (changes[both.id].old_value, changes[both.id].new_value) == (["Oma", "Zoo"], ["Zoo"])
+    assert (changes[trashed.id].old_value, changes[trashed.id].new_value) == (["Oma"], [])
+    assert changes[both.id].batch_id is not None
+    assert changes[both.id].batch_id == changes[trashed.id].batch_id

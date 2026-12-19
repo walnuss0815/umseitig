@@ -5,17 +5,19 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from tests.test_import_models import make_side, make_source
 from umseitig.config import Settings
+from umseitig.jobs.queue import Priority, enqueue
 from umseitig.library.history import field_value
 from umseitig.models import (
     Album,
     AlbumPhoto,
     ChangeLog,
     ImportSession,
+    Job,
     Photo,
     PhotoSide,
     SourceFile,
@@ -81,8 +83,7 @@ def test_envelope_is_the_cover_and_never_a_photo(editor: TestClient, db: Session
     add_photo(db, album, date(1974, 6, 14))
     db.commit()
     [item] = editor.get("/api/v1/albums").json()
-    assert item["cover_side_id"] == str(envelope.id)
-    assert item["cover_edit_version"] == 0
+    assert item["cover"] == {"side_id": str(envelope.id), "edit_version": 0}
     assert envelope.photo_id is None
     assert db.scalars(select(PhotoSide.photo_id).where(PhotoSide.id == envelope.id)).one() is None
     assert item["photo_count"] == 1
@@ -94,10 +95,10 @@ def test_cover_precedence(editor: TestClient, db: Session) -> None:
     _, first_front = add_photo(db, album, date(1974, 6, 14))
     _, later_front = add_photo(db, album, date(1980, 1, 1))
     db.commit()
-    assert editor.get("/api/v1/albums").json()[0]["cover_side_id"] == str(first_front.id)
+    assert editor.get("/api/v1/albums").json()[0]["cover"]["side_id"] == str(first_front.id)
     envelope = add_envelope(db, album)
     db.commit()
-    assert editor.get("/api/v1/albums").json()[0]["cover_side_id"] == str(envelope.id)
+    assert editor.get("/api/v1/albums").json()[0]["cover"]["side_id"] == str(envelope.id)
     response = editor.patch(
         f"/api/v1/albums/{album.id}", json={"cover_side_id": str(later_front.id), "version": 1}
     )
@@ -106,7 +107,15 @@ def test_cover_precedence(editor: TestClient, db: Session) -> None:
     later_front.edit_version = 7
     db.commit()
     [item] = editor.get("/api/v1/albums").json()
-    assert (item["cover_side_id"], item["cover_edit_version"]) == (str(later_front.id), 7)
+    assert item["cover"] == {"side_id": str(later_front.id), "edit_version": 7}
+    assert editor.get(f"/api/v1/albums/{album.id}").json()["cover_side_id"] == str(later_front.id)
+    # a chosen cover whose album_photo row is gone no longer counts, whatever removed it
+    db.execute(delete(AlbumPhoto).where(AlbumPhoto.photo_id == later_front.photo_id))
+    db.commit()
+    assert editor.get("/api/v1/albums").json()[0]["cover"]["side_id"] == str(envelope.id)
+    db.execute(update(Album).values(envelope_side_id=None))
+    db.commit()
+    assert editor.get("/api/v1/albums").json()[0]["cover"]["side_id"] == str(first_front.id)
 
 
 def test_cover_skips_trashed_and_hidden_photos(editor: TestClient, db: Session) -> None:
@@ -116,10 +125,10 @@ def test_cover_skips_trashed_and_hidden_photos(editor: TestClient, db: Session) 
     _, shown = add_photo(db, album, date(1990, 1, 1))
     db.commit()
     [item] = editor.get("/api/v1/albums").json()
-    assert item["cover_side_id"] == str(shown.id)
+    assert item["cover"]["side_id"] == str(shown.id)
     album.cover_side_id = db.scalars(select(PhotoSide.id).where(PhotoSide.id != shown.id)).first()
     db.commit()
-    assert editor.get("/api/v1/albums").json()[0]["cover_side_id"] == str(shown.id)
+    assert editor.get("/api/v1/albums").json()[0]["cover"]["side_id"] == str(shown.id)
 
 
 def test_list_order_and_counts(editor: TestClient, db: Session) -> None:
@@ -136,7 +145,7 @@ def test_list_order_and_counts(editor: TestClient, db: Session) -> None:
     assert [i["name"] for i in items] == ["A", "B", "Late", "Aaa"]
     by_name = {i["name"]: i for i in items}
     assert (by_name["Late"]["photo_count"], by_name["Late"]["dated_count"]) == (2, 1)
-    assert (by_name["A"]["photo_count"], by_name["A"]["cover_side_id"]) == (0, None)
+    assert (by_name["A"]["photo_count"], by_name["A"]["cover"]) == (0, None)
     assert {undated.id, early_a.id, early_b.id} <= {uuid.UUID(i["id"]) for i in items}
 
 
@@ -170,6 +179,7 @@ def test_create_and_read(editor: TestClient) -> None:
         ("Winter 1975/76", "1975-12-01", "1976-02-29"),
         ("70er", "1970-01-01", "1979-12-31"),
         ("1974–76", "1974-01-01", "1976-12-31"),
+        ("1974–76.", "1974-01-01", "1976-12-31"),
         ("ca. 1974-1976", "1974-01-01", "1976-12-31"),
         ("Ostern 1974", "1974-04-14", "1974-04-14"),
     ],
@@ -255,9 +265,11 @@ def test_cover_must_be_a_front_in_the_album_or_its_envelope(
     _, back_owner = add_photo(db, album)
     back = make_side(make_source(db), kind="back", photo_id=back_owner.photo_id)
     db.add(back)
-    db.commit()
     url = f"/api/v1/albums/{album.id}"
-    for bad in (outside.id, back.id, uuid.uuid4()):
+    _, hidden_front = add_photo(db, album, visible=False)
+    _, trashed_front = add_photo(db, album, deleted=True)
+    db.commit()
+    for bad in (outside.id, back.id, uuid.uuid4(), hidden_front.id, trashed_front.id):
         response = editor.patch(url, json={"cover_side_id": str(bad), "version": 1})
         assert response.status_code == 422
     version = 1
@@ -266,7 +278,7 @@ def test_cover_must_be_a_front_in_the_album_or_its_envelope(
             url, json={"cover_side_id": str(good) if good else None, "version": version}
         )
         assert response.status_code == 200
-        assert response.json()["chosen_cover_side_id"] == (str(good) if good else None)
+        assert response.json()["cover_side_id"] == (str(good) if good else None)
         version += 1
 
 
@@ -413,9 +425,10 @@ def test_unknown_or_trashed_photo_changes_nothing(editor: TestClient, db: Sessio
     album = add_album(db)
     ok, _ = add_photo(db)
     trashed, _ = add_photo(db, deleted=True)
+    hidden, _ = add_photo(db, visible=False)
     db.commit()
     url = f"/api/v1/albums/{album.id}/photos"
-    for bad in (uuid.uuid4(), trashed.id):
+    for bad in (uuid.uuid4(), trashed.id, hidden.id):
         response = editor.post(url, json={"photo_ids": [str(ok.id), str(bad)]})
         assert response.status_code == 404
     assert (
@@ -460,3 +473,60 @@ def test_viewer_reads_and_editor_writes(
     assert (
         client.post(f"/api/v1/albums/{album.id}/photos", json={"photo_ids": []}).status_code == 403
     )
+
+
+def test_delete_logs_and_bumps_every_member(editor: TestClient, db: Session) -> None:
+    album, other = add_album(db), add_album(db, "Other")
+    both, _ = add_photo(db, album)
+    db.add(AlbumPhoto(album_id=other.id, photo_id=both.id, position=0))
+    trashed, _ = add_photo(db, album, deleted=True)
+    outsider, _ = add_photo(db, other)
+    album_id, other_id = str(album.id), str(other.id)
+    db.commit()
+    assert editor.delete(f"/api/v1/albums/{album_id}").status_code == 204
+    db.expire_all()
+    assert [p.version for p in (both, trashed, outsider)] == [2, 2, 1]
+    [first] = album_changes(db, both)
+    [second] = album_changes(db, trashed)
+    assert (first.old_value, first.new_value) == (sorted([album_id, other_id]), [other_id])
+    assert (second.old_value, second.new_value) == ([album_id], [])
+    assert first.batch_id is not None
+    assert first.batch_id == second.batch_id
+    assert album_changes(db, outsider) == []
+
+
+def test_delete_drops_queued_render_jobs_of_the_envelope(editor: TestClient, db: Session) -> None:
+    album = add_album(db)
+    envelope = add_envelope(db, album)
+    _, front = add_photo(db, album)
+    for side in (envelope, front):
+        key = f"preview:{side.id}:0"
+        enqueue(
+            db,
+            "previews.render",
+            {"side_id": str(side.id)},
+            priority=Priority.PREVIEW,
+            dedupe_key=key,
+        )
+    kept = f"preview:{front.id}:0"
+    db.commit()
+    assert editor.delete(f"/api/v1/albums/{album.id}").status_code == 204
+    db.expire_all()
+    assert list(db.scalars(select(Job.dedupe_key))) == [kept]
+
+
+@pytest.mark.parametrize(("removed", "kept"), [(None, True), (datetime.now(UTC), False)])
+def test_delete_keeps_a_folder_file_the_watcher_still_sees(
+    editor: TestClient, db: Session, settings: Settings, removed: datetime | None, kept: bool
+) -> None:
+    album = add_album(db)
+    envelope = add_envelope(db, album, SHA)
+    source = db.get_one(SourceFile, envelope.source_file_id)
+    source.channel, source.source_removed_at = "folder", removed
+    original = write(settings, original_relpath(SHA, "jpg"))
+    source_id = source.id
+    db.commit()
+    assert editor.delete(f"/api/v1/albums/{album.id}").status_code == 204
+    db.expire_all()
+    assert (db.get(SourceFile, source_id) is not None) is kept
+    assert original.exists() is kept

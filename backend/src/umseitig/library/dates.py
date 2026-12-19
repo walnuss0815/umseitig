@@ -25,6 +25,8 @@ class ParsedDate:
     text: str
     error: DateError | None
     suggestion: datetime | None
+    # the last day of a written range such as 1974–76, else None
+    end: datetime | None = None
 
 
 class _Reject(Exception):
@@ -168,7 +170,9 @@ def _stamp(
     return datetime(year, month, day, int(hour), int(minute)), "minute"
 
 
-def _interpret(s: str, period: Period | None, today: date) -> tuple[datetime, Precision, bool]:
+def _interpret(
+    s: str, period: Period | None, today: date
+) -> tuple[datetime, Precision, bool, datetime | None]:
     approximate = False
     if m := _APPROX.match(s):
         approximate, s = True, s[m.end() :]
@@ -180,18 +184,18 @@ def _interpret(s: str, period: Period | None, today: date) -> tuple[datetime, Pr
 
     if m := _ISO.fullmatch(s):
         value, precision = _stamp(int(m[1]), int(m[2]), int(m[3]), m[4], m[5])
-        return value, precision, approximate
+        return value, precision, approximate, None
     if m := _NUMERIC.fullmatch(s):
         year = _year(m[3], period)
         value, precision = _stamp(year, int(m[2]), int(m[1]), m[4], m[5])
-        return value, precision, approximate
+        return value, precision, approximate, None
     if m := _ISO_MONTH.fullmatch(s):
-        return datetime(int(m[1]), int(m[2]), 1, 12), "month", approximate
+        return datetime(int(m[1]), int(m[2]), 1, 12), "month", approximate, None
     if m := _MONTH_YEAR.fullmatch(s):
-        return datetime(_year(m[2], period), int(m[1]), 1, 12), "month", approximate
+        return datetime(_year(m[2], period), int(m[1]), 1, 12), "month", approximate, None
     if (m := _MONTH_FIRST.fullmatch(s)) and m[1] in _MONTHS:
         value, precision = _stamp(_year(m[3], period), _MONTHS[m[1]], int(m[2]), m[4], m[5])
-        return value, precision, approximate
+        return value, precision, approximate, None
     if (m := _NAMED.fullmatch(s)) and m[2] in _MONTHS:
         month, day = _MONTHS[m[2]], int(m[1] or 1)
         if m[3] is None:
@@ -200,11 +204,11 @@ def _interpret(s: str, period: Period | None, today: date) -> tuple[datetime, Pr
             _no_year(lambda y: date(y, month, day), period)
         year = _year(m[3], period)
         if m[1] is None and m[4] is None:
-            return datetime(year, month, 1, 12), "month", approximate
+            return datetime(year, month, 1, 12), "month", approximate, None
         if m[1] is None:
             raise _Reject("unrecognised")
         value, precision = _stamp(year, month, day, m[4], m[5])
-        return value, precision, approximate
+        return value, precision, approximate, None
     if (m := _SPECIAL_DATE.fullmatch(s)) and m[1] in _SPECIAL:
         precision, make = _SPECIAL[m[1]]
         if m[2] is None:
@@ -213,21 +217,21 @@ def _interpret(s: str, period: Period | None, today: date) -> tuple[datetime, Pr
         # only winter spans two years, and the second must be the one right after the first
         if m[3] and (m[1] != "winter" or int(m[3]) != (year + 1) % 10 ** len(m[3])):
             raise _Reject("unrecognised")
-        return _noon(make(year)), precision, True
+        return _noon(make(year)), precision, True, None
     if m := _RANGE.fullmatch(s):
         start, end = _range_years(m)
         if end <= start:
             raise _Reject("unrecognised")
         if end > today.year:
             raise _Reject("future")
-        return datetime(start, 1, 1, 12), "year", True
+        return datetime(start, 1, 1, 12), "year", True, datetime(end, 12, 31, 12)
     if m := _DECADE.fullmatch(s):
         year = _year(m[1], period, width=9)
         if year % 10:
             raise _Reject("unrecognised")
-        return datetime(year, 1, 1, 12), "decade", True
+        return datetime(year, 1, 1, 12), "decade", True, None
     if _YEAR_ONLY.fullmatch(s):
-        return datetime(_year(s, period), 1, 1, 12), "year", approximate
+        return datetime(_year(s, period), 1, 1, 12), "year", approximate, None
     raise _Reject("unrecognised")
 
 
@@ -236,7 +240,7 @@ def parse_date(text: str, *, today: date, period: Period | None = None) -> Parse
     if not s:
         return ParsedDate(None, None, False, text, None, None)
     try:
-        value, precision, approximate = _interpret(s, period, today)
+        value, precision, approximate, end = _interpret(s, period, today)
     except _Reject as rejected:
         suggestion = rejected.suggestion
         if suggestion and suggestion.date() > today:
@@ -246,7 +250,7 @@ def parse_date(text: str, *, today: date, period: Period | None = None) -> Parse
         return ParsedDate(None, None, False, text, "invalid_date", None)
     if value.date() > today:
         return ParsedDate(None, None, False, text, "future", None)
-    return ParsedDate(value, precision, approximate, text, None, None)
+    return ParsedDate(value, precision, approximate, text, None, None, end)
 
 
 def _last_day_within(start: date, months: int) -> date:
@@ -259,11 +263,8 @@ def period_of(parsed: ParsedDate) -> Period:
     if parsed.value is None or parsed.precision is None:
         raise ValueError("only a parsed date has a period")
     start = parsed.value.date()
-    s = _normalise(parsed.text)
-    if m := _APPROX.match(s):
-        s = s[m.end() :]
-    if m := _RANGE.fullmatch(s):
-        return Period(start, date(_range_years(m)[1], 12, 31))
+    if parsed.end is not None:
+        return Period(start, parsed.end.date())
     match parsed.precision:
         case "month":
             return Period(start, _last_day_within(start, 1))

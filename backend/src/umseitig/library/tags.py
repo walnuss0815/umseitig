@@ -3,12 +3,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, StringConstraints
-from sqlalchemy import and_, delete, func, select
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
+from umseitig.library.history import log_change
 from umseitig.models import Photo, PhotoTag, Tag, User
 
 router = APIRouter(prefix="/api/v1/tags")
@@ -53,8 +54,17 @@ def _flush(db: Session) -> None:
         raise HTTPException(status_code=409, detail="tag_exists") from None
 
 
-def _get(db: Session, tag_id: uuid.UUID) -> Tag:
-    tag = db.get(Tag, tag_id)
+def _lock_tag(db: Session, tag_id: uuid.UUID) -> Tag:
+    """A no-op UPDATE takes the write lock before anything is read; the tag comes before photos."""
+    db.execute(
+        update(Tag)
+        .where(Tag.id == tag_id)
+        .values(name=Tag.name)
+        .execution_options(synchronize_session=False)
+    )
+    tag = db.scalars(
+        select(Tag).where(Tag.id == tag_id).execution_options(populate_existing=True)
+    ).first()
     if tag is None:
         raise HTTPException(status_code=404, detail="not_found")
     return tag
@@ -75,14 +85,39 @@ def create_tag(body: TagIn, _: Editor, db: DbSession) -> TagOut:
 
 @router.patch("/{tag_id}")
 def rename_tag(tag_id: uuid.UUID, body: TagIn, _: Editor, db: DbSession) -> TagOut:
-    tag = _get(db, tag_id)
+    tag = _lock_tag(db, tag_id)
     tag.name, tag.name_key = body.name, body.name.casefold()
     _flush(db)
     return _tags(db, tag.id)[0]
 
 
 @router.delete("/{tag_id}", status_code=204)
-def delete_tag(tag_id: uuid.UUID, _: Editor, db: DbSession) -> None:
-    tag = _get(db, tag_id)
+def delete_tag(tag_id: uuid.UUID, user: Editor, db: DbSession) -> None:
+    tag = _lock_tag(db, tag_id)
+    tagged = select(PhotoTag.photo_id).where(PhotoTag.tag_id == tag.id)
+    photos = list(
+        db.scalars(
+            select(Photo)
+            .where(Photo.id.in_(tagged))
+            .order_by(Photo.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    names: dict[uuid.UUID, list[tuple[str, str]]] = {p.id: [] for p in photos}
+    rows = db.execute(
+        select(PhotoTag.photo_id, Tag.name_key, Tag.name)
+        .join(Tag, Tag.id == PhotoTag.tag_id)
+        .where(PhotoTag.photo_id.in_(list(names)))
+    )
+    for photo_id, name_key, name in rows:
+        names[photo_id].append((name_key, name))
+    batch = uuid.uuid7()
+    for photo in photos:
+        # the same list `field_value(photo, "tags")` gives: names in name_key order
+        old = [name for _, name in sorted(names[photo.id])]
+        new = [name for key, name in sorted(names[photo.id]) if key != tag.name_key]
+        log_change(db, photo.id, "tags", old, new, user.id, batch)
+        photo.version += 1
     db.execute(delete(PhotoTag).where(PhotoTag.tag_id == tag.id))
     db.delete(tag)

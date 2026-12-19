@@ -1,22 +1,23 @@
 import uuid
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
 from umseitig.imports.schemas import AlbumName
 from umseitig.library.dates import parse_date, period_of
-from umseitig.library.history import field_value, log_change
+from umseitig.library.history import log_change
 from umseitig.models import (
     Album,
     AlbumPhoto,
     ImportSession,
+    Job,
     Photo,
     PhotoSide,
     SourceFile,
@@ -60,14 +61,18 @@ class ChangedOut(BaseModel):
     changed: int
 
 
+class AlbumCover(BaseModel):
+    side_id: uuid.UUID
+    edit_version: int
+
+
 class AlbumOut(BaseModel):
     id: uuid.UUID
     name: str
     period_text: str | None
     period_start: date | None
     period_end: date | None
-    cover_side_id: uuid.UUID | None
-    cover_edit_version: int | None
+    cover: AlbumCover | None
     photo_count: int
     dated_count: int
 
@@ -79,21 +84,33 @@ class AlbumDetail(AlbumOut):
     latitude: float | None
     longitude: float | None
     envelope_side_id: uuid.UUID | None
-    chosen_cover_side_id: uuid.UUID | None
+    # the cover chosen by hand; `cover` is the one shown
+    cover_side_id: uuid.UUID | None
     version: int
 
 
-def _covers(db: Session, albums: list[Album]) -> dict[uuid.UUID, tuple[uuid.UUID, int]]:
+class AlbumConflict(BaseModel):
+    detail: Literal["version_conflict"]
+    current: AlbumDetail
+
+
+def _covers(db: Session, albums: list[Album]) -> dict[uuid.UUID, AlbumCover]:
     """Chosen cover, else envelope, else the front of the first photo in grid order."""
+    ids = [a.id for a in albums]
     wanted = {i for a in albums for i in (a.cover_side_id, a.envelope_side_id) if i}
-    usable = {
-        s.id: s
-        for s in db.scalars(
-            select(PhotoSide)
+    # a front counts only while its photo is in that album and shown; the envelope has no photo
+    usable: dict[tuple[uuid.UUID, uuid.UUID | None], PhotoSide] = {
+        (side.id, album_id): side
+        for side, album_id in db.execute(
+            select(PhotoSide, AlbumPhoto.album_id)
             .outerjoin(Photo, Photo.id == PhotoSide.photo_id)
+            .outerjoin(AlbumPhoto, AlbumPhoto.photo_id == Photo.id)
             .where(
                 PhotoSide.id.in_(wanted),
-                or_(PhotoSide.kind == "envelope", and_(*SHOWN)),
+                or_(
+                    PhotoSide.kind == "envelope",
+                    and_(PhotoSide.kind == "front", AlbumPhoto.album_id.in_(ids), *SHOWN),
+                ),
             )
         )
     }
@@ -111,20 +128,20 @@ def _covers(db: Session, albums: list[Album]) -> dict[uuid.UUID, tuple[uuid.UUID
         )
         .join(Photo, Photo.id == AlbumPhoto.photo_id)
         .join(PhotoSide, and_(PhotoSide.photo_id == Photo.id, PhotoSide.kind == "front"))
-        .where(AlbumPhoto.album_id.in_([a.id for a in albums]), *SHOWN)
+        .where(AlbumPhoto.album_id.in_(ids), *SHOWN)
         .subquery()
     )
     first = {
-        row.album_id: (row.side_id, row.edit_version)
+        row.album_id: AlbumCover(side_id=row.side_id, edit_version=row.edit_version)
         for row in db.execute(select(ranked).where(ranked.c.n == 1))
     }
     covers = {}
     for album in albums:
-        side = next(
-            (usable[i] for i in (album.cover_side_id, album.envelope_side_id) if i in usable), None
-        )
+        chosen, envelope = album.cover_side_id, album.envelope_side_id
+        side = usable.get((chosen, album.id)) if chosen else None
+        side = side or (usable.get((envelope, None)) if envelope else None)
         if side:
-            covers[album.id] = (side.id, side.edit_version)
+            covers[album.id] = AlbumCover(side_id=side.id, edit_version=side.edit_version)
         elif album.id in first:
             covers[album.id] = first[album.id]
     return covers
@@ -152,8 +169,7 @@ def _summaries(db: Session, albums: list[Album]) -> dict[uuid.UUID, AlbumOut]:
             period_text=a.period_text,
             period_start=a.period_start,
             period_end=a.period_end,
-            cover_side_id=covers[a.id][0] if a.id in covers else None,
-            cover_edit_version=covers[a.id][1] if a.id in covers else None,
+            cover=covers.get(a.id),
             photo_count=counts.get(a.id, (0, 0))[0],
             dated_count=counts.get(a.id, (0, 0))[1],
         )
@@ -171,13 +187,17 @@ def _detail(db: Session, album: Album) -> AlbumDetail:
         latitude=album.latitude,
         longitude=album.longitude,
         envelope_side_id=album.envelope_side_id,
-        chosen_cover_side_id=album.cover_side_id,
+        cover_side_id=album.cover_side_id,
         version=album.version,
     )
 
 
 def _lock_album(db: Session, album_id: uuid.UUID) -> Album:
-    """A no-op UPDATE takes the write lock on both databases before anything is read."""
+    """A no-op UPDATE takes the write lock on both databases before anything is read.
+
+    Lock order everywhere: the album first, then its photos in ascending id order. The album
+    write also holds SQLite's single write lock, so the photo locks need no update of their own.
+    """
     db.execute(
         update(Album)
         .where(Album.id == album_id)
@@ -242,7 +262,7 @@ def get_album(album_id: uuid.UUID, _: Viewer, db: DbSession) -> AlbumDetail:
     return _detail(db, album)
 
 
-@router.patch("/{album_id}", response_model=AlbumDetail, responses={409: {"model": AlbumDetail}})
+@router.patch("/{album_id}", response_model=AlbumDetail, responses={409: {"model": AlbumConflict}})
 def patch_album(
     album_id: uuid.UUID, body: AlbumPatch, _: Editor, db: DbSession
 ) -> AlbumDetail | JSONResponse:
@@ -272,15 +292,72 @@ def _may_cover(db: Session, album: Album, side_id: uuid.UUID) -> bool:
         return True
     front_in_album = (
         select(PhotoSide.id)
-        .join(AlbumPhoto, AlbumPhoto.photo_id == PhotoSide.photo_id)
-        .where(PhotoSide.id == side_id, PhotoSide.kind == "front", AlbumPhoto.album_id == album.id)
+        .join(Photo, Photo.id == PhotoSide.photo_id)
+        .join(AlbumPhoto, AlbumPhoto.photo_id == Photo.id)
+        .where(
+            PhotoSide.id == side_id,
+            PhotoSide.kind == "front",
+            AlbumPhoto.album_id == album.id,
+            *SHOWN,
+        )
     )
     return db.scalar(front_in_album) is not None
 
 
+def _lock_photos(db: Session, *where: ColumnElement[bool]) -> list[Photo]:
+    return list(
+        db.scalars(
+            select(Photo)
+            .where(*where)
+            .order_by(Photo.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+def _lock_shown(db: Session, photo_ids: list[uuid.UUID]) -> list[Photo]:
+    ids = set(photo_ids)
+    photos = _lock_photos(db, Photo.id.in_(ids), *SHOWN)
+    if len(photos) != len(ids):
+        raise HTTPException(status_code=404, detail="not_found")
+    return photos
+
+
+def _memberships(db: Session, photos: list[Photo]) -> dict[uuid.UUID, list[str]]:
+    """Each photo's albums as `field_value(photo, "albums")` reports them, in one query."""
+    found: dict[uuid.UUID, list[str]] = {p.id: [] for p in photos}
+    rows = db.execute(
+        select(AlbumPhoto.photo_id, AlbumPhoto.album_id).where(AlbumPhoto.photo_id.in_(list(found)))
+    )
+    for photo_id, album_id in rows:
+        found[photo_id].append(str(album_id))
+    return {photo_id: sorted(ids) for photo_id, ids in found.items()}
+
+
+def _record(
+    db: Session,
+    user: User,
+    photos: list[Photo],
+    before: dict[uuid.UUID, list[str]],
+    album_id: uuid.UUID,
+    *,
+    adding: bool,
+) -> None:
+    key, batch = str(album_id), uuid.uuid7()
+    for photo in photos:
+        old = before[photo.id]
+        new = sorted([*old, key]) if adding else [i for i in old if i != key]
+        log_change(db, photo.id, "albums", old, new, user.id, batch)
+        photo.version += 1
+
+
 @router.delete("/{album_id}", status_code=204)
-def delete_album(album_id: uuid.UUID, _: Editor, db: DbSession, request: Request) -> None:
+def delete_album(album_id: uuid.UUID, user: Editor, db: DbSession, request: Request) -> None:
     album = _lock_album(db, album_id)
+    members = select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album.id)
+    photos = _lock_photos(db, Photo.id.in_(members))
+    _record(db, user, photos, _memberships(db, photos), album.id, adding=False)
     envelope = db.get(PhotoSide, album.envelope_side_id) if album.envelope_side_id else None
     for clear in (
         update(Photo).where(Photo.origin_album_id == album.id).values(origin_album_id=None),
@@ -295,9 +372,21 @@ def delete_album(album_id: uuid.UUID, _: Editor, db: DbSession, request: Request
     if envelope is not None:
         side_ids.add(envelope.id)
         source = db.get_one(SourceFile, envelope.source_file_id)
+        db.execute(
+            delete(Job).where(
+                Job.type == "previews.render",
+                Job.state == "queued",
+                Job.dedupe_key.like(f"preview:{envelope.id}:%"),
+            )
+        )
         db.delete(envelope)
         db.flush()
-        if db.scalar(select(PhotoSide.id).where(PhotoSide.source_file_id == source.id)) is None:
+        unused = (
+            db.scalar(select(PhotoSide.id).where(PhotoSide.source_file_id == source.id)) is None
+        )
+        # a folder file not yet removed from the folder would be imported again without its row
+        watched = source.channel == "folder" and source.source_removed_at is None
+        if unused and not watched:
             if source.sha256:
                 sha256s.add(source.sha256)
             db.delete(source)
@@ -305,66 +394,37 @@ def delete_album(album_id: uuid.UUID, _: Editor, db: DbSession, request: Request
     delete_unreferenced_files(db, request.app.state.settings.data_dir, sha256s, side_ids)
 
 
-def _lock_photos(db: Session, photo_ids: list[uuid.UUID]) -> list[Photo]:
-    ids = sorted(set(photo_ids))
-    db.execute(
-        update(Photo)
-        .where(Photo.id.in_(ids))
-        .values(version=Photo.version, updated_at=Photo.updated_at)
-        .execution_options(synchronize_session=False)
-    )
-    photos = list(
-        db.scalars(
-            select(Photo)
-            .where(Photo.id.in_(ids), Photo.deleted_at.is_(None))
-            .order_by(Photo.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    )
-    if len(photos) != len(ids):
-        raise HTTPException(status_code=404, detail="not_found")
-    return photos
-
-
 @router.post("/{album_id}/photos")
 def add_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSession) -> ChangedOut:
     album = _lock_album(db, album_id)
-    photos = _lock_photos(db, body.photo_ids)
-    present = set(db.scalars(select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album.id)))
+    photos = _lock_shown(db, body.photo_ids)
+    before = _memberships(db, photos)
+    added = [p for p in photos if str(album.id) not in before[p.id]]
     position = db.scalars(
         select(func.coalesce(func.max(AlbumPhoto.position), -1)).where(
             AlbumPhoto.album_id == album.id
         )
     ).one()
-    batch = uuid.uuid7()
-    added = [p for p in photos if p.id not in present]
-    for photo in added:
-        before = field_value(photo, "albums")
-        position += 1
-        db.add(AlbumPhoto(album_id=album.id, photo_id=photo.id, position=position))
-        db.flush()
-        log_change(db, photo.id, "albums", before, field_value(photo, "albums"), user.id, batch)
-        photo.version += 1
+    db.add_all(
+        AlbumPhoto(album_id=album.id, photo_id=p.id, position=position + n)
+        for n, p in enumerate(added, start=1)
+    )
+    _record(db, user, added, before, album.id, adding=True)
     return ChangedOut(changed=len(added))
 
 
 @router.delete("/{album_id}/photos")
 def remove_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSession) -> ChangedOut:
     album = _lock_album(db, album_id)
-    photos = _lock_photos(db, body.photo_ids)
-    present = set(db.scalars(select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album.id)))
-    batch = uuid.uuid7()
-    removed = [p for p in photos if p.id in present]
-    for photo in removed:
-        before = field_value(photo, "albums")
-        db.execute(
-            delete(AlbumPhoto).where(
-                AlbumPhoto.album_id == album.id, AlbumPhoto.photo_id == photo.id
-            )
+    photos = _lock_shown(db, body.photo_ids)
+    before = _memberships(db, photos)
+    removed = [p for p in photos if str(album.id) in before[p.id]]
+    db.execute(
+        delete(AlbumPhoto).where(
+            AlbumPhoto.album_id == album.id, AlbumPhoto.photo_id.in_([p.id for p in removed])
         )
-        log_change(db, photo.id, "albums", before, field_value(photo, "albums"), user.id, batch)
-        photo.version += 1
+    )
+    _record(db, user, removed, before, album.id, adding=False)
     if album.cover_side_id is not None and db.scalar(
         select(PhotoSide.id).where(
             PhotoSide.id == album.cover_side_id, PhotoSide.photo_id.in_([p.id for p in removed])

@@ -76,6 +76,21 @@ def test_table(text: str, value: str, precision: str, approximate: bool) -> None
 
 
 @pytest.mark.parametrize(
+    ("text", "end"),
+    [
+        ("1974–76", datetime(1976, 12, 31, 12)),
+        ("1974–76.", datetime(1976, 12, 31, 12)),
+        ("ca. 1974-1976", datetime(1976, 12, 31, 12)),
+        ("1999-01", None),
+        ("1974", None),
+        ("blah", None),
+    ],
+)
+def test_only_a_range_has_an_end(text: str, end: datetime | None) -> None:
+    assert parse_date(text, today=TODAY).end == end
+
+
+@pytest.mark.parametrize(
     ("year", "easter"), [(1974, (4, 14)), (2000, (4, 23)), (1961, (4, 2)), (2024, (3, 31))]
 )
 def test_easter(year: int, easter: tuple[int, int]) -> None:
@@ -291,6 +306,7 @@ def test_endpoint(login_as: Callable[[str], TestClient]) -> None:
         "text": "Sommer 74",
         "error": None,
         "suggestion": None,
+        "end": None,
     }
 
 
