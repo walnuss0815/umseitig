@@ -42,7 +42,7 @@ To import scans, open Import and choose Start listening, then scan into `import/
 Admins add an Immich target in Settings (server address and an API key). Immich 3 and 4 are supported. Create the key in Immich with the permissions `asset.upload`, `album.read`, `album.create` and `albumAsset.create`; "Test connection" lists what is missing. Photos belong to the Immich user who owns the key.
 
 - Photos are filed into the Immich album named like the Umseitig album (an own album of that name is reused). Photos without an album are not added to any Immich album.
-- A photo Immich already has (same file) is not uploaded again. If somebody moved that photo to Immich's trash, Immich still reports it as present: it stays in the trash and Umseitig counts it as sent.
+- A photo Immich already has (same file) is not uploaded again. If somebody moved that photo to Immich's trash, Immich would still answer an upload with that trashed photo, so Umseitig reports it as failed (`immich_in_trash`): restore it in Immich, or delete it there for good, then retry it on the export page.
 - Immich shows places from the GPS position (its own reverse geocoding); the place name written into the file is not used by Immich.
 - An HTTPS address with a certificate from your own CA fails with `immich_tls_failed`. Mount the CA file into the container (for example `./ca.pem:/ca.pem:ro` under `volumes:` in `compose.yaml`) and set `SSL_CERT_FILE=/ca.pem` in `.env`. That replaces the built-in list of CAs for all outgoing HTTPS connections of Umseitig.
 

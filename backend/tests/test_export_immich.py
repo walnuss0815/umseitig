@@ -166,6 +166,7 @@ def test_full_run_sends_every_photo_into_its_album(
     assert found["name"] == "Urlaub"
     assert sorted(found["assets"]) == sorted(r.remote_id or "" for r in rows)
     assert immich.count("POST", "/api/assets") == 3
+    assert immich.count("POST", "/api/assets/bulk-upload-check") == 3  # asked before each upload
     assert immich.count("POST", "/api/albums") == 1
     assert run_row(db, run_id).state == "done"
     assert all(r.headers["x-api-key"] == KEY for r in immich.requests)
@@ -193,7 +194,7 @@ def test_second_run_with_send_anyway_finds_every_photo_there(
     assert len(immich.assets) == 3
     [found] = immich.albums.values()
     assert sorted(found["assets"]) == sorted(r.remote_id or "" for r in items(db, first))
-    assert immich.count("POST", "/api/assets") == 6  # sent twice, stored once
+    assert immich.count("POST", "/api/assets") == 3  # the second run found them and sent nothing
     assert run_row(db, second).state == "done"
 
 
@@ -262,13 +263,13 @@ def test_crash_mid_upload_makes_no_second_copy(
     assert len(immich.assets) == 1
     assert row.file_sha1 in immich.assets  # saved before the upload
 
-    assert immich.count("POST", "/api/assets/bulk-upload-check") == 0  # a first try asks nothing
+    assert immich.count("POST", "/api/assets/bulk-upload-check") == 1
     run_all(engine, settings, run_id)
     [row] = items(db, run_id)
     assert (row.state, row.remote_id) == ("already_there", next(iter(immich.assets.values()))["id"])
     assert len(immich.assets) == 1
     # the second try asked first and did not send the file again
-    assert immich.count("POST", "/api/assets/bulk-upload-check") == 1
+    assert immich.count("POST", "/api/assets/bulk-upload-check") == 2
     assert immich.count("POST", "/api/assets") == 1
     assert list(immich.albums.values())[0]["assets"] == [row.remote_id]
     assert run_row(db, run_id).state == "done"
@@ -660,7 +661,59 @@ def test_a_resumed_item_whose_asset_exists_is_not_uploaded_again(
     run_all(engine, settings, run_id)
     [row] = items(db, run_id)
     assert (row.state, row.remote_id) == ("already_there", next(iter(immich.assets.values()))["id"])
-    assert immich.count("POST", "/api/assets/bulk-upload-check") == 1
+    assert immich.count("POST", "/api/assets/bulk-upload-check") == 2
+    assert immich.count("POST", "/api/assets") == 1
+
+
+# --- assets in Immich's trash ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("immich", [3, 4], indirect=True)
+def test_an_asset_in_the_trash_fails_the_item_until_it_is_restored(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    photo = make.photo()
+    run_all(engine, settings, start_in_album(editor, db, target, [photo]))
+    [asset] = immich.assets.values()
+    asset["trashed"] = True  # somebody deleted it in Immich
+    again = start_in_album(editor, db, target, [photo], send_anyway=True)
+    run_all(engine, settings, again)
+    [row] = items(db, again)
+    assert (row.state, row.error) == ("failed", "immich_in_trash")
+    assert run_row(db, again).state == "failed"
+    assert immich.count("POST", "/api/assets") == 1  # nothing was sent, not even into the album
+    [found] = immich.albums.values()
+    assert found["assets"] == [asset["id"]]
+
+    asset["trashed"] = False  # restored in Immich
+    assert editor.post(f"/api/v1/exports/{again}/retry").status_code == 200
+    run_all(engine, settings, again)
+    [row] = items(db, again)
+    assert (row.state, row.remote_id, row.error) == ("already_there", asset["id"], None)
+    assert immich.count("POST", "/api/assets") == 1
+    assert run_row(db, again).state == "done"
+
+
+def test_an_asset_that_is_there_is_not_uploaded_again(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    photo = make.photo()
+    run_all(engine, settings, start(editor, target, [photo]))
+    again = start(editor, target, [photo], send_anyway=True)
+    run_all(engine, settings, again)
+    assert [r.state for r in items(db, again)] == ["already_there"]
     assert immich.count("POST", "/api/assets") == 1
 
 

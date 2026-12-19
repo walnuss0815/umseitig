@@ -68,11 +68,9 @@ class TargetClient(Protocol):
         item: ExportItem,
         album: Any,
         photo: Photo,
-        resumed: bool = False,
     ) -> SendResult:
         """Sends the file. `built` is None for an item that is already `sent`: only the album
-        step is left. `album` is None when the photo has none (and the target wants none).
-        `resumed`: an earlier try got as far as sending, so the target may have the file."""
+        step is left. `album` is None when the photo has none (and the target wants none)."""
 
     def describe_error(self, error: Exception) -> str:
         """A short code for the failed item."""

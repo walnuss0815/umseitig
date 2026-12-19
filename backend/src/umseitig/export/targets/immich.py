@@ -151,14 +151,13 @@ class ImmichTarget:
         item: ExportItem,
         album: str | None,
         photo: Photo,
-        resumed: bool = False,
     ) -> SendResult:
         if built is None:  # the asset exists already, only the album is left
             if album is None or not item.remote_id:
                 raise TargetError("nothing_to_send")
             self._add_to_album(album, item.remote_id)
             return SendResult("done", item.remote_id)
-        found = self._known_asset(built) if resumed else None
+        found = self._known_asset(built)
         asset_id, created = (found, False) if found else self._upload(built, item, photo)
         if album is None:  # a photo without an album is done once Immich has it
             return SendResult("done" if created else "already_there", asset_id)
@@ -169,7 +168,11 @@ class ImmichTarget:
         return SendResult("already_there", asset_id)
 
     def _known_asset(self, built: BuiltFile) -> str | None:
-        """The id of the asset an earlier try uploaded, so that the file is not sent twice."""
+        """The id of the asset Immich has for this file, so that it is not sent again.
+
+        An asset in Immich's trash is not there for the user: the item fails until it is restored
+        or deleted for good (Immich would answer an upload with the trashed asset's id).
+        """
         try:
             body = self._json(
                 "POST",
@@ -182,6 +185,8 @@ class ImmichTarget:
         for result in body.get("results", []) if isinstance(body, dict) else []:
             if isinstance(result, dict) and result.get("action") == "reject":
                 if result.get("reason") == "duplicate" and result.get("assetId"):
+                    if result.get("isTrashed"):
+                        raise TargetError("immich_in_trash")
                     return str(result["assetId"])
         return None
 

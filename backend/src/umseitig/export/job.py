@@ -55,7 +55,6 @@ def _process(
         if not usable(photo):
             raise ExportError("photo_gone")
         assert photo is not None  # noqa: S101
-        resumed = item.file_sha1 is not None  # an earlier try got as far as sending
         if item.state == "waiting":
             item.photo_version = photo.version
             built = build_export_file(
@@ -73,7 +72,7 @@ def _process(
             if item.album_name not in albums:
                 albums[item.album_name] = _prepare_album(db, run, client, item.album_name)
             album = albums[item.album_name]
-        result = client.send(built, item, album, photo, resumed)
+        result = client.send(built, item, album, photo)
         item.state, item.remote_id, item.error = result.state, result.remote_id, None
         if result.file_name:
             item.file_name = result.file_name

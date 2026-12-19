@@ -110,6 +110,7 @@ class FakeImmich:
                         "action": "reject",
                         "reason": "duplicate",
                         "assetId": known["id"],
+                        "isTrashed": known["trashed"],
                     }
                 )
             else:
@@ -133,6 +134,7 @@ class FakeImmich:
             "modified_at": fields["fileModifiedAt"][1].decode(),
             "filename_field": fields["filename"][1].decode() if "filename" in fields else None,
             "checksum": checksum,
+            "trashed": False,
         }
         self.assets[checksum or str(asset["id"])] = asset
         if self.lose_next_upload_response:

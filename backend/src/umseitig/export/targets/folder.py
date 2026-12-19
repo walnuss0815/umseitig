@@ -120,7 +120,6 @@ class FolderTarget:
         item: ExportItem,
         album: Path | None,
         photo: Photo,
-        resumed: bool = False,
     ) -> SendResult:
         if built is None or album is None or item.file_name is None or item.album_name is None:
             raise TargetError("nothing_to_send")
