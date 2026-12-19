@@ -1,15 +1,26 @@
 import datetime as dt
+import unicodedata
+import uuid
 
 import pytest
 
 from umseitig.export.names import (
     DEFAULT_PATTERN,
+    NameInput,
     album_for,
+    assign_names,
     check_pattern,
     file_name_for,
     renumbered,
     sanitize,
 )
+
+
+def item(n: int, day: str | None, *, folder: str = "Urlaub", scanned: int = 0) -> NameInput:
+    date = dt.datetime.fromisoformat(day) if day else None
+    return NameInput(
+        uuid.UUID(int=n), folder, date, dt.datetime(2026, 1, 1, 12, scanned, tzinfo=dt.UTC)
+    )
 
 
 def test_sanitize_makes_one_safe_path_part() -> None:
@@ -102,3 +113,134 @@ def test_a_shortened_album_does_not_end_in_a_dot() -> None:
     album = "x" * 141 + "." + "y" * 100
     name = file_name_for("{album}_{number}.jpg", date=None, number=1, album=album)
     assert name == "x" * 141 + "_001.jpg"
+
+
+def test_album_for_given_wins() -> None:
+    assert album_for(chosen="Gegeben", origin="Ursprung", albums=["A"], language="de") == "Gegeben"
+
+
+def test_album_for_origin_before_members() -> None:
+    assert album_for(chosen=None, origin="Ursprung", albums=["A", "B"], language="de") == "Ursprung"
+
+
+def test_album_for_alphabetically_first_member() -> None:
+    assert (
+        album_for(chosen=None, origin=None, albums=["beta", "Zeta", "alpha"], language="de")
+        == "alpha"
+    )
+
+
+def test_album_for_only_member() -> None:
+    assert album_for(chosen=None, origin=None, albums=["Nur"], language="en") == "Nur"
+
+
+@pytest.mark.parametrize(("language", "name"), [("de", "Ohne Album"), ("en", "No album")])
+def test_album_for_without_album(language: str, name: str) -> None:
+    assert album_for(chosen=None, origin=None, albums=[], language=language) == name
+
+
+def test_default_names_and_numbers_follow_the_grid() -> None:
+    items = [
+        item(1, None, scanned=5),
+        item(2, "1980-05-01", scanned=9),
+        item(3, "1974-06-14", scanned=7),
+        item(4, "1974-06-14", scanned=1),
+    ]
+    names = assign_names(items, DEFAULT_PATTERN)
+    assert [(n.photo_id.int, n.folder, n.name) for n in names] == [
+        (4, "Urlaub", "1974-06-14_001.jpg"),
+        (3, "Urlaub", "1974-06-14_002.jpg"),
+        (2, "Urlaub", "1980-05-01_003.jpg"),
+        (1, "Urlaub", "undated_004.jpg"),
+    ]
+
+
+def test_numbers_restart_per_folder() -> None:
+    items = [item(1, "1974-06-14", folder="A"), item(2, "1974-06-14", folder="B")]
+    names = assign_names(items, DEFAULT_PATTERN)
+    assert [(n.folder, n.name) for n in names] == [
+        ("A", "1974-06-14_001.jpg"),
+        ("B", "1974-06-14_001.jpg"),
+    ]
+
+
+def test_album_placeholder() -> None:
+    names = assign_names([item(1, "1974-06-14", folder="Rom")], "{album} {number}.jpg")
+    assert names[0].name == "Rom 001.jpg"
+
+
+def test_pattern_without_number_stays_unique() -> None:
+    items = [item(1, "1974-06-14", scanned=1), item(2, "1974-06-14", scanned=2)]
+    names = assign_names(items, "{date}.jpg")
+    assert [n.name for n in names] == ["1974-06-14.jpg", "1974-06-14-2.jpg"]
+
+
+def test_unknown_placeholder_stays() -> None:
+    assert assign_names([item(1, None)], "{x}_{number}.jpg")[0].name == "{x}_001.jpg"
+
+
+def test_folders_that_sanitize_alike_share_numbers() -> None:
+    items = [item(1, "1974-06-14", folder="a/b"), item(2, "1974-06-14", folder="a\\b")]
+    names = assign_names(items, DEFAULT_PATTERN)
+    assert [(n.folder, n.name) for n in names] == [
+        ("a_b", "1974-06-14_001.jpg"),
+        ("a_b", "1974-06-14_002.jpg"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("a/b", "a_b"),
+        ("a\\b", "a_b"),
+        ("a\x00b\x1fc\x7f", "a_b_c_"),
+        ("..", "_"),
+        ("../../etc/passwd", "____etc_passwd"),
+        ("a..b", "a_b"),
+        (".hidden", "hidden"),
+        ("name. ", "name"),
+        ("", "_"),
+        ("   ", "_"),
+    ],
+)
+def test_sanitize(raw: str, clean: str) -> None:
+    assert sanitize(raw) == clean
+
+
+def test_sanitize_normalises_to_nfc() -> None:
+    decomposed = unicodedata.normalize("NFD", "Äpfel")
+    assert sanitize(decomposed) == "Äpfel"
+    assert unicodedata.is_normalized("NFC", sanitize(decomposed))
+
+
+def test_sanitize_limits_bytes_without_splitting_characters() -> None:
+    clean = sanitize("ä" * 200)
+    assert len(clean.encode()) <= 150
+    assert clean == "ä" * 75
+
+
+def test_file_name_keeps_the_extension_when_the_album_is_long() -> None:
+    name = file_name_for("{album}.jpg", date=None, number=1, album="x" * 300)
+    assert len(name.encode()) == 150
+    assert name.endswith("x.jpg")
+
+
+def test_long_folder_and_file_names_are_limited() -> None:
+    names = assign_names([item(1, None, folder="é" * 200)], "{album}.jpg")
+    assert len(names[0].folder.encode()) <= 150
+    assert len(names[0].name.encode()) <= 150
+    assert names[0].name.endswith(".jpg")
+
+
+def test_empty_pattern_result_is_never_empty() -> None:
+    assert assign_names([item(1, None)], "")[0].name == "_"
+
+
+def test_unknown_language_falls_back_to_german() -> None:
+    assert album_for(chosen=None, origin=None, albums=[], language="fr") == "Ohne Album"
+
+
+def test_names_that_are_taken_stay_within_the_limit() -> None:
+    names = assign_names([item(1, None, scanned=1), item(2, None, scanned=2)], "x" * 146 + ".jpg")
+    assert [len(n.name.encode()) for n in names] == [150, 150]
+    assert names[1].name.endswith("-2.jpg")

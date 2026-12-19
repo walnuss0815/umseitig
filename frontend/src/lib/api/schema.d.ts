@@ -179,6 +179,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/exports/zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download Zip */
+        post: operations["download_zip_api_v1_exports_zip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/exports/{run_id}": {
         parameters: {
             query?: never;
@@ -1105,6 +1122,11 @@ export interface components {
             file: string;
             /** Version */
             version?: number | null;
+        };
+        /** Body_download_zip_api_v1_exports_zip_post */
+        Body_download_zip_api_v1_exports_zip_post: {
+            /** Payload */
+            payload: string;
         };
         /** Body_upload_files_api_v1_uploads_post */
         Body_upload_files_api_v1_uploads_post: {
@@ -2563,6 +2585,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreflightOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_zip_api_v1_exports_zip_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_download_zip_api_v1_exports_zip_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

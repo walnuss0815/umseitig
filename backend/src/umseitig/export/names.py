@@ -1,6 +1,9 @@
+import os
 import re
 import unicodedata
-from collections.abc import Collection
+import uuid
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 DEFAULT_PATTERN = "{date}_{number}.jpg"
@@ -10,7 +13,7 @@ UNDATED = "undated"
 MAX_NAME_BYTES = 150
 NUMBER_WIDTH = 3
 
-_UNSAFE = re.compile(r"[/\\\x00-\x1f\x7f]")
+_UNSAFE = re.compile(r"[/\\\x00-\x1f\x7f-\x9f]")
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
 
@@ -32,7 +35,7 @@ def album_for(
 ) -> str:
     """The album a photo is filed under: the one asked for, its origin, its first, or none."""
     first = min(albums, key=lambda name: (name.casefold(), name), default=None)
-    return chosen or origin or first or NO_ALBUM[language]
+    return chosen or origin or first or NO_ALBUM.get(language, NO_ALBUM["de"])
 
 
 def check_pattern(pattern: str) -> None:
@@ -60,7 +63,7 @@ def file_name_for(pattern: str, *, date: datetime | None, number: int, album: st
     if (over := len(name.encode()) - MAX_NAME_BYTES) > 0:
         # the album gives way: the number and the extension must survive
         name = render(_clip(album, max(len(album.encode()) - over, 0)).rstrip(" ."))
-    return name
+    return name or "_"
 
 
 def _matcher(pattern: str, album: str) -> re.Pattern[str]:
@@ -87,3 +90,52 @@ def renumbered(pattern: str, name: str, album: str, extra: int) -> str | None:
             first, last = match.span("number")
             return name[:first] + f"{number:0{NUMBER_WIDTH}d}" + name[last:]
     return None
+
+
+@dataclass(frozen=True)
+class NameInput:
+    photo_id: uuid.UUID
+    folder: str
+    date: datetime | None
+    scanned_at: datetime
+
+
+@dataclass(frozen=True)
+class Named:
+    photo_id: uuid.UUID
+    folder: str
+    name: str
+
+
+def _grid_order(item: NameInput) -> tuple[bool, datetime, datetime, uuid.UUID]:
+    return (item.date is None, item.date or datetime.min, item.scanned_at, item.photo_id)
+
+
+def _unique(name: str, taken: set[str]) -> str:
+    stem, extension = os.path.splitext(name)
+    candidate, n = name, 1
+    while candidate.casefold() in taken:
+        n += 1
+        tail = f"-{n}{extension}"
+        candidate = _clip(stem, MAX_NAME_BYTES - len(tail.encode())).rstrip(" .") + tail
+    taken.add(candidate.casefold())
+    return candidate
+
+
+def assign_names(items: Sequence[NameInput], pattern: str) -> list[Named]:
+    """Folder and file name per photo, ordered by folder and then like the grid.
+
+    `{number}` counts per folder, and a name that is taken in its folder gets `-2`, `-3` and so
+    on.
+    """
+    keyed = sorted(
+        ((sanitize(i.folder), i) for i in items), key=lambda pair: (pair[0], _grid_order(pair[1]))
+    )
+    counts: dict[str, int] = {}
+    taken: dict[str, set[str]] = {}
+    named = []
+    for folder, item in keyed:
+        counts[folder] = counts.get(folder, 0) + 1
+        name = file_name_for(pattern, date=item.date, number=counts[folder], album=folder)
+        named.append(Named(item.photo_id, folder, _unique(name, taken.setdefault(folder, set()))))
+    return named
