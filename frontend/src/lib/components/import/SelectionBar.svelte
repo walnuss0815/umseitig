@@ -48,7 +48,7 @@
 		{/if}
 		<Button
 			variant="outline"
-			class="h-11 px-3"
+			class="px-3"
 			disabled={busy || tooMany}
 			onclick={() => onaction('discard')}
 		>
@@ -56,7 +56,7 @@
 		</Button>
 		<Button
 			variant="outline"
-			class="h-11 px-3"
+			class="px-3"
 			disabled={busy || tooMany}
 			onclick={() => onaction('no_back')}
 		>
@@ -64,13 +64,13 @@
 		</Button>
 		<Button
 			variant="outline"
-			class="h-11 px-3"
+			class="px-3"
 			disabled={busy || tooMany}
 			onclick={() => onaction('looks_right')}
 		>
 			{m.bulk_not_blank()}
 		</Button>
-		<Button variant="ghost" class="h-11 px-3" disabled={busy} onclick={onclear}>
+		<Button variant="ghost" class="px-3" disabled={busy} onclick={onclear}>
 			{m.select_clear()}
 		</Button>
 	</section>

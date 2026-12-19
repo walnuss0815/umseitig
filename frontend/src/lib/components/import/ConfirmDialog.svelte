@@ -29,8 +29,8 @@
 			<Dialog.Description>{description}</Dialog.Description>
 		</Dialog.Header>
 		<Dialog.Footer>
-			<Button variant="outline" class="h-11" onclick={oncancel}>{m.check_cancel()}</Button>
-			<Button variant={destructive ? 'destructive' : 'default'} class="h-11" onclick={onconfirm}>
+			<Button variant="outline" onclick={oncancel}>{m.check_cancel()}</Button>
+			<Button variant={destructive ? 'destructive' : 'default'} onclick={onconfirm}>
 				{confirm}
 			</Button>
 		</Dialog.Footer>

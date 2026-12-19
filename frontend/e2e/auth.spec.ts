@@ -136,6 +136,19 @@ test('language switch', async () => {
 	await expect(page.getByRole('link', { name: m.nav_photos })).toBeVisible();
 });
 
+// Everything a finger taps: buttons, fields, selects and menu entries.
+async function expectTouchTargets(p: Page, where: string) {
+	const targets = p.locator(
+		'button:visible, a[data-slot=button]:visible, [data-slot=input]:visible, [role^=menuitem]:visible'
+	);
+	expect(await targets.count(), where).toBeGreaterThan(0);
+	for (const target of await targets.all()) {
+		const box = await target.boundingBox();
+		expect(box?.height, where).toBeGreaterThanOrEqual(44);
+		expect(box?.width, where).toBeGreaterThanOrEqual(44);
+	}
+}
+
 test('phone layout', async () => {
 	await page.setViewportSize({ width: 360, height: 740 });
 	for (const path of ['/', '/settings', '/settings/users']) {
@@ -145,5 +158,45 @@ test('phone layout', async () => {
 		await expect(page.getByRole('navigation', { name: m.nav_main })).toBeVisible();
 		const width = await page.evaluate(() => document.documentElement.scrollWidth);
 		expect(width, path).toBeLessThanOrEqual(360);
+		await expectTouchTargets(page, path);
 	}
+
+	await page.getByRole('button', { name: m.user_menu }).click();
+	await expect(page.getByRole('menuitem', { name: m.logout })).toBeVisible();
+	await expectTouchTargets(page, 'user menu');
+	await page.keyboard.press('Escape');
+
+	await page.getByRole('button', { name: m.users_create }).click();
+	const close = page.getByRole('dialog').getByRole('button', { name: m.close, exact: true });
+	await expect(close).toBeVisible();
+	await expectTouchTargets(page, 'dialog');
+	await page.keyboard.press('Escape');
+});
+
+test('phone: the login page has big enough targets and survives a network error', async ({
+	browser
+}, testInfo) => {
+	const guest = await newPage(browser, testInfo);
+	await guest.setViewportSize({ width: 360, height: 740 });
+	await guest.goto('/login');
+	await expect(guest.getByRole('heading', { name: m.login_title })).toBeVisible();
+	await expectTouchTargets(guest, '/login');
+
+	await guest.route('**/api/v1/auth/login', (route) => route.abort());
+	await login(guest, 'admin', PASSWORD);
+	await expect(guest.getByRole('alert')).toHaveText(m.error_unknown);
+	await expect(guest.getByRole('button', { name: m.login_submit })).toBeEnabled();
+	await guest.context().close();
+});
+
+test('a language that could not be saved is not shown as the language', async () => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/settings');
+	await page.route('**/api/v1/users/me', (route) =>
+		route.request().method() === 'PATCH' ? route.abort() : route.fallback()
+	);
+	await pick(page, m.field_language, otherName);
+	await expect(page.getByRole('alert')).toHaveText(m.error_unknown);
+	await expect(page.getByLabel(m.field_language, { exact: true })).toHaveText(ownName);
+	await page.unroute('**/api/v1/users/me');
 });
