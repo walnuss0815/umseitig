@@ -54,13 +54,11 @@
 	const selection = new Selection();
 	// Selected cards that are gone from fresh data are forgotten.
 	$effect.pre(() => {
-		const ids = new Set(
-			[
-				...(check?.sessions.flatMap((session) => session.loads.flatMap(loadCards)) ?? []),
-				...(check?.unsessioned.waiting_backs.map(backCard) ?? [])
-			].map((card) => card.id)
-		);
-		untrack(() => selection.retain(ids));
+		const cards = [
+			...(check?.sessions.flatMap((session) => session.loads.flatMap(loadCards)) ?? []),
+			...(check?.unsessioned.waiting_backs.map(backCard) ?? [])
+		];
+		untrack(() => selection.sync(cards));
 	});
 
 	let busy = $state(false);
@@ -99,7 +97,7 @@
 	const unsessionedCards = $derived(unsessioned.waiting_backs.map(backCard));
 	const cardOf = (item: Item) => (item.photo ? pairCard(item.photo) : backCard(item.side));
 	const orderOf = (item: Item) => (item.load ? loadCards(item.load) : unsessionedCards);
-	const canSwitch = (session: SessionOut) =>
+	const isOwner = (session: SessionOut) =>
 		data.user?.role === 'admin' || data.user?.id === session.owner.id;
 
 	const canSwap = (item: Item) => item.photo?.back != null;
@@ -218,7 +216,11 @@
 		const items = selection.items;
 		return run(selection.first, async () => {
 			const result = await api.POST('/pairs/bulk', { body: { action, items } });
-			if (result.data) toast.success(m.bulk_done({ count: result.data.changed }));
+			if (result.data) {
+				const { changed } = result.data;
+				if (action === 'looks_right' && changed === 0) toast.info(m.bulk_nothing());
+				else toast.success(m.bulk_done({ count: changed }));
+			}
 			return result;
 		});
 	}
@@ -441,12 +443,7 @@
 					· {session.owner.display_name}
 				</p>
 			</div>
-			<ModeSwitch
-				{session}
-				canSwitch={session.state === 'checking' && canSwitch(session)}
-				withSelect
-				onSwitched={() => reload('')}
-			/>
+			<ModeSwitch {session} owner={isOwner(session)} withSelect onSwitched={() => reload('')} />
 			{#if session.loads.length > 0}
 				<div>
 					<Button
@@ -468,14 +465,14 @@
 						</h3>
 						<div class="flex flex-wrap items-center gap-2">
 							{#if cards.length > 0}
-								<SelectAll {selection} {cards} />
+								<SelectAll {selection} {cards} label={m.select_all_load({ number: load.number })} />
 								<Button
 									variant="outline"
 									class="h-11 px-3"
 									disabled={busy}
 									onclick={() => planAll(session, load)}
 								>
-									{m.discard_all()}
+									{m.discard_all_load({ number: load.number })}
 								</Button>
 							{/if}
 							{#if load.warnings.length > 0}
@@ -522,7 +519,7 @@
 			<h2 id="unsessioned" class="text-lg font-semibold">{m.check_unsessioned()}</h2>
 			<p class="text-sm text-muted-foreground">{m.check_unsessioned_hint()}</p>
 			{#if unsessionedCards.length > 0}
-				<SelectAll {selection} cards={unsessionedCards} />
+				<SelectAll {selection} cards={unsessionedCards} label={m.select_all()} />
 			{/if}
 			{#each looseGroups as group, index (group.fileId ?? `none-${index}`)}
 				<div

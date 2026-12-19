@@ -66,9 +66,15 @@ export class Selection {
 		this.#anchor = card.id;
 	}
 
-	// Forgets cards that are gone from freshly loaded data.
-	retain(ids: Set<string>) {
-		for (const id of [...this.#items.keys()]) if (!ids.has(id)) this.#items.delete(id);
+	// Against freshly loaded data: forgets cards that are gone and takes over what the data says
+	// now (a changed version must not cause a needless conflict).
+	sync(cards: Selectable[]) {
+		const now = new SvelteMap(cards.map((card) => [card.id, card.item]));
+		for (const id of [...this.#items.keys()]) {
+			const item = now.get(id);
+			if (item) this.#items.set(id, item);
+			else this.#items.delete(id);
+		}
 	}
 
 	clear() {

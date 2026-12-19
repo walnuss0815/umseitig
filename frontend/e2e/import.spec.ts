@@ -499,6 +499,12 @@ const singles = () => [
 	scan('back-1.png', 's4.png')
 ];
 
+// Names of the controls of one load.
+const ctl = (number: number) => ({
+	selectAll: m.select_all_load.replace('{number}', String(number)),
+	discardAll: m.discard_all_load.replace('{number}', String(number))
+});
+const scanOrderTitle = () => m.mode_switch_title.replace('{mode}', m.import_mode_scan_order);
 const checkbox = (scope: Locator | Page, file: string) =>
 	scope.getByLabel(m.select_file.replace('{file}', file), { exact: true });
 const bar = () => page.getByRole('region', { name: m.select_bar });
@@ -586,9 +592,9 @@ test('bulk: select all in a load and mark it as looks right', async () => {
 		body = route.request().postDataJSON() as typeof body;
 		await route.continue();
 	});
-	await session.getByLabel(m.select_all, { exact: true }).check();
+	await session.getByLabel(ctl(1).selectAll, { exact: true }).check();
 	await expect(selected(4)).toHaveCount(1);
-	await bar().getByRole('button', { name: m.check_looks_right }).click();
+	await bar().getByRole('button', { name: m.bulk_not_blank }).click();
 	await expect.poll(() => body?.action).toBe('looks_right');
 	const items = body!.items;
 	expect(items).toHaveLength(4);
@@ -760,7 +766,7 @@ test('session view: select photos, discard them and discard all', async () => {
 	await expect(page.getByTestId('photo-count')).toHaveText('2');
 	await expect(bar()).toHaveCount(0);
 
-	await page.getByRole('button', { name: m.discard_all, exact: true }).click();
+	await page.getByRole('button', { name: ctl(1).discardAll, exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: m.discard_all_title });
 	await expect(dialog.getByText(counts(m.discard_many_text, 2, 0))).toBeVisible();
 	await dialog.getByRole('button', { name: m.discard_all, exact: true }).click();
@@ -768,9 +774,9 @@ test('session view: select photos, discard them and discard all', async () => {
 	await expect(page.getByTestId('photo-count')).toHaveText('0');
 });
 
-const ghostPair = (n: number) => ({
+const ghostPair = (n: number, version = 3) => ({
 	photo_id: `00000000-0000-4000-8000-00000000020${n}`,
-	version: 3,
+	version,
 	front: {
 		id: `00000000-0000-4000-8000-00000000010${n}`,
 		file_name: `gone${n}.jpg`,
@@ -797,7 +803,7 @@ test('selected items that vanish on the next poll are dropped from the selection
 	await page.route(sessionUrl, async (route) => {
 		const response = await route.fetch();
 		const body = (await response.json()) as Record<string, unknown>;
-		withLoad(body, vanished ? [pair(1)] : [pair(1), pair(2)]);
+		withLoad(body, vanished ? [pair(1, 4)] : [pair(1), pair(2)]);
 		await route.fulfill({ response, json: body });
 	});
 	let body: { items: Record<string, unknown>[] } | null = null;
@@ -820,7 +826,8 @@ test('selected items that vanish on the next poll are dropped from the selection
 		.getByRole('dialog', { name: m.discard_selected_title })
 		.getByRole('button', { name: m.check_discard, exact: true })
 		.click();
-	await expect.poll(() => body?.items).toEqual([{ photo_id: pair(1).photo_id, version: 3 }]);
+	// the pair was changed meanwhile: the request carries the version from the last poll
+	await expect.poll(() => body?.items).toEqual([{ photo_id: pair(1).photo_id, version: 4 }]);
 
 	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed, {
@@ -885,8 +892,15 @@ test('session view: a stale poll is ignored and drops wait for a running action'
 	shown = [ghostPair(1)];
 	finish();
 	await expect(pairs).toHaveCount(1);
+	const stale = page.waitForResponse(
+		(r) => r.request().method() === 'GET' && /\/api\/v1\/sessions\/[0-9a-f-]+$/.test(r.url())
+	);
 	release();
-	await page.waitForTimeout(500);
+	await (await stale).finished();
+	// two frames: the page has read the old answer by then
+	await page.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+	);
 	await expect(pairs).toHaveCount(1);
 
 	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
@@ -997,14 +1011,14 @@ test('bulk: more than 1000 selected images show a note and send nothing', async 
 	await page.getByLabel(m.select_all, { exact: true }).check();
 	await expect(selected(1001)).toHaveCount(1);
 	await expect(bar().getByText(m.select_too_many)).toBeVisible();
-	for (const name of [m.check_discard, m.check_no_back, m.check_looks_right]) {
+	for (const name of [m.check_discard, m.check_no_back, m.bulk_not_blank]) {
 		await expect(bar().getByRole('button', { name, exact: true })).toBeDisabled();
 	}
 	await expect(bar().getByRole('button', { name: m.select_clear })).toBeEnabled();
 	await checkbox(page, 'many0.jpg').uncheck();
 	await expect(selected(1000)).toHaveCount(1);
 	await expect(bar().getByText(m.select_too_many)).toHaveCount(0);
-	await expect(bar().getByRole('button', { name: m.check_looks_right })).toBeEnabled();
+	await expect(bar().getByRole('button', { name: m.bulk_not_blank })).toBeEnabled();
 	expect(sent).toBe(0);
 	await page.unroute('**/api/v1/import/check');
 	await page.unroute('**/api/v1/pairs/bulk');
@@ -1048,10 +1062,34 @@ test('dropping a file on a pair works in the import check', async () => {
 	await expect(session).toHaveCount(0);
 });
 
+test('the selection action says when there is nothing to clear', async () => {
+	await upload(page, 'Odd only', m.import_mode_two_page, [
+		scan('back-0.jpg', 'o1.jpg'),
+		scan('back-1.png', 'o2.png'),
+		scan('back-2.tif', 'o3.tif')
+	]);
+	await page.goto('/import/check');
+	const session = page.getByRole('region', { name: 'Odd only', exact: true });
+	await expect(session.getByText(m.warning_odd_pages)).toBeVisible();
+	// the bar action only clears blank / photo flags, odd pages are not its business
+	await session.getByLabel(ctl(1).selectAll, { exact: true }).check();
+	await bar().getByRole('button', { name: m.bulk_not_blank }).click();
+	await expect(page.getByText(m.bulk_nothing)).toBeVisible();
+	await expect(bar()).toHaveCount(0);
+	await expect(session.getByText(m.warning_odd_pages)).toBeVisible();
+
+	await session.getByRole('button', { name: m.discard_all_session, exact: true }).click();
+	await page
+		.getByRole('dialog', { name: m.discard_all_title })
+		.getByRole('button', { name: m.discard_all, exact: true })
+		.click();
+	await expect(session).toHaveCount(0);
+});
+
 test('a wrong pairing mode shows a hint and is switched in the import check', async () => {
 	await upload(page, 'Wrong mode', m.import_mode_two_page, singles());
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_checking);
-	await expect(page.getByText(m.mode_hint)).toBeVisible();
+	await expect(page.getByText(m.mode_hint, { exact: true })).toBeVisible();
 	const sessionUrl = page.url();
 
 	await page.goto('/import/check');
@@ -1068,7 +1106,7 @@ test('a wrong pairing mode shows a hint and is switched in the import check', as
 	await session.getByLabel(m.import_mode, { exact: true }).click();
 	await page.getByRole('option', { name: m.import_mode_scan_order, exact: true }).click();
 	await session.getByRole('button', { name: m.mode_switch, exact: true }).click();
-	const dialog = page.getByRole('dialog', { name: m.mode_switch_title });
+	const dialog = page.getByRole('dialog', { name: scanOrderTitle() });
 	await expect(dialog.getByText(m.mode_switch_reset)).toBeVisible();
 	await dialog.getByRole('button', { name: m.mode_switch, exact: true }).click();
 	await expect(session).toHaveCount(0);
@@ -1076,7 +1114,7 @@ test('a wrong pairing mode shows a hint and is switched in the import check', as
 	await page.goto(sessionUrl);
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed);
 	await expect(page.getByTestId('photo-count')).toHaveText('2');
-	await expect(page.getByText(m.mode_hint)).toHaveCount(0);
+	await expect(page.getByText(m.mode_hint, { exact: true })).toHaveCount(0);
 });
 
 test('the hint switches the mode from the session view', async () => {
@@ -1084,11 +1122,11 @@ test('the hint switches the mode from the session view', async () => {
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_checking);
 	await page.getByRole('button', { name: m.mode_use_scan_order, exact: true }).click();
 	await page
-		.getByRole('dialog', { name: m.mode_switch_title })
+		.getByRole('dialog', { name: scanOrderTitle() })
 		.getByRole('button', { name: m.mode_switch, exact: true })
 		.click();
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed);
-	await expect(page.getByText(m.mode_hint)).toHaveCount(0);
+	await expect(page.getByText(m.mode_hint, { exact: true })).toHaveCount(0);
 });
 
 test('the hint asks to stop first while listening', async () => {
@@ -1103,12 +1141,63 @@ test('the hint asks to stop first while listening', async () => {
 	await page.getByRole('button', { name: m.import_start }).click();
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_active);
 	await expect(page.getByText(m.mode_hint_wait)).toBeVisible();
+	// polled hints are announced through the status line
+	await expect(page.getByRole('status').filter({ hasText: m.mode_hint })).toHaveCount(1);
 	await expect(page.getByRole('button', { name: m.mode_use_scan_order })).toHaveCount(0);
 	await page.unroute(/\/api\/v1\/sessions\/[0-9a-f-]+$/);
 	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed, {
 		timeout: 20_000
 	});
+});
+
+test('editors who cannot switch the mode are told who can', async ({ browser }, testInfo) => {
+	const { baseURL, locale } = testInfo.project.use;
+	await page.request.post('/api/v1/users', {
+		headers: { 'X-Umseitig': '1' },
+		data: {
+			username: 'editor9',
+			display_name: 'Editor',
+			role: 'editor',
+			language: testInfo.project.name,
+			password: PASSWORD
+		}
+	});
+	const context = await browser.newContext({ baseURL, locale });
+	const editor = await context.newPage();
+	const id = '00000000-0000-4000-8000-0000000003ff';
+	await editor.route(new RegExp(`/api/v1/sessions/${id}$`), (route) =>
+		route.fulfill({
+			json: {
+				id,
+				kind: 'folder',
+				state: 'checking',
+				pairing_mode: 'two_page',
+				expects_envelope: false,
+				album: { id, name: 'Not mine' },
+				owner: { id: '00000000-0000-4000-8000-0000000003fe', display_name: 'Someone' },
+				started_at: new Date().toISOString(),
+				stopped_at: null,
+				last_file_at: null,
+				pending_files: 0,
+				failed_files: [],
+				envelope: [],
+				loads: [],
+				folder_error: null,
+				mode_hint: 'single_page_files'
+			}
+		})
+	);
+	await editor.goto('/login');
+	await editor.getByLabel(m.field_username, { exact: true }).fill('editor9');
+	await editor.getByLabel(m.field_password, { exact: true }).fill(PASSWORD);
+	await editor.getByRole('button', { name: m.login_submit }).click();
+	await expect(editor.getByText(m.photos_empty)).toBeVisible();
+	await editor.goto(`/import/sessions/${id}`);
+	await expect(editor.getByText(m.mode_hint, { exact: true })).toBeVisible();
+	await expect(editor.getByText(m.mode_hint_owner)).toBeVisible();
+	await expect(editor.getByRole('button', { name: m.mode_use_scan_order })).toHaveCount(0);
+	await context.close();
 });
 
 test('the start form and the upload page remember the last mode', async () => {

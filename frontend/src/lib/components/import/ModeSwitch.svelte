@@ -12,12 +12,12 @@
 	// The hint about a scanner that writes one file per side, and in the import check the switch itself.
 	let {
 		session,
-		canSwitch,
+		owner,
 		withSelect = false,
 		onSwitched
 	}: {
 		session: SessionOut;
-		canSwitch: boolean;
+		owner: boolean; // the owner or an admin
 		withSelect?: boolean;
 		onSwitched: () => void | Promise<void>;
 	} = $props();
@@ -33,6 +33,7 @@
 	let busy = $state(false);
 
 	const chosen = $derived(choice ?? session.pairing_mode);
+	const canSwitch = $derived(owner && session.state === 'checking');
 	const waiting = $derived(session.state === 'active' || session.state === 'stopping');
 
 	async function switchTo(mode: PairingMode) {
@@ -60,6 +61,7 @@
 		<p class="min-w-0 flex-1">
 			<span>{m.mode_hint()}</span>
 			{#if waiting}<span>{m.mode_hint_wait()}</span>{/if}
+			{#if !owner}<span>{m.mode_hint_owner()}</span>{/if}
 		</p>
 		{#if canSwitch}
 			<Button class="h-11 px-3" disabled={busy} onclick={() => (target = 'scan_order')}>
@@ -91,7 +93,7 @@
 
 <ConfirmDialog
 	open={target !== null}
-	title={m.mode_switch_title()}
+	title={m.mode_switch_title({ mode: modes.find((mode) => mode.value === target)?.label ?? '' })}
 	description="{m.mode_switch_text()} {m.mode_switch_reset()}"
 	confirm={m.mode_switch()}
 	onconfirm={() => target && switchTo(target)}

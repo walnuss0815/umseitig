@@ -168,7 +168,7 @@
 	"mode_hint_wait": "Beende zuerst die Sitzung und wechsle dann in der Importprüfung.",
 	"mode_use_scan_order": "Scan-Reihenfolge verwenden",
 	"mode_switch": "Wechseln und neu zuordnen",
-	"mode_switch_title": "Zuordnung wechseln?",
+	"mode_switch_title": "Zu „{mode}“ wechseln?",
 	"mode_switch_text": "Alle Bilder dieser Sitzung werden neu zugeordnet. Verworfene Bilder bleiben verworfen.",
 	"mode_switch_reset": "Manuelle Korrekturen in dieser Sitzung werden zurückgesetzt.",
 	"mode_switched": "Zuordnung gewechselt.",
@@ -189,5 +189,10 @@
 	"warning_files": "{warning} Dateien: {files}",
 	"warning_more": "+{count}",
 	"drop_busy": "Warte, bis die aktuelle Aktion fertig ist, und lege die Datei dann erneut ab.",
-	"select_too_many": "Es können höchstens 1000 Bilder auf einmal geändert werden. Wähle einige ab."
+	"select_too_many": "Es können höchstens 1000 Bilder auf einmal geändert werden. Wähle einige ab.",
+	"bulk_not_blank": "Nicht leer / kein Foto",
+	"bulk_nothing": "In der Auswahl gibt es nichts zu ändern. Für andere Warnungen nutze „Sieht richtig aus“ am Stapel.",
+	"select_all_load": "Alle in Stapel {number} auswählen",
+	"discard_all_load": "Alle in Stapel {number} verwerfen",
+	"mode_hint_owner": "Nur wer die Sitzung gestartet hat oder ein Admin kann die Zuordnung wechseln."
 }

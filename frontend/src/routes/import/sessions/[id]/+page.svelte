@@ -51,7 +51,6 @@
 
 	const isOwner = $derived(data.user?.role === 'admin' || data.user?.id === session?.owner.id);
 	const canStop = $derived(session?.state === 'active' && isOwner);
-	const canSwitch = $derived(session?.state === 'checking' && isOwner);
 	// Only closed loads can be changed.
 	const allClosed = $derived(
 		session !== null && session.loads.length > 0 && session.loads.every((load) => load.closed)
@@ -59,13 +58,19 @@
 	const photoCount = $derived(
 		session?.loads.reduce((sum, load) => sum + load.pairs.length, 0) ?? 0
 	);
+	// The hint is part of the status line so that a hint found by a poll is announced.
 	const statusText = $derived(
 		session
-			? m.session_status({
-					count: photoCount,
-					state: sessionStateText(session.state),
-					pending: session.pending_files
-				})
+			? [
+					m.session_status({
+						count: photoCount,
+						state: sessionStateText(session.state),
+						pending: session.pending_files
+					}),
+					session.mode_hint && session.state !== 'closed' ? m.mode_hint() : ''
+				]
+					.join(' ')
+					.trim()
 			: ''
 	);
 	const waitingCount = $derived(
@@ -90,14 +95,7 @@
 		if (ticket < applied) return false;
 		applied = ticket;
 		session = next;
-		selection.retain(
-			new Set(
-				next.loads
-					.filter((load) => load.closed)
-					.flatMap(loadCards)
-					.map((card) => card.id)
-			)
-		);
+		selection.sync(next.loads.filter((load) => load.closed).flatMap(loadCards));
 		error = '';
 		const activity = next.last_file_at ?? next.started_at;
 		if (activity !== askedFor) askedFor = null;
@@ -229,7 +227,11 @@
 		const items = selection.items;
 		return act(selection.first, async () => {
 			const result = await api.POST('/pairs/bulk', { body: { action, items } });
-			if (result.data) toast.success(m.bulk_done({ count: result.data.changed }));
+			if (result.data) {
+				const { changed } = result.data;
+				if (action === 'looks_right' && changed === 0) toast.info(m.bulk_nothing());
+				else toast.success(m.bulk_done({ count: changed }));
+			}
 			return result;
 		});
 	}
@@ -367,7 +369,7 @@
 			<p class="text-sm text-muted-foreground">{m.session_listening_hint()}</p>
 		{/if}
 
-		<ModeSwitch {session} {canSwitch} onSwitched={reload} />
+		<ModeSwitch {session} owner={isOwner} onSwitched={reload} />
 
 		{#if session.envelope.length > 0}
 			<section class="grid gap-2" aria-labelledby="envelope-title">
@@ -413,14 +415,14 @@
 					</h2>
 					{#if load.closed && cards.length > 0}
 						<div class="flex flex-wrap items-center gap-2">
-							<SelectAll {selection} {cards} />
+							<SelectAll {selection} {cards} label={m.select_all_load({ number: load.number })} />
 							<Button
 								variant="outline"
 								class="h-11 px-3"
 								disabled={busy}
 								onclick={() => planAll(load)}
 							>
-								{m.discard_all()}
+								{m.discard_all_load({ number: load.number })}
 							</Button>
 						</div>
 					{/if}

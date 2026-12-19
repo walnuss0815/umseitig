@@ -68,7 +68,7 @@
 			disabled={busy || tooMany}
 			onclick={() => onaction('looks_right')}
 		>
-			{m.check_looks_right()}
+			{m.bulk_not_blank()}
 		</Button>
 		<Button variant="ghost" class="h-11 px-3" disabled={busy} onclick={onclear}>
 			{m.select_clear()}
