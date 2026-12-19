@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { setMode, userPrefersMode } from 'mode-watcher';
 	import CircleUserIcon from '@lucide/svelte/icons/circle-user';
+	import FolderIcon from '@lucide/svelte/icons/folder';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import MonitorIcon from '@lucide/svelte/icons/monitor';
@@ -11,6 +12,7 @@
 	import ScanIcon from '@lucide/svelte/icons/scan-line';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import SunIcon from '@lucide/svelte/icons/sun';
+	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import { api, type UserOut } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -18,10 +20,17 @@
 
 	let { user, children }: { user: UserOut; children: Snippet } = $props();
 
+	const editor = $derived(user.role === 'admin' || user.role === 'editor');
+	// shortcut: the album and trash pages come with their own tasks and are not in the typed route
+	// list yet, so the casts only silence that; drop them once the routes exist.
 	const nav = $derived([
 		{ href: resolve('/'), label: () => m.nav_photos(), icon: ImageIcon },
-		...(user.role === 'admin' || user.role === 'editor'
-			? [{ href: resolve('/import'), label: () => m.nav_import(), icon: ScanIcon }]
+		{ href: resolve('/albums' as '/'), label: () => m.nav_albums(), icon: FolderIcon },
+		...(editor
+			? [
+					{ href: resolve('/import'), label: () => m.nav_import(), icon: ScanIcon },
+					{ href: resolve('/trash' as '/'), label: () => m.nav_trash(), icon: TrashIcon }
+				]
 			: []),
 		{ href: resolve('/settings'), label: () => m.nav_settings(), icon: SettingsIcon }
 	]);
@@ -33,7 +42,9 @@
 
 	function isActive(href: string) {
 		const path = page.url.pathname;
-		return href === resolve('/') ? path === href : path.startsWith(href);
+		// the photo pages belong to Photos
+		if (href === resolve('/')) return path === href || path.startsWith('/photos');
+		return path.startsWith(href);
 	}
 
 	async function logout() {
@@ -117,7 +128,7 @@
 			<a
 				href={item.href}
 				aria-current={isActive(item.href) ? 'page' : undefined}
-				class="flex flex-1 flex-col items-center gap-1 py-2 text-xs font-medium hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
+				class="flex min-w-0 flex-1 flex-col items-center gap-1 px-1 py-2 text-xs font-medium hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
 			>
 				<item.icon class="size-5" aria-hidden="true" />
 				{item.label()}

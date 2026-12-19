@@ -80,13 +80,13 @@ test.beforeAll(async ({ browser }, testInfo) => {
 	page = await context.newPage();
 	await page.goto('/');
 	const username = page.getByLabel(m.field_username, { exact: true });
-	await expect(username.or(page.getByText(m.photos_empty))).toBeVisible();
+	await expect(username.or(page.getByRole('heading', { name: m.photos_title }))).toBeVisible();
 	if (await username.isVisible()) {
 		await username.fill('admin');
 		await page.getByLabel(m.field_password, { exact: true }).fill(PASSWORD);
 		await page.getByRole('button', { name: m.login_submit }).click();
 	}
-	await expect(page.getByText(m.photos_empty)).toBeVisible();
+	await expect(page.getByRole('heading', { name: m.photos_title })).toBeVisible();
 });
 
 test.afterAll(async () => {
@@ -1204,7 +1204,7 @@ test('editors who cannot switch the mode are told who can', async ({ browser }, 
 	await editor.getByLabel(m.field_username, { exact: true }).fill('editor9');
 	await editor.getByLabel(m.field_password, { exact: true }).fill(PASSWORD);
 	await editor.getByRole('button', { name: m.login_submit }).click();
-	await expect(editor.getByText(m.photos_empty)).toBeVisible();
+	await expect(editor.getByRole('heading', { name: m.photos_title })).toBeVisible();
 	await editor.goto(`/import/sessions/${id}`);
 	await expect(editor.getByText(m.mode_hint, { exact: true })).toBeVisible();
 	await expect(editor.getByText(m.mode_hint_owner)).toBeVisible();
@@ -1253,7 +1253,7 @@ test('viewers have no import entry', async ({ browser }, testInfo) => {
 	await viewer.getByLabel(m.field_username, { exact: true }).fill('viewer1');
 	await viewer.getByLabel(m.field_password, { exact: true }).fill(PASSWORD);
 	await viewer.getByRole('button', { name: m.login_submit }).click();
-	await expect(viewer.getByText(m.photos_empty)).toBeVisible();
+	await expect(viewer.getByRole('heading', { name: m.photos_title })).toBeVisible();
 	await expect(viewer.getByRole('link', { name: m.nav_import })).toHaveCount(0);
 	await viewer.goto('/import');
 	await expect(viewer).toHaveURL(/\/$/);

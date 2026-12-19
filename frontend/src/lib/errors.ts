@@ -14,7 +14,8 @@ export function errorText(error: unknown, response: Response): string {
 	if (response.status === 422 && Array.isArray(detail) && detail.some(isPasswordError)) {
 		return m.error_password_short();
 	}
-	const code = response.status === 422 ? 'validation' : detail;
+	// a 422 with a code (a rejected date) is not a field validation list
+	const code = response.status === 422 && Array.isArray(detail) ? 'validation' : detail;
 	const messages = m as unknown as Record<string, Message | undefined>;
 	const message = (typeof code === 'string' && messages[`error_${code}`]) || m.error_unknown;
 	return message({ seconds: response.headers.get('Retry-After') ?? '' });

@@ -59,7 +59,7 @@ test('setup creates the first admin', async () => {
 	await page.getByRole('button', { name: m.setup_submit }).click();
 
 	await expect(page).toHaveURL(/\/$/);
-	await expect(page.getByText(m.photos_empty)).toBeVisible();
+	await expect(page.getByRole('heading', { name: m.photos_title })).toBeVisible();
 });
 
 test('logout and login', async () => {
@@ -72,7 +72,7 @@ test('logout and login', async () => {
 
 	await login(page, 'admin', PASSWORD);
 	await expect(page).toHaveURL(/\/$/);
-	await expect(page.getByText(m.photos_empty)).toBeVisible();
+	await expect(page.getByRole('heading', { name: m.photos_title })).toBeVisible();
 });
 
 test('admin creates an editor', async ({ browser }, testInfo) => {
@@ -112,7 +112,7 @@ test('admin creates an editor', async ({ browser }, testInfo) => {
 	await editor.goto('/');
 	await expect(editor).toHaveURL(/\/login/);
 	await login(editor, 'editor1', PASSWORD);
-	await expect(editor.getByText(m.photos_empty)).toBeVisible();
+	await expect(editor.getByRole('heading', { name: m.photos_title })).toBeVisible();
 	await editor.getByRole('link', { name: m.nav_settings }).click();
 	await expect(editor.getByRole('heading', { name: m.settings_title })).toBeVisible();
 	await expect(editor.getByRole('link', { name: m.nav_users })).toHaveCount(0);
