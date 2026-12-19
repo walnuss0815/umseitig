@@ -30,7 +30,7 @@ from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 76  # the three duplicate pair routes are in test_duplicates.py
+ROUTE_COUNT = 81  # the three duplicate pair routes are in test_duplicates.py
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
 BATCH_ID = uuid.UUID(int=3)
@@ -76,6 +76,8 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api/v1/photos/{photo}", None, "viewer"),
     ("GET", "/api/v1/photos/{photo}/download", None, "viewer"),
     ("GET", "/api/v1/photos/{photo}/export", None, "viewer"),
+    ("GET", "/api/v1/settings/auth", None, "admin"),
+    ("PUT", "/api/v1/settings/auth", {"local_login": True}, "admin"),
     ("POST", "/api/v1/export/template/preview", {"template": "{caption}"}, "admin"),
     ("PATCH", "/api/v1/photos/{photo}", {"version": 1, "caption": "c"}, "editor"),
     ("GET", "/api/v1/photos/{photo}/history", None, "editor"),
@@ -140,6 +142,9 @@ def test_every_route_declares_access(settings: Settings) -> None:
 def test_public_routes(client: TestClient) -> None:
     assert client.get("/health/live").status_code == 200
     assert client.get("/api/v1/setup").status_code == 200
+    assert client.get("/api/v1/auth/config").status_code == 200
+    assert client.get("/api/v1/auth/oidc/start", follow_redirects=False).status_code == 404
+    assert client.get("/api/v1/auth/oidc/callback", follow_redirects=False).status_code == 404
 
 
 @pytest.mark.parametrize("actor", ["anonymous", *ROLES])

@@ -3,8 +3,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from umseitig import health
+from umseitig.auth import oidc_routes
 from umseitig.auth import routes as auth_routes
 from umseitig.auth.csrf import CSRFMiddleware
+from umseitig.auth.oidc import OidcClient
 from umseitig.auth.ratelimit import LoginLimiter
 from umseitig.config import Settings
 from umseitig.db import make_engine
@@ -34,12 +36,14 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.settings = settings
     app.state.engine = make_engine(settings.database_url)
     app.state.login_limiter = LoginLimiter()
+    app.state.oidc = OidcClient(settings) if settings.oidc_enabled else None
     app.add_exception_handler(photos.Refusal, photos.refusal_response)
     app.add_exception_handler(RequestValidationError, validation_response)
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(UploadGuard)
     app.include_router(health.router)
     app.include_router(auth_routes.router)
+    app.include_router(oidc_routes.router)
     app.include_router(user_routes.router)
     app.include_router(import_routes.router)
     app.include_router(check_routes.router)

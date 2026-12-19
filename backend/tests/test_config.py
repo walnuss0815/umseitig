@@ -120,3 +120,65 @@ def test_exiftool_path(monkeypatch: pytest.MonkeyPatch) -> None:
     assert make().exiftool == "exiftool"
     monkeypatch.setenv("UMSEITIG_EXIFTOOL", "/opt/exiftool")
     assert make().exiftool == "/opt/exiftool"
+
+
+def test_oidc_is_off_by_default() -> None:
+    s = make()
+    assert not s.oidc_enabled
+    assert s.oidc_warning() is None
+    assert s.oidc_scopes == "openid profile email groups"
+    assert s.oidc_groups_claim == "groups"
+    assert s.oidc_viewer_groups == []
+
+
+@pytest.mark.parametrize(
+    ("issuer", "client", "base", "enabled"),
+    [
+        ("https://idp.test", "id", "https://app.test", True),
+        ("https://idp.test", "id", None, False),
+        ("https://idp.test", "", "https://app.test", False),
+        ("", "id", "https://app.test", False),
+    ],
+)
+def test_oidc_needs_issuer_client_id_and_base_url(
+    issuer: str, client: str, base: str | None, enabled: bool
+) -> None:
+    s = make(oidc_issuer=issuer, oidc_client_id=client, base_url=base)
+    assert s.oidc_enabled is enabled
+    assert (s.oidc_warning() is None) is enabled or not (issuer or client)
+
+
+def test_oidc_redirect_uri() -> None:
+    s = make(base_url="https://app.test/")
+    assert s.oidc_redirect_uri == "https://app.test/api/v1/auth/oidc/callback"
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    ["http://idp.test", "idp.test", "ftp://idp.test", "https://", "http://127.0.0.1.evil.test"],
+)
+def test_oidc_issuer_must_be_https(issuer: str) -> None:
+    with pytest.raises(ValidationError):
+        make(oidc_issuer=issuer)
+
+
+@pytest.mark.parametrize(
+    "issuer", ["http://localhost:5556/dex", "http://127.0.0.1:5556", "http://[::1]:1"]
+)
+def test_oidc_issuer_may_be_http_on_loopback(issuer: str) -> None:
+    assert make(oidc_issuer=issuer).oidc_issuer == issuer
+
+
+def test_oidc_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    secret_file = tmp_path / "client-secret"
+    secret_file.write_text("from-file\n")
+    monkeypatch.setenv("UMSEITIG_SECRET_KEY", KEY)
+    monkeypatch.setenv("UMSEITIG_OIDC_CLIENT_SECRET_FILE", str(secret_file))
+    monkeypatch.setenv("UMSEITIG_OIDC_ADMIN_GROUPS", "admins, ops ,")
+    monkeypatch.setenv("UMSEITIG_OIDC_EDITOR_GROUPS", "editors")
+    monkeypatch.setenv("UMSEITIG_OIDC_BUTTON_LABEL", "Sign in with Dex")
+    s = Settings()
+    assert s.oidc_client_secret.get_secret_value() == "from-file"
+    assert (s.oidc_admin_groups, s.oidc_editor_groups) == (["admins", "ops"], ["editors"])
+    assert s.oidc_button_label == "Sign in with Dex"
+    assert "from-file" not in repr(s)

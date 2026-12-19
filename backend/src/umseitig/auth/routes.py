@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from umseitig.auth.deps import Role, public, require_role
+from umseitig.auth.local_login import require_local_login
 from umseitig.auth.passwords import (
     DUMMY_HASH,
     PASSWORD_MIN,
@@ -45,7 +46,9 @@ def setup_needed(db: DbSession) -> dict[str, bool]:
     return {"needed": not users_exist(db)}
 
 
-@router.post("/setup", status_code=201, dependencies=[Depends(public)])
+@router.post(
+    "/setup", status_code=201, dependencies=[Depends(public), Depends(require_local_login)]
+)
 def setup(body: SetupIn, request: Request, response: Response, db: DbSession) -> UserOut:
     user = create_first_admin(db, body.username, body.display_name, body.password, body.language)
     if user is None:
@@ -54,7 +57,7 @@ def setup(body: SetupIn, request: Request, response: Response, db: DbSession) ->
     return UserOut.from_user(user)
 
 
-@router.post("/auth/login", dependencies=[Depends(public)])
+@router.post("/auth/login", dependencies=[Depends(public), Depends(require_local_login)])
 def login(body: LoginIn, request: Request, response: Response, db: DbSession) -> UserOut:
     limiter = request.app.state.login_limiter
     username = normalise_username(body.username)

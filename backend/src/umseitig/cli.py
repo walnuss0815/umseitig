@@ -5,6 +5,7 @@ import sys
 
 from sqlalchemy.orm import Session
 
+from umseitig.auth.local_login import set_local_login
 from umseitig.auth.passwords import PASSWORD_MIN, normalise_username, valid_username
 from umseitig.auth.setup import create_first_admin
 from umseitig.config import get_settings
@@ -48,6 +49,18 @@ def create_admin(username: str, display_name: str, language: str) -> int:
     return 0
 
 
+def enable_local_login() -> int:
+    engine = make_engine(get_settings().database_url)
+    try:
+        with Session(engine) as db:
+            set_local_login(db, True, None)
+            db.commit()
+    finally:
+        engine.dispose()
+    print("Local login is enabled.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="umseitig")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -61,12 +74,16 @@ def main(argv: list[str] | None = None) -> int:
     admin.add_argument("--username", required=True)
     admin.add_argument("--display-name", required=True)
     admin.add_argument("--language", choices=["de", "en"], default="en")
+    admin_tools = sub.add_parser("admin").add_subparsers(dest="admin_command", required=True)
+    admin_tools.add_parser("enable-local-login")
     args = parser.parse_args(argv)
     if args.command == "migrate":
         migrate(get_settings().database_url)
         return 0
     if args.command == "create-admin":
         return create_admin(args.username, args.display_name, args.language)
+    if args.command == "admin":
+        return enable_local_login()
     if args.command == "worker":
         run_worker(get_settings(), watch_folders=True)
         return 0

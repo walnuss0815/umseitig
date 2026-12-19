@@ -4,11 +4,14 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
+from tests.oidchelpers import BASE_URL, CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
 from tests.photos.generate import generate
 from umseitig.app import create_app
+from umseitig.auth.oidc import OidcClient
 from umseitig.auth.passwords import hash_password
 from umseitig.config import Settings
 from umseitig.db import make_engine, migrate
@@ -100,3 +103,33 @@ def login_as(client: TestClient, make_user: Callable[..., User]) -> Callable[[st
         return client
 
     return login
+
+
+@pytest.fixture
+def provider() -> FakeProvider:
+    return FakeProvider()
+
+
+@pytest.fixture
+def oidc_settings(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={
+            "base_url": BASE_URL,
+            "oidc_issuer": ISSUER,
+            "oidc_client_id": CLIENT_ID,
+            "oidc_client_secret": SecretStr(CLIENT_SECRET),
+            "oidc_admin_groups": ["admins"],
+            "oidc_editor_groups": ["editors"],
+            "oidc_viewer_groups": ["viewers"],
+        }
+    )
+
+
+@pytest.fixture
+def oidc_client(
+    oidc_settings: Settings, engine: Engine, provider: FakeProvider
+) -> Iterator[TestClient]:
+    app = create_app(oidc_settings)
+    app.state.oidc = OidcClient(oidc_settings, transport=provider.transport)
+    yield TestClient(app, base_url="https://testserver", headers={"X-Umseitig": "1"})
+    app.state.engine.dispose()

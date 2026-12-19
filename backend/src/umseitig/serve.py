@@ -71,6 +71,8 @@ def serve(
     migrate(settings.database_url)
     if warning := settings.plain_http_warning():
         log.warning(warning)
+    if warning := settings.oidc_warning():
+        log.warning(warning)
     # Uvicorn re-raises the signal it handled once it has shut down; the default SIGTERM action
     # would kill us before the worker is stopped, so turn it into a normal exit.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

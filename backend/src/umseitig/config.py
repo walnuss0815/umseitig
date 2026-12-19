@@ -52,6 +52,15 @@ class Settings(BaseSettings):
     exiftool: str = "exiftool"
     trusted_proxies: Annotated[list[str], NoDecode] = []
     static_dir: Path | None = None
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr = SecretStr("")
+    oidc_scopes: str = "openid profile email groups"
+    oidc_groups_claim: str = "groups"
+    oidc_admin_groups: Annotated[list[str], NoDecode] = []
+    oidc_editor_groups: Annotated[list[str], NoDecode] = []
+    oidc_viewer_groups: Annotated[list[str], NoDecode] = []
+    oidc_button_label: str = "Sign in with SSO"
 
     @classmethod
     def settings_customise_sources(
@@ -64,9 +73,15 @@ class Settings(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         return (init_settings, FileSecretsSource(settings_cls), env_settings)
 
-    @field_validator("trusted_proxies", mode="before")
+    @field_validator(
+        "trusted_proxies",
+        "oidc_admin_groups",
+        "oidc_editor_groups",
+        "oidc_viewer_groups",
+        mode="before",
+    )
     @classmethod
-    def _split_proxies(cls, value: object) -> object:
+    def _split_list(cls, value: object) -> object:
         if isinstance(value, str):
             return [p.strip() for p in value.split(",") if p.strip()]
         return value
@@ -77,9 +92,36 @@ class Settings(BaseSettings):
             self.database_url = f"sqlite:///{self.data_dir}/umseitig.db"
         return self
 
+    @model_validator(mode="after")
+    def _check_oidc_issuer(self) -> Settings:
+        if self.oidc_issuer:
+            url = urlparse(self.oidc_issuer)
+            loopback = url.scheme == "http" and url.hostname in LOCAL_HOSTS
+            if (url.scheme != "https" and not loopback) or not url.hostname:
+                raise ValueError(
+                    "UMSEITIG_OIDC_ISSUER must be an https URL (http only for localhost)"
+                )
+        return self
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return bool(self.oidc_issuer and self.oidc_client_id and self.base_url)
+
+    @property
+    def oidc_redirect_uri(self) -> str:
+        return f"{(self.base_url or '').rstrip('/')}/api/v1/auth/oidc/callback"
+
     @property
     def secure_cookies(self) -> bool:
         return not (self.base_url or "").lower().startswith("http://")
+
+    def oidc_warning(self) -> str | None:
+        if self.oidc_enabled or not (self.oidc_issuer or self.oidc_client_id):
+            return None
+        return (
+            "OIDC is not enabled: it needs UMSEITIG_OIDC_ISSUER, UMSEITIG_OIDC_CLIENT_ID and "
+            "UMSEITIG_BASE_URL together."
+        )
 
     def plain_http_warning(self) -> str | None:
         if self.secure_cookies:

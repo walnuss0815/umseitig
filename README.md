@@ -67,6 +67,20 @@ Admins add an Immich target in Settings, Export targets (server address and an A
 
 The container image contains ExifTool, which writes the metadata of exported photos. It is the unmodified Debian package `libimage-exiftool-perl`, licensed under the Artistic License or the GPL (see `/usr/share/doc/libimage-exiftool-perl/copyright` in the image). Umseitig runs it as a separate program and does not link to it.
 
+## Operations
+
+### Single sign-on (OIDC)
+
+Umseitig can sign users in through any OpenID Connect provider (authorization code flow with PKCE). Set `UMSEITIG_BASE_URL`, `UMSEITIG_OIDC_ISSUER`, `UMSEITIG_OIDC_CLIENT_ID` and `UMSEITIG_OIDC_CLIENT_SECRET` (or `UMSEITIG_OIDC_CLIENT_SECRET_FILE`) as described in `.env.example`, and register `<UMSEITIG_BASE_URL>/api/v1/auth/oidc/callback` as the redirect URI. The issuer must use https; plain http is accepted only for localhost.
+
+- Roles come from the groups claim (default `groups`, which the default scopes ask for): `UMSEITIG_OIDC_ADMIN_GROUPS` beats `UMSEITIG_OIDC_EDITOR_GROUPS` beats `UMSEITIG_OIDC_VIEWER_GROUPS`. The role is recomputed at every sign-in. Without viewer groups everyone who signs in is a viewer; with them, a user in none of the groups is refused. If the ID token has no groups, the provider's userinfo endpoint is asked.
+- A user is identified by the provider and its subject, never by name or email: an OIDC user is not linked to a local password user, and gets a username derived from `preferred_username` or the email (with a short suffix if it is taken).
+- On an empty database the first sign-in must be an admin; it creates the first user, so the setup page is not needed.
+- The last active admin keeps the admin role even if their groups no longer grant it (a warning is logged), so a provider change cannot lock everyone out.
+- Sign-in with OIDC ends with the normal Umseitig session; signing out only ends that session, not the one at the provider.
+
+To allow only OIDC, an admin who signed in through OIDC switches off local login (`PUT /api/v1/settings/auth` with `{"local_login": false}`). It is refused for a password session, and while it is off the server refuses password login, setup, and creating users or resetting passwords; existing sessions stay. The switch has no effect while OIDC is not configured. If the provider is unreachable or misconfigured, run `umseitig admin enable-local-login` (for example `docker compose exec umseitig umseitig admin enable-local-login`) to allow password login again for the users that have a password.
+
 ## Development
 
 To keep photos out of commits, install the guard as a pre-commit hook (needs `file`): `ln -s ../../scripts/check-no-photos.sh .git/hooks/pre-commit`.

@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from umseitig.auth.deps import Role, require_role
+from umseitig.auth.local_login import require_local_login
 from umseitig.auth.passwords import (
     PASSWORD_MIN,
     USERNAME_RE,
@@ -106,7 +107,7 @@ def list_users(db: DbSession) -> list[UserOut]:
     return [UserOut.from_user(u) for u in db.scalars(select(User).order_by(User.username))]
 
 
-@router.post("", status_code=201, dependencies=[Admin])
+@router.post("", status_code=201, dependencies=[Admin, Depends(require_local_login)])
 def create_user(body: UserIn, db: DbSession) -> UserOut:
     taken = HTTPException(status_code=409, detail="username_taken")
     if db.scalars(select(User.id).where(User.username == body.username)).first() is not None:
@@ -163,8 +164,12 @@ def update_user(user_id: uuid.UUID, body: UserPatch, db: DbSession) -> UserOut:
     return UserOut.from_user(user)
 
 
-@router.post("/{user_id}/password", status_code=204, dependencies=[Admin])
+@router.post(
+    "/{user_id}/password", status_code=204, dependencies=[Admin, Depends(require_local_login)]
+)
 def reset_password(user_id: uuid.UUID, body: PasswordIn, db: DbSession) -> None:
     user = _get(db, user_id)
+    if user.oidc_subject is not None:
+        raise HTTPException(status_code=409, detail="oidc_user")
     user.password_hash = hash_password(body.new_password)
     end_user_sessions(db, user.id)
