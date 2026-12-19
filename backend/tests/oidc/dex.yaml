@@ -1,0 +1,50 @@
+# Identity provider for the OIDC integration test (tests/oidc/test_dex.py). Every user has the
+# password "test-password". Run it with:
+#   docker run -d --rm --name umseitig-dex -p 5556:5556 \
+#     -v "$PWD/tests/oidc/dex.yaml:/etc/dex/config.yaml:ro" \
+#     ghcr.io/dexidp/dex:v2.46.1 dex serve /etc/dex/config.yaml
+# and set UMSEITIG_TEST_DEX_URL=http://127.0.0.1:5556/dex
+issuer: http://127.0.0.1:5556/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+oauth2:
+  skipApprovalScreen: true
+  pkce:
+    enforce: true
+enablePasswordDB: true
+staticClients:
+  - id: umseitig
+    name: Umseitig
+    secret: test-secret
+    redirectURIs:
+      - http://127.0.0.1:8080/api/v1/auth/oidc/callback
+staticPasswords:
+  - email: ada@example.com
+    hash: "$2a$10$l.1gvNXs0mPWicaPboUviuGJbdrkkFmXP2DOidPk/y5nBmTTvIQ6a"
+    username: ada
+    preferredUsername: ada
+    name: Ada Admin
+    userID: "00000000-0000-0000-0000-000000000001"
+    groups: [umseitig-admins]
+  - email: eve@example.com
+    hash: "$2a$10$l.1gvNXs0mPWicaPboUviuGJbdrkkFmXP2DOidPk/y5nBmTTvIQ6a"
+    username: eve
+    preferredUsername: eve
+    name: Eve Editor
+    userID: "00000000-0000-0000-0000-000000000002"
+    groups: [umseitig-editors]
+  - email: vic@example.com
+    hash: "$2a$10$l.1gvNXs0mPWicaPboUviuGJbdrkkFmXP2DOidPk/y5nBmTTvIQ6a"
+    username: vic
+    preferredUsername: vic
+    name: Vic Viewer
+    userID: "00000000-0000-0000-0000-000000000003"
+    groups: [umseitig-viewers, other-team]
+  - email: nina@example.com
+    hash: "$2a$10$l.1gvNXs0mPWicaPboUviuGJbdrkkFmXP2DOidPk/y5nBmTTvIQ6a"
+    username: nina
+    preferredUsername: nina
+    name: Nina Nogroup
+    userID: "00000000-0000-0000-0000-000000000004"

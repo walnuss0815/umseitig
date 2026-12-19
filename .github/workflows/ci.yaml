@@ -15,6 +15,7 @@ concurrency:
 env:
   # renovate: datasource=docker depName=ghcr.io/astral-sh/uv
   UV_VERSION: 0.13.5
+  DEX_IMAGE: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
 
 jobs:
   guard:
@@ -61,6 +62,16 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run mypy src tests
       - run: uv run pytest
+      - name: Start Dex
+        if: matrix.db == 'sqlite'
+        run: |
+          docker run -d --name dex -p 5556:5556 -v "$PWD/tests/oidc/dex.yaml:/etc/dex/config.yaml:ro" "$DEX_IMAGE" dex serve /etc/dex/config.yaml
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:5556/dex/.well-known/openid-configuration >/dev/null; do sleep 1; done'
+      - name: Sign in through Dex
+        if: matrix.db == 'sqlite'
+        env:
+          UMSEITIG_TEST_DEX_URL: http://127.0.0.1:5556/dex
+        run: uv run pytest -m oidc
 
   immich:
     runs-on: ubuntu-latest
