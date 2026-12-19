@@ -236,6 +236,32 @@ def test_empty_pattern_result_is_never_empty() -> None:
     assert assign_names([item(1, None)], "")[0].name == "_"
 
 
+def test_folders_that_differ_in_case_are_one_folder() -> None:
+    items = [item(1, "1980-05-01", folder="rom"), item(2, "1974-06-14", folder="Rom")]
+    names = assign_names(items, DEFAULT_PATTERN)
+    assert [(n.folder, n.name) for n in names] == [
+        ("Rom", "1974-06-14_001.jpg"),  # the first photo in grid order names the folder
+        ("Rom", "1980-05-01_002.jpg"),
+    ]
+
+
+def test_reserved_folder_names_get_a_suffix() -> None:
+    items = [item(1, None, folder="Errors.TXT"), item(2, None, folder="errors.txt"), item(3, None)]
+    names = assign_names(items, DEFAULT_PATTERN, reserved={"errors.txt"})
+    assert sorted({n.folder for n in names}) == ["Errors.TXT_", "Urlaub"]
+
+
+def test_sanitize_strips_again_after_shortening() -> None:
+    assert sanitize("a" * 149 + " b") == "a" * 149
+    assert sanitize("a" * 149 + ".b") == "a" * 149
+    name = file_name_for("{album}.jpg", date=None, number=1, album="a" * 145 + " bbb")
+    assert name == "a" * 145 + ".jpg"
+
+
+def test_sanitize_replaces_characters_windows_refuses() -> None:
+    assert sanitize('a:b*c?d"e<f>g|h') == "a_b_c_d_e_f_g_h"
+
+
 def test_unknown_language_falls_back_to_german() -> None:
     assert album_for(chosen=None, origin=None, albums=[], language="fr") == "Ohne Album"
 

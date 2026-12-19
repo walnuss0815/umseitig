@@ -57,19 +57,24 @@ NO_DATE = {"value": None, "precision": None, "approximate": False, "text": None}
 class Refusal(Exception):
     """An error response whose body is not the usual `{"detail": code}`."""
 
-    def __init__(self, status: int, body: dict[str, Any]) -> None:
+    def __init__(
+        self, status: int, body: dict[str, Any], headers: dict[str, str] | None = None
+    ) -> None:
         super().__init__(body["detail"])
         self.status = status
         self.body = body
+        self.headers = headers
 
 
 def refusal_response(_: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, Refusal)  # noqa: S101
-    return JSONResponse(status_code=error.status, content=error.body)
+    return JSONResponse(status_code=error.status, content=error.body, headers=error.headers)
 
 
-def refuse(status: int, code: str, **extra: Any) -> Refusal:
-    return Refusal(status, {"detail": code, **extra})
+def refuse(
+    status: int, code: str, *, headers: dict[str, str] | None = None, **extra: Any
+) -> Refusal:
+    return Refusal(status, {"detail": code, **extra}, headers)
 
 
 def _ids(ids: Iterable[uuid.UUID]) -> list[str]:

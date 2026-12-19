@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from umseitig.export import settings as export_settings
-from umseitig.export.names import DEFAULT_PATTERN, album_for, file_name_for, sanitize
+from umseitig.export.names import DEFAULT_PATTERN, NameInput, album_for, assign_names
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.library.photos import refuse
 from umseitig.models import (
@@ -130,25 +130,39 @@ def create_run(
     pattern = target.settings.get("pattern", DEFAULT_PATTERN)
     done = set() if send_anyway else already_exported(db, target.id, [p.id for p in photos])
     own, origin_names = _album_names(db, photos)
-    counters: dict[str, int] = defaultdict(int)
-    for photo in photos:
-        album_name = album_for(
+    albums = {
+        photo.id: album_for(
             chosen=chosen,
             origin=origin_names.get(photo.origin_album_id) if photo.origin_album_id else None,
             albums=own[photo.id],
             language=language,
         )
+        for photo in photos
+    }
+    # photos sent before take no number: the folder target counts on from what is already there
+    named = {
+        n.photo_id: n
+        for n in assign_names(
+            [
+                NameInput(p.id, albums[p.id], p.date_value, p.scanned_at)
+                for p in photos
+                if p.id not in done
+            ],
+            pattern,
+        )
+    }
+    for photo in photos:
         item = ExportItem(
-            run_id=run.id, photo_id=photo.id, album_name=album_name, photo_version=photo.version
+            run_id=run.id,
+            photo_id=photo.id,
+            album_name=albums[photo.id],
+            photo_version=photo.version,
         )
         if photo.id in done:
             item.state = "skipped"
         else:
-            folder = sanitize(album_name)
-            counters[folder] += 1
-            item.file_name = file_name_for(
-                pattern, date=photo.date_value, number=counters[folder], album=folder
-            )
+            item.album_name = named[photo.id].folder
+            item.file_name = named[photo.id].name
         db.add(item)
     if len(done) == len(photos):
         run.state, run.finished_at = "done", now()

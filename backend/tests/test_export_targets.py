@@ -39,7 +39,7 @@ def test_subfolder_is_relative_and_sanitized(admin: TestClient) -> None:
     assert make_folder(admin, "a", subfolder="kids//2024/./Ferien")["settings"]["subfolder"] == (
         "kids/2024/Ferien"
     )
-    assert make_folder(admin, "b", subfolder=".hidden/x:y")["settings"]["subfolder"] == "hidden/x:y"
+    assert make_folder(admin, "b", subfolder=".hidden/x:y")["settings"]["subfolder"] == "hidden/x_y"
     for bad in ["../x", "a/../b", "/etc", "\\share"]:
         response = admin.post(
             "/api/v1/targets",

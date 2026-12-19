@@ -8,7 +8,7 @@ from collections.abc import Generator, Iterator
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, Request
 from pydantic import Field, ValidationError
 from sqlalchemy import select
 
@@ -19,7 +19,7 @@ from umseitig.export import settings as export_settings
 from umseitig.export.build import BuiltFile, ExportPlan, build_planned, plan_export
 from umseitig.export.closing import ClosingResponse
 from umseitig.export.errors import ExportError
-from umseitig.export.names import DEFAULT_PATTERN, NameInput, album_folder, assign_names
+from umseitig.export.names import DEFAULT_PATTERN, NameInput, album_for, assign_names
 from umseitig.export.routes import BUILDS
 from umseitig.library.photos import refuse
 from umseitig.library.schemas import Strict
@@ -34,6 +34,7 @@ Editor = Annotated[User, Depends(require_role(Role.editor))]
 ZIPS = threading.BoundedSemaphore(1)
 BUILD_WAIT_SECONDS = 60
 CHUNK = 1 << 16
+ERRORS = "errors.txt"
 
 
 class ZipIn(Strict):
@@ -122,7 +123,7 @@ def stream_zip(
             built.path.unlink(missing_ok=True)
     if failed:
         text = "".join(f"{photo_id} {code}\n" for photo_id, code in failed).encode()
-        archive.writestr(info("errors.txt", len(text)), text)
+        archive.writestr(info(ERRORS, len(text)), text)
     archive.close()
     yield sink.drain()
 
@@ -179,13 +180,19 @@ def download_zip(
         [
             NameInput(
                 p.id,
-                album_folder(given, origin_names.get(p.origin_album_id), members[p.id], language),
+                album_for(
+                    chosen=given,
+                    origin=origin_names.get(p.origin_album_id),
+                    albums=members[p.id],
+                    language=language,
+                ),
                 p.date_value,
                 p.scanned_at,
             )
             for p in shown.values()
         ],
         DEFAULT_PATTERN,
+        reserved={ERRORS},
     )
     entries, failed = [], []
     for item in named:
@@ -200,7 +207,7 @@ def download_zip(
             entries.append(Entry(item.photo_id, f"{item.folder}/{item.name}", plan))
     # building happens while streaming, after the function-scoped session is closed
     if not ZIPS.acquire(blocking=False):
-        raise HTTPException(503, "export_busy", headers={"Retry-After": "5"})
+        raise refuse(503, "export_busy", headers={"Retry-After": "5"})
     when = dt.datetime.now(dt.UTC)
     stream = _release_after(stream_zip(settings, entries, failed, when))
     next(stream)

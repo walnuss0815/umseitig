@@ -289,6 +289,29 @@ def test_unknown_hidden_and_trashed_photos_are_listed(
     assert tmp_files(settings) == []
 
 
+def test_folders_are_grouped_by_case_and_never_clash_with_errors_txt(
+    api: TestClient, db: Session, settings: Settings, tmp_path: Path
+) -> None:
+    ones = [
+        seed_photo(db, settings, make_image(tmp_path / f"{n}.jpg", (200 + n, 100)))
+        for n in range(3)
+    ]
+    album(db, "Rom", ones[0])
+    album(db, "rom", ones[1])
+    album(db, "Errors.TXT", ones[2])
+    names = opened(api.post(URL, data=payload(*(p.id for p in ones)), headers=SAME)).namelist()
+    assert sorted(names) == sorted(
+        ["Errors.TXT_/undated_001.jpg", "Rom/undated_001.jpg", "Rom/undated_002.jpg"]
+    )
+
+
+def test_body_limit(api: TestClient) -> None:
+    big = api.post(URL, data={"payload": "x" * (1 << 20)}, headers=SAME)
+    assert big.status_code == 413
+    assert big.json() == {"detail": "too_large"}
+    assert api.post(URL, data={"payload": "x" * 1000}, headers=SAME).status_code == 422
+
+
 def test_unknown_album(api: TestClient, db: Session, settings: Settings, tmp_path: Path) -> None:
     photo = seed_photo(db, settings, make_image(tmp_path / "1.jpg"))
     missing = uuid.uuid4()

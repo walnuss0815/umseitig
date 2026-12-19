@@ -13,7 +13,7 @@ UNDATED = "undated"
 MAX_NAME_BYTES = 150
 NUMBER_WIDTH = 3
 
-_UNSAFE = re.compile(r"[/\\\x00-\x1f\x7f-\x9f]")
+_UNSAFE = re.compile(r'[/\\\x00-\x1f\x7f-\x9f:*?"<>|]')  # control characters, what Windows refuses
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
 
@@ -122,20 +122,29 @@ def _unique(name: str, taken: set[str]) -> str:
     return candidate
 
 
-def assign_names(items: Sequence[NameInput], pattern: str) -> list[Named]:
+def assign_names(
+    items: Sequence[NameInput], pattern: str, *, reserved: Collection[str] = ()
+) -> list[Named]:
     """Folder and file name per photo, ordered by folder and then like the grid.
 
-    `{number}` counts per folder, and a name that is taken in its folder gets `-2`, `-3` and so
-    on.
+    Folders that differ only in case are one folder, named like the first photo's. `{number}`
+    counts per folder. A folder named like one of `reserved` (compared without case) gets a `_`
+    suffix, and a name that is taken in its folder gets `-2`, `-3` and so on.
     """
-    keyed = sorted(
-        ((sanitize(i.folder), i) for i in items), key=lambda pair: (pair[0], _grid_order(pair[1]))
-    )
+    held = {name.casefold() for name in reserved}
+    keyed = []
+    for item in items:
+        folder = sanitize(item.folder)
+        keyed.append((sanitize(f"{folder}_") if folder.casefold() in held else folder, item))
+    keyed.sort(key=lambda pair: (pair[0].casefold(), _grid_order(pair[1])))
+    spelling: dict[str, str] = {}
     counts: dict[str, int] = {}
     taken: dict[str, set[str]] = {}
     named = []
-    for folder, item in keyed:
-        counts[folder] = counts.get(folder, 0) + 1
-        name = file_name_for(pattern, date=item.date, number=counts[folder], album=folder)
-        named.append(Named(item.photo_id, folder, _unique(name, taken.setdefault(folder, set()))))
+    for found, item in keyed:
+        key = found.casefold()
+        folder = spelling.setdefault(key, found)
+        counts[key] = counts.get(key, 0) + 1
+        name = file_name_for(pattern, date=item.date, number=counts[key], album=folder)
+        named.append(Named(item.photo_id, folder, _unique(name, taken.setdefault(key, set()))))
     return named

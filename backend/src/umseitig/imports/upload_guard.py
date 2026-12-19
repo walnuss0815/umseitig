@@ -8,10 +8,12 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from umseitig.auth.csrf import FORM_PATH
 from umseitig.auth.deps import Role, at_least
 from umseitig.auth.sessions import COOKIE_NAME, resolve_session
 
-MULTIPART_POST = re.compile(r"/api/v1/(uploads|photos/[^/]+/back|exports/zip)")  # zip: a form
+MULTIPART_POST = re.compile(r"/api/v1/(uploads|photos/[^/]+/back|exports/zip)")  # zip is a form
+ZIP_BYTES = 1 << 20  # a form with up to 1000 ids
 FILES_PER_REQUEST = 50  # headroom over one file for several of them plus the form fields
 
 
@@ -47,7 +49,11 @@ class UploadGuard:
             return JSONResponse({"detail": "not_authenticated"}, status_code=401)
         if not at_least(role, Role.editor):
             return JSONResponse({"detail": "forbidden"}, status_code=403)
-        limit = scope["app"].state.settings.max_file_mb * 1024 * 1024 * FILES_PER_REQUEST
+        limit = (
+            ZIP_BYTES
+            if scope["path"] == FORM_PATH
+            else scope["app"].state.settings.max_file_mb * 1024 * 1024 * FILES_PER_REQUEST
+        )
         length = Headers(scope=scope).get("content-length", "")
         # a missing length (chunked) is refused too, there is no telling how much would come
         if not length.isdigit() or int(length) > limit:
