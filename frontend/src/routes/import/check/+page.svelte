@@ -12,18 +12,19 @@
 		type SideOut
 	} from '#lib/api/client.js';
 	import AddBackButton from '#lib/components/import/AddBackButton.svelte';
+	import BulkButtons from '#lib/components/import/BulkButtons.svelte';
 	import ModeSwitch from '#lib/components/import/ModeSwitch.svelte';
 	import PairCard from '#lib/components/import/PairCard.svelte';
 	import PlanDialog from '#lib/components/import/PlanDialog.svelte';
-	import SelectAll from '#lib/components/import/SelectAll.svelte';
-	import SelectBox from '#lib/components/import/SelectBox.svelte';
-	import SelectionBar from '#lib/components/import/SelectionBar.svelte';
+	import SelectAll from '#lib/components/selection/SelectAll.svelte';
+	import SelectBox from '#lib/components/selection/SelectBox.svelte';
+	import SelectionBar from '#lib/components/selection/SelectionBar.svelte';
 	import SidePreview from '#lib/components/import/SidePreview.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { cardEls, ImportActions } from '#lib/import/actions.svelte.js';
 	import { warningLines, warningText } from '#lib/import/labels.js';
-	import { backCard, loadCards, pairCard, type BulkAction } from '#lib/import/selection.svelte.js';
+	import { backCard, loadCards, pairCard, type BulkAction } from '#lib/import/cards.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -265,7 +266,7 @@
 					{selection}
 					card={cardOf(item)}
 					order={orderOf(item)}
-					file={pair.front.file_name}
+					label={m.select_file({ file: pair.front.file_name })}
 				/>
 				{#if flagged(item.load, item)}{@render flag()}{/if}
 				{@render buttons(item)}
@@ -291,7 +292,12 @@
 			alt={m.session_pair_back({ file: item.side.file_name })}
 		/>
 		<p class="truncate text-xs text-muted-foreground">{item.side.file_name}</p>
-		<SelectBox {selection} card={cardOf(item)} order={orderOf(item)} file={item.side.file_name} />
+		<SelectBox
+			{selection}
+			card={cardOf(item)}
+			order={orderOf(item)}
+			label={m.select_file({ file: item.side.file_name })}
+		/>
 		{#if flagged(item.load, item)}{@render flag()}{/if}
 		{@render buttons(item)}
 	</div>
@@ -451,13 +457,15 @@
 		</dl>
 	</section>
 
-	<SelectionBar
-		count={selection.count}
-		{busy}
-		onaction={(action: BulkAction) =>
-			action === 'discard' ? ops.planSelected() : ops.bulk(action)}
-		onclear={() => ops.clearSelection()}
-	/>
+	<SelectionBar count={selection.count} {busy} onclear={() => ops.clearSelection()}>
+		{#snippet actions(disabled)}
+			<BulkButtons
+				{disabled}
+				onaction={(action: BulkAction) =>
+					action === 'discard' ? ops.planSelected() : ops.bulk(action)}
+			/>
+		{/snippet}
+	</SelectionBar>
 </div>
 
 <PlanDialog {ops} />

@@ -2,7 +2,7 @@
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { toast } from 'svelte-sonner';
 	import { api, type SessionOut } from '#lib/api/client.js';
-	import ConfirmDialog from '#lib/components/import/ConfirmDialog.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { errorText } from '#lib/errors.js';

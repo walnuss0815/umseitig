@@ -1,9 +1,10 @@
 import { tick } from 'svelte';
 import { toast } from 'svelte-sonner';
-import { api, type LoadOut, type SessionOut } from '#lib/api/client.js';
+import { api, type BulkItem, type LoadOut, type SessionOut } from '#lib/api/client.js';
 import { errorText } from '#lib/errors.js';
 import { m } from '#lib/paraglide/messages.js';
-import { Selection, type BulkAction, type Selectable } from './selection.svelte.js';
+import { pageKey, Selection, type Selectable } from '#lib/selection.svelte.js';
+import type { BulkAction } from './cards.js';
 
 // A pending "discard" of several images, waiting for the confirm dialog.
 export type Plan = {
@@ -19,7 +20,7 @@ export const cardEls = () => Array.from(document.querySelectorAll<HTMLElement>('
 // What the import check and the session view share: the selection, the actions on it and the
 // "busy until the reload is done" rule. `refresh` loads the page's data again.
 export class ImportActions {
-	readonly selection = new Selection();
+	readonly selection = new Selection<BulkItem>();
 	busy = $state(false);
 	plan = $state<Plan | null>(null);
 	heading: HTMLElement | undefined;
@@ -75,7 +76,7 @@ export class ImportActions {
 	}
 
 	planSelected() {
-		const photos = this.selection.photos;
+		const photos = this.selection.items.filter((item) => 'photo_id' in item).length;
 		this.plan = {
 			title: m.discard_selected_title(),
 			confirm: m.check_discard(),
@@ -106,12 +107,12 @@ export class ImportActions {
 
 	// For a keydown on a card: "x" toggles the card and gives null. Any other key is given back
 	// unless it is not for the page (a modifier, a running action, typing in a field).
-	key(event: KeyboardEvent, card: Selectable, order: Selectable[]): string | null {
-		if (event.ctrlKey || event.altKey || event.metaKey || this.busy) return null;
-		if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) {
-			return null;
-		}
-		const key = event.key.toLowerCase();
+	key(
+		event: KeyboardEvent,
+		card: Selectable<BulkItem>,
+		order: Selectable<BulkItem>[]
+	): string | null {
+		const key = this.busy ? null : pageKey(event);
 		if (key !== 'x') return key;
 		this.selection.toggle(card, order);
 		event.preventDefault();

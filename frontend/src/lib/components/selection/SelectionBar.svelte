@@ -1,17 +1,19 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { BULK_LIMIT, type BulkAction } from '#lib/import/selection.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { BULK_LIMIT } from '#lib/selection.svelte.js';
 
+	// `actions` gets whether the buttons are disabled (an action runs, or too much is selected).
 	let {
 		count,
 		busy,
-		onaction,
+		actions,
 		onclear
 	}: {
 		count: number;
 		busy: boolean;
-		onaction: (action: BulkAction) => void;
+		actions: Snippet<[boolean]>;
 		onclear: () => void;
 	} = $props();
 
@@ -46,30 +48,7 @@
 		{#if tooMany}
 			<span class="w-full px-2 text-sm text-destructive">{m.select_too_many()}</span>
 		{/if}
-		<Button
-			variant="outline"
-			class="px-3"
-			disabled={busy || tooMany}
-			onclick={() => onaction('discard')}
-		>
-			{m.check_discard()}
-		</Button>
-		<Button
-			variant="outline"
-			class="px-3"
-			disabled={busy || tooMany}
-			onclick={() => onaction('no_back')}
-		>
-			{m.check_no_back()}
-		</Button>
-		<Button
-			variant="outline"
-			class="px-3"
-			disabled={busy || tooMany}
-			onclick={() => onaction('looks_right')}
-		>
-			{m.bulk_not_blank()}
-		</Button>
+		{@render actions(busy || tooMany)}
 		<Button variant="ghost" class="px-3" disabled={busy} onclick={onclear}>
 			{m.select_clear()}
 		</Button>

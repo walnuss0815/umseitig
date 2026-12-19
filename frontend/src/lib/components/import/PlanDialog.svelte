@@ -1,5 +1,5 @@
 <script lang="ts">
-	import ConfirmDialog from '#lib/components/import/ConfirmDialog.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import type { ImportActions } from '#lib/import/actions.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 

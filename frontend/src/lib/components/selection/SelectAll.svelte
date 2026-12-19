@@ -1,8 +1,11 @@
-<script lang="ts">
-	import type { Selection, Selectable } from '#lib/import/selection.svelte.js';
+<script lang="ts" generics="T">
+	import type { Selection, Selectable } from '#lib/selection.svelte.js';
 
-	let { selection, cards, label }: { selection: Selection; cards: Selectable[]; label: string } =
-		$props();
+	let {
+		selection,
+		cards,
+		label
+	}: { selection: Selection<T>; cards: Selectable<T>[]; label: string } = $props();
 </script>
 
 <label class="flex min-h-11 items-center gap-2 text-sm">

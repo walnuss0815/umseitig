@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ImportActions } from './actions.svelte.js';
-import { backCard, pairCard } from './selection.svelte.js';
+import { backCard, pairCard } from './cards.js';
 
 beforeEach(() => vi.stubGlobal('document', { querySelectorAll: () => [] }));
 afterEach(() => vi.unstubAllGlobals());

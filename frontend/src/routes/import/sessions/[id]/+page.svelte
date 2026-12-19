@@ -4,12 +4,13 @@
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { api, type LoadOut, type SessionOut } from '#lib/api/client.js';
 	import AddBackButton from '#lib/components/import/AddBackButton.svelte';
+	import BulkButtons from '#lib/components/import/BulkButtons.svelte';
 	import ModeSwitch from '#lib/components/import/ModeSwitch.svelte';
 	import PairCard from '#lib/components/import/PairCard.svelte';
 	import PlanDialog from '#lib/components/import/PlanDialog.svelte';
-	import SelectAll from '#lib/components/import/SelectAll.svelte';
-	import SelectBox from '#lib/components/import/SelectBox.svelte';
-	import SelectionBar from '#lib/components/import/SelectionBar.svelte';
+	import SelectAll from '#lib/components/selection/SelectAll.svelte';
+	import SelectBox from '#lib/components/selection/SelectBox.svelte';
+	import SelectionBar from '#lib/components/selection/SelectionBar.svelte';
 	import SidePreview from '#lib/components/import/SidePreview.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -17,7 +18,7 @@
 	import { ImportActions } from '#lib/import/actions.svelte.js';
 	import { shouldAskToStop } from '#lib/import/idle.js';
 	import { failureText, sessionStateText, warningLines } from '#lib/import/labels.js';
-	import { backCard, loadCards, pairCard, type BulkAction } from '#lib/import/selection.svelte.js';
+	import { backCard, loadCards, pairCard, type BulkAction } from '#lib/import/cards.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -364,7 +365,7 @@
 													{selection}
 													card={pairCard(pair)}
 													order={cards}
-													file={pair.front.file_name}
+													label={m.select_file({ file: pair.front.file_name })}
 												/>
 												<AddBackButton
 													photoId={pair.photo_id}
@@ -408,7 +409,7 @@
 											{selection}
 											card={backCard(side)}
 											order={cards}
-											file={side.file_name}
+											label={m.select_file({ file: side.file_name })}
 										/>
 									{/if}
 								</div>
@@ -421,13 +422,15 @@
 			<p class="text-sm text-muted-foreground">{m.session_no_photos()}</p>
 		{/each}
 
-		<SelectionBar
-			count={selection.count}
-			{busy}
-			onaction={(action: BulkAction) =>
-				action === 'discard' ? ops.planSelected() : ops.bulk(action)}
-			onclear={() => ops.clearSelection()}
-		/>
+		<SelectionBar count={selection.count} {busy} onclear={() => ops.clearSelection()}>
+			{#snippet actions(disabled)}
+				<BulkButtons
+					{disabled}
+					onaction={(action: BulkAction) =>
+						action === 'discard' ? ops.planSelected() : ops.bulk(action)}
+				/>
+			{/snippet}
+		</SelectionBar>
 	{/if}
 </div>
 
