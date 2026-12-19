@@ -115,7 +115,6 @@
 		{bulk}
 		{albums}
 		{tags}
-		albumId={query.album_id}
 		onclose={() => (dialog = null)}
 	/>
 {/if}

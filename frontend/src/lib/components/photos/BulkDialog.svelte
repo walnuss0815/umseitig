@@ -25,7 +25,6 @@
 		bulk,
 		albums,
 		tags,
-		albumId,
 		onclose
 	}: {
 		kind: BulkKind;
@@ -33,8 +32,6 @@
 		bulk: PhotoBulk;
 		albums: AlbumOut[];
 		tags: TagOut[];
-		// the album the grid is filtered by: the context of a date without a year
-		albumId?: string;
 		onclose: () => void;
 	} = $props();
 
@@ -63,7 +60,7 @@
 		async function parse() {
 			try {
 				const { data } = await api.POST('/dates/parse', {
-					body: { text, album_id: albumId ?? null }
+					body: { text, album_id: null }
 				});
 				if (current) parsed = data ?? null;
 			} catch {
@@ -91,7 +88,10 @@
 	let album = $state('');
 
 	const set = $derived.by((): BulkSet | null => {
-		if (kind === 'date') return parsed?.value ? { date_text: dateText.trim() } : null;
+		// without a year the text is saved as written; each photo's album decides the year
+		if (kind === 'date') {
+			return parsed?.value || parsed?.error === 'no_year' ? { date_text: dateText.trim() } : null;
+		}
 		if (kind === 'place') {
 			return problem === null && (placeName.trim() || latitude.trim())
 				? {
@@ -109,11 +109,14 @@
 		return kind === 'album_add' ? { add_album: album } : { remove_album: album };
 	});
 
-	async function submit(event: SubmitEvent) {
-		event.preventDefault();
-		if (!set) return;
-		error = (await bulk.run(set)) ?? '';
+	async function send(change: BulkSet) {
+		error = (await bulk.run(change)) ?? '';
 		if (!error) onclose();
+	}
+
+	function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (set) void send(set);
 	}
 
 	function add() {
@@ -146,6 +149,8 @@
 						{m.bulk_date_result({
 							date: formatDate(parsed.value, parsed.precision, parsed.approximate)
 						})}
+					{:else if parsed?.error === 'no_year'}
+						<span class="text-muted-foreground">{m.bulk_date_no_year()}</span>
 					{:else if parsed?.error}
 						<span class="text-destructive">{dateErrorText(parsed.error)}</span>
 					{/if}
@@ -224,6 +229,16 @@
 				<p role="alert" class="text-sm text-destructive">{error}</p>
 			{/if}
 			<Dialog.Footer>
+				{#if kind === 'date' || kind === 'place'}
+					<Button
+						type="button"
+						variant="outline"
+						disabled={bulk.busy}
+						onclick={() => send(kind === 'date' ? { date_text: null } : { place: null })}
+					>
+						{kind === 'date' ? m.bulk_date_clear() : m.bulk_place_clear()}
+					</Button>
+				{/if}
 				<Button type="button" variant="outline" onclick={onclose}>{m.cancel()}</Button>
 				<Button type="submit" disabled={!set || checking || bulk.busy}>{m.bulk_apply()}</Button>
 			</Dialog.Footer>
