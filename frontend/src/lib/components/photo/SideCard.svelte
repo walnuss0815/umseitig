@@ -1,3 +1,8 @@
+<script lang="ts" module>
+	// The card whose crop editor was opened or focused last: Escape closes that one only.
+	let active: symbol | null = null;
+</script>
+
 <script lang="ts">
 	import CropIcon from '@lucide/svelte/icons/crop';
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
@@ -8,7 +13,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { FULL, copy, sameCorners, type Corners } from '#lib/photo/crop.js';
+	import { FULL, copy, sameCorners, type Corners } from '#lib/photos/crop.js';
 	import CropEditor from './CropEditor.svelte';
 	import SideImage from './SideImage.svelte';
 
@@ -30,6 +35,11 @@
 		// whether an open crop has changes that are not saved
 		ondirty: (dirty: boolean) => void;
 	} = $props();
+
+	const me = Symbol();
+	$effect(() => () => {
+		if (active === me) active = null;
+	});
 
 	const label = $derived(kind === 'front' ? m.photopage_front() : m.photopage_back());
 
@@ -81,11 +91,13 @@
 	function startCrop() {
 		draft = copy(saved ?? FULL);
 		cropping = true;
+		active = me;
 	}
 
 	// closing the editor puts the focus back on the button that opened it
 	async function closeCrop() {
 		cropping = false;
+		if (active === me) active = null;
 		await tick();
 		cropButton?.focus();
 	}
@@ -95,7 +107,13 @@
 	}
 
 	function onkeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape' && cropping && !busy && !event.defaultPrevented) {
+		if (
+			event.key === 'Escape' &&
+			cropping &&
+			(active === me || active === null) &&
+			!busy &&
+			!event.defaultPrevented
+		) {
 			event.preventDefault();
 			void closeCrop();
 		}
@@ -104,7 +122,12 @@
 
 <svelte:window {onkeydown} />
 
-<section class="grid gap-2" aria-label={label} data-testid="{kind}-card">
+<section
+	class="grid gap-2"
+	aria-label={label}
+	data-testid="{kind}-card"
+	onfocusin={() => cropping && (active = me)}
+>
 	<div class="flex items-center justify-between gap-2">
 		<h2 class="text-lg font-semibold">{label}</h2>
 		<span class="text-sm text-muted-foreground" data-testid="{kind}-state">

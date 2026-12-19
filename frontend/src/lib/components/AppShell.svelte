@@ -22,15 +22,25 @@
 
 	const editor = $derived(user.role === 'admin' || user.role === 'editor');
 	const nav = $derived([
-		{ href: resolve('/'), label: () => m.nav_photos(), icon: ImageIcon },
-		{ href: resolve('/albums'), label: () => m.nav_albums(), icon: FolderIcon },
+		{ route: '/', href: resolve('/'), label: () => m.nav_photos(), icon: ImageIcon },
+		{ route: '/albums', href: resolve('/albums'), label: () => m.nav_albums(), icon: FolderIcon },
 		...(editor
 			? [
-					{ href: resolve('/import'), label: () => m.nav_import(), icon: ScanIcon },
-					{ href: resolve('/trash'), label: () => m.nav_trash(), icon: TrashIcon }
+					{
+						route: '/import',
+						href: resolve('/import'),
+						label: () => m.nav_import(),
+						icon: ScanIcon
+					},
+					{ route: '/trash', href: resolve('/trash'), label: () => m.nav_trash(), icon: TrashIcon }
 				]
 			: []),
-		{ href: resolve('/settings'), label: () => m.nav_settings(), icon: SettingsIcon }
+		{
+			route: '/settings',
+			href: resolve('/settings'),
+			label: () => m.nav_settings(),
+			icon: SettingsIcon
+		}
 	]);
 	const themes = [
 		{ value: 'light', label: () => m.theme_light(), icon: SunIcon },
@@ -38,11 +48,11 @@
 		{ value: 'system', label: () => m.theme_system(), icon: MonitorIcon }
 	];
 
-	function isActive(href: string) {
-		const path = page.url.pathname;
+	// The route id has no base path, so this holds under a sub-path too.
+	function isActive(route: string) {
+		const id = page.route.id ?? '';
 		// the photo pages belong to Photos
-		if (href === resolve('/')) return path === href || path.startsWith('/photos');
-		return path.startsWith(href);
+		return route === '/' ? id === '/' || id.startsWith('/photos') : id.startsWith(route);
 	}
 
 	async function logout() {
@@ -104,7 +114,7 @@
 				{#each nav as item (item.href)}
 					<a
 						href={item.href}
-						aria-current={isActive(item.href) ? 'page' : undefined}
+						aria-current={isActive(item.route) ? 'page' : undefined}
 						class="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
 					>
 						<item.icon class="size-4" aria-hidden="true" />
@@ -125,7 +135,7 @@
 		{#each nav as item (item.href)}
 			<a
 				href={item.href}
-				aria-current={isActive(item.href) ? 'page' : undefined}
+				aria-current={isActive(item.route) ? 'page' : undefined}
 				class="flex flex-auto flex-col items-center gap-1 px-1 py-2 text-center text-xs font-medium [overflow-wrap:anywhere] hyphens-auto hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
 			>
 				<item.icon class="size-5" aria-hidden="true" />
