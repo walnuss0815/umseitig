@@ -1,8 +1,7 @@
 import logging
 import threading
 import uuid
-from collections.abc import Iterator
-from typing import Annotated, BinaryIO
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -12,7 +11,6 @@ from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
 from umseitig.export import settings as export_settings
 from umseitig.export.build import build_planned, file_name, plan_export
-from umseitig.export.closing import ClosingResponse
 from umseitig.export.errors import ExportError
 from umseitig.export.template import (
     UnknownPlaceholder,
@@ -22,6 +20,7 @@ from umseitig.export.template import (
 from umseitig.library import photos
 from umseitig.library.schemas import Strict
 from umseitig.models import Photo, User
+from umseitig.streaming import ClosingResponse
 
 log = logging.getLogger(__name__)
 
@@ -50,11 +49,6 @@ def _refusal(photo_id: uuid.UUID, error: ExportError) -> HTTPException | photos.
     if error.code in RETRY_LATER:
         return HTTPException(503, error.code, headers={"Retry-After": "5"})
     return photos.refuse(409 if error.code in SOURCE_PROBLEMS else 500, error.code)
-
-
-def _chunks(file: BinaryIO) -> Iterator[bytes]:
-    while chunk := file.read(1 << 16):
-        yield chunk
 
 
 @router.get("/photos/{photo_id}/export")
@@ -90,9 +84,7 @@ def export_photo(
         "Content-Length": str(built.size),
         "Cache-Control": "private, no-store",
     }
-    return ClosingResponse(
-        _chunks(file), close=file.close, media_type="image/jpeg", headers=headers
-    )
+    return ClosingResponse(file, media_type="image/jpeg", headers=headers)
 
 
 @router.post("/export/template/preview")
