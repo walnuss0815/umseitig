@@ -8,8 +8,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
-  PNPM_VERSION: 10.33.0
+  # renovate: datasource=docker depName=ghcr.io/astral-sh/uv
   UV_VERSION: 0.13.5
 
 jobs:
@@ -51,7 +55,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.14"
-      - run: uv sync
+      - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run mypy src tests
@@ -66,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: ${{ env.PNPM_VERSION }}
+          package_json_file: frontend/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -91,7 +95,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: ${{ env.PNPM_VERSION }}
+          package_json_file: frontend/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -112,7 +116,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: ${{ env.PNPM_VERSION }}
+          package_json_file: frontend/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -123,7 +127,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           python-version: "3.14"
       - run: uv run --project backend pytest scripts/test_check_licenses.py
-      - run: UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/licenses-venv" uv sync --project backend --frozen --no-dev
+      - run: UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/licenses-venv" uv sync --project backend --locked --no-dev
       - run: uvx pip-licenses@6.0.2 --python "$RUNNER_TEMP/licenses-venv/bin/python" --format=json --ignore-packages umseitig > "$RUNNER_TEMP/pip.json"
       - run: pnpm install --frozen-lockfile && pnpm licenses list --json > "$RUNNER_TEMP/pnpm.json"
         working-directory: frontend
@@ -155,6 +159,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ env.PUBLISH == 'true' }}
           tags: ghcr.io/walnuss0815/umseitig:edge
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           sbom: true
           provenance: true
       - if: env.PUBLISH == 'true'
