@@ -1,10 +1,26 @@
 import { SvelteMap } from 'svelte/reactivity';
-import type { BulkItem } from '#lib/api/client.js';
+import type { BulkItem, LoadOut, PairOut, SideOut } from '#lib/api/client.js';
+
+// What the bulk request accepts at most.
+export const BULK_LIMIT = 1000;
 
 export type BulkAction = 'discard' | 'no_back' | 'looks_right';
 
 // What a checkbox stands for: `id` is the photo id of a pair or the side id of a waiting back.
 export type Selectable = { id: string; item: BulkItem };
+
+export const pairCard = (pair: PairOut): Selectable => ({
+	id: pair.photo_id,
+	item: { photo_id: pair.photo_id, version: pair.version }
+});
+export const backCard = (side: SideOut): Selectable => ({
+	id: side.id,
+	item: { side_id: side.id }
+});
+export const loadCards = (load: LoadOut) => [
+	...load.pairs.map(pairCard),
+	...load.waiting_backs.map(backCard)
+];
 
 // The selected cards with what the client saw of them, as the bulk request wants it.
 export class Selection {
@@ -48,6 +64,11 @@ export class Selection {
 				: [card];
 		this.set(span, !this.has(card.id));
 		this.#anchor = card.id;
+	}
+
+	// Forgets cards that are gone from freshly loaded data.
+	retain(ids: Set<string>) {
+		for (const id of [...this.#items.keys()]) if (!ids.has(id)) this.#items.delete(id);
 	}
 
 	clear() {

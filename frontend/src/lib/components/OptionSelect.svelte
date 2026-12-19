@@ -20,7 +20,8 @@
 <div class="grid gap-2">
 	<Label for={id}>{label}</Label>
 	<Select.Root type="single" bind:value onValueChange={onchange}>
-		<Select.Trigger {id} class="w-full">
+		<!-- 44 px tall on phones -->
+		<Select.Trigger {id} class="w-full data-[size=default]:h-11 md:data-[size=default]:h-8">
 			{options.find((option) => option.value === value)?.label}
 		</Select.Trigger>
 		<Select.Content>

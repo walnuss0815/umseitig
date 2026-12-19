@@ -3,13 +3,8 @@
 	import { page } from '$app/state';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { toast } from 'svelte-sonner';
-	import {
-		api,
-		type LoadOut,
-		type PairOut,
-		type SessionOut,
-		type SideOut
-	} from '#lib/api/client.js';
+	import { tick } from 'svelte';
+	import { api, type LoadOut, type SessionOut } from '#lib/api/client.js';
 	import AddBackButton from '#lib/components/import/AddBackButton.svelte';
 	import ConfirmDialog from '#lib/components/import/ConfirmDialog.svelte';
 	import ModeSwitch from '#lib/components/import/ModeSwitch.svelte';
@@ -22,8 +17,15 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { shouldAskToStop } from '#lib/import/idle.js';
-	import { sessionStateText, warningText } from '#lib/import/labels.js';
-	import { Selection, type BulkAction, type Selectable } from '#lib/import/selection.svelte.js';
+	import { sessionStateText, warningLines } from '#lib/import/labels.js';
+	import {
+		backCard,
+		loadCards,
+		pairCard,
+		Selection,
+		type BulkAction,
+		type Selectable
+	} from '#lib/import/selection.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -81,6 +83,14 @@
 
 	function update(next: SessionOut, response: Response) {
 		session = next;
+		selection.retain(
+			new Set(
+				next.loads
+					.filter((load) => load.closed)
+					.flatMap(loadCards)
+					.map((card) => card.id)
+			)
+		);
 		error = '';
 		const activity = next.last_file_at ?? next.started_at;
 		if (activity !== askedFor) askedFor = null;
@@ -145,6 +155,7 @@
 		}
 
 		session = null;
+		selection.clear();
 		askedFor = null;
 		askToStop = false;
 		document.addEventListener('visibilitychange', onVisibility);
@@ -156,26 +167,38 @@
 		};
 	});
 
-	const pairCard = (pair: PairOut): Selectable => ({
-		id: pair.photo_id,
-		item: { photo_id: pair.photo_id, version: pair.version }
-	});
-	const backCard = (side: SideOut): Selectable => ({ id: side.id, item: { side_id: side.id } });
-	const loadCards = (load: LoadOut) => [
-		...load.pairs.map(pairCard),
-		...load.waiting_backs.map(backCard)
-	];
+	function cardEls() {
+		return Array.from(document.querySelectorAll<HTMLElement>('[data-card]'));
+	}
 
-	async function reload() {
+	// Reloads the session and puts focus back on the card `id` or its neighbour, else the heading.
+	async function reload(id = '') {
 		if (!session) return;
 		selection.clear();
+		const index = cardEls().findIndex((card) => card.dataset.card === id);
 		const { data: next, response } = await api.GET('/sessions/{session_id}', {
 			params: { path: { session_id: session.id } }
 		});
 		if (next) update(next, response);
+		await tick();
+		const now = cardEls();
+		(
+			now.find((card) => card.dataset.card === id) ??
+			now[Math.min(index, now.length - 1)] ??
+			heading
+		)?.focus({ preventScroll: true });
 	}
 
-	async function act(call: () => Promise<{ error?: unknown; response: Response }>) {
+	function onKey(event: KeyboardEvent, card: Selectable, order: Selectable[]) {
+		if (event.ctrlKey || event.altKey || event.metaKey || busy) return;
+		if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return;
+		if (event.key.toLowerCase() === 'x') {
+			selection.toggle(card, order);
+			event.preventDefault();
+		}
+	}
+
+	async function act(id: string, call: () => Promise<{ error?: unknown; response: Response }>) {
 		if (busy) return;
 		busy = true;
 		try {
@@ -190,12 +213,12 @@
 		} finally {
 			busy = false;
 		}
-		await reload();
+		await reload(id);
 	}
 
 	function bulk(action: BulkAction) {
 		const items = selection.items;
-		return act(async () => {
+		return act(selection.first, async () => {
 			const result = await api.POST('/pairs/bulk', { body: { action, items } });
 			if (result.data) toast.success(m.bulk_done({ count: result.data.changed }));
 			return result;
@@ -233,7 +256,7 @@
 			loads.reduce((sum, l) => sum + l.pairs.length, 0),
 			loads.reduce((sum, l) => sum + l.waiting_backs.length, 0),
 			() =>
-				act(() =>
+				act('', () =>
 					api.POST('/loads/discard-all', { body: { session_id: id, number: load?.number } })
 				)
 		);
@@ -400,8 +423,8 @@
 							{m.session_warnings()}
 						</p>
 						<ul class="list-inside list-disc">
-							{#each load.warnings as warning, index (index)}
-								<li>{warningText(warning.code)}</li>
+							{#each warningLines(load, session) as line, index (index)}
+								<li>{line}</li>
 							{/each}
 						</ul>
 					</div>
@@ -411,23 +434,38 @@
 					<ul class="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
 						{#each load.pairs as pair (pair.photo_id)}
 							<li data-testid="pair">
-								<PairCard {pair} onBackAdded={load.closed ? reload : undefined}>
-									{#snippet actions()}
-										{#if load.closed}
-											<SelectBox
-												{selection}
-												card={pairCard(pair)}
-												order={cards}
-												file={pair.front.file_name}
-											/>
-											<AddBackButton
-												photoId={pair.photo_id}
-												version={pair.version}
-												onDone={reload}
-											/>
-										{/if}
-									{/snippet}
-								</PairCard>
+								<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+								<div
+									role="group"
+									tabindex={load.closed ? 0 : undefined}
+									data-card={load.closed ? pair.photo_id : undefined}
+									aria-label={m.check_pair({ file: pair.front.file_name })}
+									class="rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+									onkeydown={load.closed
+										? (event) => onKey(event, pairCard(pair), cards)
+										: undefined}
+								>
+									<PairCard
+										{pair}
+										onBackAdded={load.closed ? () => reload(pair.photo_id) : undefined}
+									>
+										{#snippet actions()}
+											{#if load.closed}
+												<SelectBox
+													{selection}
+													card={pairCard(pair)}
+													order={cards}
+													file={pair.front.file_name}
+												/>
+												<AddBackButton
+													photoId={pair.photo_id}
+													version={pair.version}
+													onDone={() => reload(pair.photo_id)}
+												/>
+											{/if}
+										{/snippet}
+									</PairCard>
+								</div>
 							</li>
 						{/each}
 					</ul>
@@ -437,21 +475,33 @@
 					<h3 class="font-medium">{m.session_waiting_backs()}</h3>
 					<ul class="grid grid-cols-2 gap-3 min-[480px]:grid-cols-4">
 						{#each load.waiting_backs as side (side.id)}
-							<li class="grid gap-1">
-								<SidePreview
-									{side}
-									size="400"
-									alt={m.session_pair_back({ file: side.file_name })}
-								/>
-								<span class="truncate text-xs text-muted-foreground">{side.file_name}</span>
-								{#if load.closed}
-									<SelectBox
-										{selection}
-										card={backCard(side)}
-										order={cards}
-										file={side.file_name}
+							<li>
+								<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+								<div
+									role="group"
+									tabindex={load.closed ? 0 : undefined}
+									data-card={load.closed ? side.id : undefined}
+									aria-label={m.check_back_of({ file: side.file_name })}
+									class="grid gap-1 rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+									onkeydown={load.closed
+										? (event) => onKey(event, backCard(side), cards)
+										: undefined}
+								>
+									<SidePreview
+										{side}
+										size="400"
+										alt={m.session_pair_back({ file: side.file_name })}
 									/>
-								{/if}
+									<span class="truncate text-xs text-muted-foreground">{side.file_name}</span>
+									{#if load.closed}
+										<SelectBox
+											{selection}
+											card={backCard(side)}
+											order={cards}
+											file={side.file_name}
+										/>
+									{/if}
+								</div>
 							</li>
 						{/each}
 					</ul>

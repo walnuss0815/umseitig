@@ -2,7 +2,7 @@
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
 		api,
@@ -23,8 +23,14 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
-	import { warningText } from '#lib/import/labels.js';
-	import { Selection, type BulkAction, type Selectable } from '#lib/import/selection.svelte.js';
+	import { warningLines, warningText } from '#lib/import/labels.js';
+	import {
+		backCard,
+		loadCards,
+		pairCard,
+		Selection,
+		type BulkAction
+	} from '#lib/import/selection.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -45,12 +51,23 @@
 		if (data.check) check = data.check;
 	});
 
+	const selection = new Selection();
+	// Selected cards that are gone from fresh data are forgotten.
+	$effect.pre(() => {
+		const ids = new Set(
+			[
+				...(check?.sessions.flatMap((session) => session.loads.flatMap(loadCards)) ?? []),
+				...(check?.unsessioned.waiting_backs.map(backCard) ?? [])
+			].map((card) => card.id)
+		);
+		untrack(() => selection.retain(ids));
+	});
+
 	let busy = $state(false);
 	let discarding = $state<Item | null>(null);
 	let attaching = $state<Item | null>(null);
 	let heading: HTMLElement | undefined;
 
-	const selection = new Selection();
 	// A pending "discard" of several images, waiting for the confirm dialog.
 	let plan = $state<{
 		title: string;
@@ -79,15 +96,6 @@
 		return groups;
 	});
 
-	const pairCard = (pair: PairOut): Selectable => ({
-		id: pair.photo_id,
-		item: { photo_id: pair.photo_id, version: pair.version }
-	});
-	const backCard = (side: SideOut): Selectable => ({ id: side.id, item: { side_id: side.id } });
-	const loadCards = (load: LoadOut) => [
-		...load.pairs.map(pairCard),
-		...load.waiting_backs.map(backCard)
-	];
 	const unsessionedCards = $derived(unsessioned.waiting_backs.map(backCard));
 	const cardOf = (item: Item) => (item.photo ? pairCard(item.photo) : backCard(item.side));
 	const orderOf = (item: Item) => (item.load ? loadCards(item.load) : unsessionedCards);
@@ -362,7 +370,7 @@
 		class="rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 		onkeydown={(event) => onKey(event, item)}
 	>
-		<PairCard {pair} onBackAdded={() => reload(item.id)}>
+		<PairCard {pair} {busy} onBackAdded={() => reload(item.id)}>
 			{#snippet actions()}
 				<SelectBox
 					{selection}
@@ -479,8 +487,8 @@
 					</div>
 					{#if load.warnings.length > 0}
 						<ul class="list-inside list-disc rounded-lg border border-amber-500 p-3 text-sm">
-							{#each load.warnings as warning, index (index)}
-								<li>{warningText(warning.code)}</li>
+							{#each warningLines(load, session) as line, index (index)}
+								<li>{line}</li>
 							{/each}
 						</ul>
 					{/if}

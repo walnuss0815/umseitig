@@ -185,5 +185,9 @@
 	"bulk_done": "Changed: {count}",
 	"drop_here": "Drop to add as back",
 	"drop_one_file": "Drop one file at a time.",
-	"check_key_select": "Select or unselect the photo"
+	"check_key_select": "Select or unselect the photo",
+	"warning_files": "{warning} Files: {files}",
+	"warning_more": "+{count}",
+	"drop_busy": "Wait until the current action is done, then drop the file again.",
+	"select_too_many": "At most 1000 images can be changed at once. Unselect some."
 }

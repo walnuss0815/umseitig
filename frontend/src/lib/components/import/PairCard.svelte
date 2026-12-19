@@ -6,40 +6,56 @@
 	import { addBack } from '#lib/import/addBack.js';
 	import { m } from '#lib/paraglide/messages.js';
 
-	// With `onBackAdded` the card takes a dropped file as the back of the photo.
+	// With `onBackAdded` the card takes a dropped file as the back of the photo, unless `busy`.
 	let {
 		pair,
 		actions,
-		onBackAdded
-	}: { pair: PairOut; actions?: Snippet; onBackAdded?: () => void | Promise<void> } = $props();
+		onBackAdded,
+		busy = false
+	}: {
+		pair: PairOut;
+		actions?: Snippet;
+		onBackAdded?: () => void | Promise<void>;
+		busy?: boolean;
+	} = $props();
 
 	let dragging = $state(false);
 	let sending = false;
+	// dragenter and dragleave come in pairs per element; relatedTarget is null in Safari
+	let depth = 0;
 
 	const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
 
-	function over(event: DragEvent) {
+	function enter(event: DragEvent) {
 		if (!hasFiles(event)) return;
 		event.preventDefault();
+		depth += 1;
 		dragging = true;
 	}
 
-	function leave(event: DragEvent) {
-		if (!(event.currentTarget as Node).contains(event.relatedTarget as Node | null)) {
-			dragging = false;
-		}
+	function over(event: DragEvent) {
+		if (hasFiles(event)) event.preventDefault();
+	}
+
+	function leave() {
+		depth = Math.max(0, depth - 1);
+		if (depth === 0) dragging = false;
 	}
 
 	async function drop(event: DragEvent) {
 		if (!hasFiles(event)) return;
 		event.preventDefault();
+		depth = 0;
 		dragging = false;
 		const files = Array.from(event.dataTransfer?.files ?? []);
 		if (files.length !== 1) {
 			toast.error(m.drop_one_file());
 			return;
 		}
-		if (sending) return;
+		if (busy || sending) {
+			toast.error(m.drop_busy());
+			return;
+		}
 		sending = true;
 		await addBack(pair.photo_id, pair.version, files[0]);
 		sending = false;
@@ -50,7 +66,7 @@
 <div
 	class="relative grid gap-2 rounded-lg border p-2 {dragging ? 'border-primary bg-muted' : ''}"
 	data-drop-target={onBackAdded ? '' : undefined}
-	ondragenter={onBackAdded ? over : undefined}
+	ondragenter={onBackAdded ? enter : undefined}
 	ondragover={onBackAdded ? over : undefined}
 	ondragleave={onBackAdded ? leave : undefined}
 	ondrop={onBackAdded ? drop : undefined}

@@ -185,5 +185,9 @@
 	"bulk_done": "Geändert: {count}",
 	"drop_here": "Loslassen, um als Rückseite hinzuzufügen",
 	"drop_one_file": "Bitte nur eine Datei auf einmal ablegen.",
-	"check_key_select": "Foto auswählen oder abwählen"
+	"check_key_select": "Foto auswählen oder abwählen",
+	"warning_files": "{warning} Dateien: {files}",
+	"warning_more": "+{count}",
+	"drop_busy": "Warte, bis die aktuelle Aktion fertig ist, und lege die Datei dann erneut ab.",
+	"select_too_many": "Es können höchstens 1000 Bilder auf einmal geändert werden. Wähle einige ab."
 }
