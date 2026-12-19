@@ -138,9 +138,10 @@ def _render(
         _save(small, data_dir / paths[str(size)], format="WEBP", quality=80)
     _save(image, data_dir / paths["full"], format="JPEG", quality=90)
     versions = existing_versions(data_dir, side_id)
-    for old in sorted(versions)[:-1]:
-        for path in versions[old]:
-            path.unlink(missing_ok=True)
+    for old in sorted(versions):
+        if old < edit_version:  # a late render must not delete a newer version
+            for path in versions[old]:
+                path.unlink(missing_ok=True)
 
 
 def render_previews(

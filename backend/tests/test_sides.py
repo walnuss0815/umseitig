@@ -193,8 +193,11 @@ def test_older_versions_are_deleted_after_a_render(scene: Scene) -> None:
     assert not any(scene.path(front, 1, k).exists() for k in ("400", "2048", "full"))
     assert all(scene.path(front, 2, k).is_file() for k in ("400", "2048", "full"))
     assert (scene.settings.data_dir / raw_relpath(front.id)).is_file()
-    scene.render(front, 1)  # a late render of an older version removes itself again
-    assert not scene.path(front, 1).exists() and scene.path(front, 2).is_file()
+    # a late render of an older version never deletes a newer one, the next render clears it
+    scene.render(front, 1)
+    assert scene.path(front, 1).is_file() and scene.path(front, 2).is_file()
+    scene.render(front, 3)
+    assert not scene.path(front, 1).exists() and not scene.path(front, 2).exists()
 
 
 def test_render_job_without_a_side_does_nothing(
