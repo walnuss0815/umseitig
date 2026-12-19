@@ -186,11 +186,91 @@ def test_unrecognised(text: str) -> None:
     assert (parsed.value, parsed.error) == (None, "unrecognised")
 
 
-def test_season_without_year_follows_period() -> None:
+@pytest.mark.parametrize("text", ["Sommer", "Ostern", "Weihnachten", "Mai", "Juni"])
+def test_no_suggestion_without_day_and_month(text: str) -> None:
     period = Period(date(1974, 1, 1), date(1974, 12, 31))
-    parsed = parse_date("Sommer", today=TODAY, period=period)
-    assert parsed.error == "no_year"
-    assert parsed.suggestion == datetime(1974, 6, 1, 12)
+    parsed = parse_date(text, today=TODAY, period=period)
+    assert (parsed.value, parsed.error, parsed.suggestion) == (None, "no_year", None)
+
+
+def test_no_suggestion_when_date_lies_outside_period() -> None:
+    period = Period(date(1974, 6, 1), date(1974, 8, 31))
+    parsed = parse_date("13.5.", today=TODAY, period=period)
+    assert (parsed.error, parsed.suggestion) == ("no_year", None)
+
+
+def test_suggestion_picks_the_one_year_that_fits_a_two_year_period() -> None:
+    period = Period(date(1974, 11, 1), date(1975, 3, 31))
+    parsed = parse_date("24.12.", today=TODAY, period=period)
+    assert parsed.suggestion == datetime(1974, 12, 24, 12)
+    assert parse_date("24. Dezember", today=TODAY, period=period).suggestion == parsed.suggestion
+
+
+def test_suggestion_for_named_month_with_day() -> None:
+    period = Period(date(1974, 1, 1), date(1974, 12, 31))
+    assert parse_date("13. Mai", today=TODAY, period=period).suggestion == datetime(1974, 5, 13, 12)
+
+
+@pytest.mark.parametrize("text", ["13.5", "13.05", "31.12"])
+def test_day_month_without_trailing_dot_when_first_number_is_no_month(text: str) -> None:
+    period = Period(date(1974, 1, 1), date(1974, 12, 31))
+    parsed = parse_date(text, today=TODAY, period=period)
+    assert (parsed.value, parsed.error) == (None, "no_year")
+    assert parsed.suggestion is not None
+    assert parse_date(text, today=TODAY).suggestion is None
+
+
+def test_month_year_wins_when_first_number_is_a_month() -> None:
+    assert parse_date("12.05", today=TODAY).value == datetime(1905, 12, 1, 12)
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("Winter 74/75", datetime(1974, 12, 1, 12)),
+        ("Winter 1974/1975", datetime(1974, 12, 1, 12)),
+        ("Winter 99/00", datetime(1999, 12, 1, 12)),
+    ],
+)
+def test_winter_second_year(text: str, value: datetime) -> None:
+    assert parse_date(text, today=TODAY).value == value
+
+
+@pytest.mark.parametrize(
+    "text", ["Winter 1974/76", "Winter 74/74", "Winter 1974/76x", "Sommer 1974/75", "Ostern 74/75"]
+)
+def test_second_year_must_follow_winter(text: str) -> None:
+    assert parse_date(text, today=TODAY).error == "unrecognised"
+
+
+def test_range_ending_in_the_future() -> None:
+    assert parse_date("2020-2030", today=TODAY).error == "future"
+    assert parse_date("2020–30", today=TODAY).error == "future"
+    assert parse_date("2020-2026", today=TODAY).value == datetime(2020, 1, 1, 12)
+
+
+def test_decomposed_umlaut() -> None:
+    parsed = parse_date("Fru\u0308hjahr 1974", today=TODAY)
+    assert parsed.value == datetime(1974, 3, 1, 12)
+    assert parsed.text == "Fru\u0308hjahr 1974"
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "precision"),
+    [
+        ("June 14, 1974", datetime(1974, 6, 14, 12), "day"),
+        ("June 14th, 1974", datetime(1974, 6, 14, 12), "day"),
+        ("Jun 1st, 74", datetime(1974, 6, 1, 12), "day"),
+        ("June 14, 1974 15:30", datetime(1974, 6, 14, 15, 30), "minute"),
+        ("14th June 1974", datetime(1974, 6, 14, 12), "day"),
+        ("1st May 1974", datetime(1974, 5, 1, 12), "day"),
+        ("22nd Mar 74", datetime(1974, 3, 22, 12), "day"),
+        ("June 14", datetime(1914, 6, 1, 12), "month"),
+    ],
+)
+def test_english_dates(text: str, value: datetime, precision: str) -> None:
+    parsed = parse_date(text, today=TODAY)
+    assert (parsed.value, parsed.precision, parsed.error) == (value, precision, None)
 
 
 @pytest.fixture

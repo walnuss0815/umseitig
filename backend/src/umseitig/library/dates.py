@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -106,13 +107,15 @@ _TIME = r"(?:(?:\s+|t)(\d{1,2}):(\d{2}))?"
 _WORD = r"([^\W\d_]+)"
 
 _APPROX = re.compile(r"(?:ca\.\s*|ca\s+|circa\s+|um\s+|around\s+|about\s+)")
-_NO_YEAR = re.compile(rf"(\d{{1,2}})\.{_MONTH}\.")
+_NO_YEAR = re.compile(rf"(\d{{1,2}})\.{_MONTH}(\.?)")
 _ISO = re.compile(rf"(\d{{4}})[-./](\d{{1,2}})[-./](\d{{1,2}}){_TIME}")
 _NUMERIC = re.compile(rf"(\d{{1,2}})[./-](\d{{1,2}})[./-]{_YEAR}{_TIME}")
 _ISO_MONTH = re.compile(rf"(\d{{4}})[-./]{_MONTH}")
 _MONTH_YEAR = re.compile(rf"(\d{{1,2}})[./-]{_YEAR}")
-_NAMED = re.compile(rf"(?:(\d{{1,2}})\.?\s*)?{_WORD}\.?(?:\s+{_YEAR})?{_TIME}")
-_SPECIAL_DATE = re.compile(rf"{_WORD}\.?(?:\s+{_YEAR}(?:/(?:\d{{4}}|\d{{2}}))?)?")
+_ORDINAL = r"(?:st|nd|rd|th)"
+_NAMED = re.compile(rf"(?:(\d{{1,2}})(?:{_ORDINAL}|\.)?\s*)?{_WORD}\.?(?:\s+{_YEAR})?{_TIME}")
+_MONTH_FIRST = re.compile(rf"{_WORD}\.?\s+(\d{{1,2}}){_ORDINAL}?,\s*{_YEAR}{_TIME}")
+_SPECIAL_DATE = re.compile(rf"{_WORD}\.?(?:\s+{_YEAR}(?:/(\d{{4}}|\d{{2}}))?)?")
 _RANGE = re.compile(r"(\d{4})\s*[–—-]\s*(\d{4}|\d{2})")
 _DECADE = re.compile(r"['’]?(\d{2}|\d{4})(?:er(?:[\s-]+jahre)?|s)")
 _YEAR_ONLY = re.compile(_YEAR)
@@ -134,11 +137,14 @@ def _year(token: str, period: Period | None, width: int = 0) -> int:
     return 1900 + yy
 
 
-def _no_year(build: Callable[[int], datetime], period: Period | None) -> NoReturn:
-    suggestion = None
-    if period and period.start.year == period.end.year:
-        with suppress(ValueError):
-            suggestion = build(period.start.year)
+def _no_year(build: Callable[[int], date], period: Period | None) -> NoReturn:
+    fits = []
+    if period:
+        for year in range(period.start.year, period.end.year + 1):
+            with suppress(ValueError):
+                if period.start <= build(year) <= period.end:
+                    fits.append(year)
+    suggestion = _noon(build(fits[0])) if len(fits) == 1 else None
     raise _Reject("no_year", suggestion)
 
 
@@ -150,13 +156,14 @@ def _stamp(
     return datetime(year, month, day, int(hour), int(minute)), "minute"
 
 
-def _interpret(s: str, period: Period | None) -> tuple[datetime, Precision, bool]:
+def _interpret(s: str, period: Period | None, today: date) -> tuple[datetime, Precision, bool]:
     approximate = False
     if m := _APPROX.match(s):
         approximate, s = True, s[m.end() :]
-    if m := _NO_YEAR.fullmatch(s):
+    # `13.5` is a day and month only when it cannot be month and year, `13.5.` always is
+    if (m := _NO_YEAR.fullmatch(s)) and (m[3] or int(m[1]) > 12):
         day, month = int(m[1]), int(m[2])
-        _no_year(lambda y: datetime(y, month, day, 12), period)
+        _no_year(lambda y: date(y, month, day), period)
     s = s.rstrip(".")
 
     if m := _ISO.fullmatch(s):
@@ -170,10 +177,15 @@ def _interpret(s: str, period: Period | None) -> tuple[datetime, Precision, bool
         return datetime(int(m[1]), int(m[2]), 1, 12), "month", approximate
     if m := _MONTH_YEAR.fullmatch(s):
         return datetime(_year(m[2], period), int(m[1]), 1, 12), "month", approximate
+    if (m := _MONTH_FIRST.fullmatch(s)) and m[1] in _MONTHS:
+        value, precision = _stamp(_year(m[3], period), _MONTHS[m[1]], int(m[2]), m[4], m[5])
+        return value, precision, approximate
     if (m := _NAMED.fullmatch(s)) and m[2] in _MONTHS:
         month, day = _MONTHS[m[2]], int(m[1] or 1)
         if m[3] is None:
-            _no_year(lambda y: datetime(y, month, day, 12), period)
+            if m[1] is None:
+                raise _Reject("no_year")
+            _no_year(lambda y: date(y, month, day), period)
         year = _year(m[3], period)
         if m[1] is None and m[4] is None:
             return datetime(year, month, 1, 12), "month", approximate
@@ -184,14 +196,20 @@ def _interpret(s: str, period: Period | None) -> tuple[datetime, Precision, bool
     if (m := _SPECIAL_DATE.fullmatch(s)) and m[1] in _SPECIAL:
         precision, make = _SPECIAL[m[1]]
         if m[2] is None:
-            _no_year(lambda y: _noon(make(y)), period)
-        return _noon(make(_year(m[2], period))), precision, True
+            raise _Reject("no_year")
+        year = _year(m[2], period)
+        # only winter spans two years, and the second must be the one right after the first
+        if m[3] and (m[1] != "winter" or int(m[3]) != (year + 1) % 10 ** len(m[3])):
+            raise _Reject("unrecognised")
+        return _noon(make(year)), precision, True
     if m := _RANGE.fullmatch(s):
         start, end = int(m[1]), int(m[2])
         if len(m[2]) == 2:
             end += start // 100 * 100 + (100 if end <= start % 100 else 0)
         if end <= start:
             raise _Reject("unrecognised")
+        if end > today.year:
+            raise _Reject("future")
         return datetime(start, 1, 1, 12), "year", True
     if m := _DECADE.fullmatch(s):
         year = _year(m[1], period, width=9)
@@ -204,11 +222,11 @@ def _interpret(s: str, period: Period | None) -> tuple[datetime, Precision, bool
 
 
 def parse_date(text: str, *, today: date, period: Period | None = None) -> ParsedDate:
-    s = " ".join(text.lower().split())
+    s = " ".join(unicodedata.normalize("NFC", text).lower().split())
     if not s:
         return ParsedDate(None, None, False, text, None, None)
     try:
-        value, precision, approximate = _interpret(s, period)
+        value, precision, approximate = _interpret(s, period, today)
     except _Reject as rejected:
         suggestion = rejected.suggestion
         if suggestion and suggestion.date() > today:
