@@ -79,8 +79,11 @@ def allowed(expr: str) -> bool:
         part = part.strip()
         try:
             ok = _parse(re.findall(r"[()]|[^\s()]+", part))
+        except IndexError:  # "MIT WITH" without an exception id
+            ok = False
         except ValueError:  # free text such as a trove classifier
-            ok = part.lower().startswith(ALLOWED_PREFIXES)
+            low = part.lower()
+            ok = low.startswith(ALLOWED_PREFIXES) and not re.search(r"\b(a?gpl|gnu general|affero)", low)
         if not ok:
             return False
     return True

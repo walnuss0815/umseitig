@@ -29,6 +29,9 @@ _spec.loader.exec_module(check_licenses)
         ("GNU Lesser General Public License v3 (LGPLv3)", True),
         ("GNU General Public License v3 (GPLv3)", False),
         ("BSD License", True),
+        ("MIT and GPL-3.0", False),
+        ("MIT License AND GPL", False),
+        ("MIT WITH", False),
     ],
 )
 def test_allowed(expr: str, ok: bool) -> None:
