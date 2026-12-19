@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -10,10 +11,14 @@ from sqlalchemy.orm import Session
 from umseitig.app import create_app
 from umseitig.auth.deps import public
 from umseitig.config import Settings
-from umseitig.models import Album, ImportSession, Tag, User
+from umseitig.models import Album, ChangeLog, ImportSession, Photo, PhotoSide, SourceFile, Tag, User
+from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 42
+ROUTE_COUNT = 50
+PHOTO_ID = uuid.UUID(int=1)
+CHANGE_ID = uuid.UUID(int=2)
+BATCH_ID = uuid.UUID(int=3)
 START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
@@ -49,6 +54,19 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api/v1/import/status", None, "editor"),
     ("GET", "/api/v1/import/check", None, "editor"),
     ("POST", "/api/v1/dates/parse", {"text": "14.6.74"}, "viewer"),
+    ("GET", "/api/v1/photos", None, "viewer"),
+    ("GET", "/api/v1/photos/{photo}", None, "viewer"),
+    ("GET", "/api/v1/photos/{photo}/download", None, "viewer"),
+    ("PATCH", "/api/v1/photos/{photo}", {"version": 1, "caption": "c"}, "editor"),
+    ("GET", "/api/v1/photos/{photo}/history", None, "editor"),
+    ("POST", "/api/v1/photos/{photo}/undo", {"change_id": str(CHANGE_ID)}, "editor"),
+    ("POST", "/api/v1/changes/{batch}/undo", None, "editor"),
+    (
+        "POST",
+        "/api/v1/photos/bulk",
+        {"items": [{"photo_id": str(PHOTO_ID), "version": 1}], "set": {"add_tags": ["x"]}},
+        "editor",
+    ),
 ]
 
 
@@ -92,6 +110,7 @@ def test_role_matrix(
     body: dict[str, Any] | None,
     min_role: str,
     actor: str,
+    settings: Settings,
 ) -> None:
     target = make_user("viewer", username="target")
     session = ImportSession(
@@ -99,12 +118,42 @@ def test_role_matrix(
     )
     album, tag = Album(name="Album"), Tag(name="Tag", name_key="tag")
     db.add_all([session, album, tag])
+    photo = Photo(id=PHOTO_ID, visible=True, caption="b")
+    db.add(photo)
+    db.flush()
+    file = SourceFile(channel="upload", original_name="a.jpg", state="imported")
+    db.add(file)
+    db.flush()
+    front = PhotoSide(
+        source_file_id=file.id, page_index=0, kind="front", photo_id=photo.id, width=1, height=1
+    )
+    db.add(front)
+    db.add(
+        ChangeLog(
+            id=CHANGE_ID,
+            photo_id=photo.id,
+            field="caption",
+            old_value="a",
+            new_value="b",
+            batch_id=BATCH_ID,
+        )
+    )
     db.commit()
+    jpeg = settings.data_dir / preview_relpaths(front.id, 0)["full"]
+    jpeg.parent.mkdir(parents=True)
+    jpeg.write_bytes(b"jpeg")
     if actor != "anonymous":
         login_as(actor)
     response = client.request(
         method,
-        path.format(id=target.id, session=session.id, album=album.id, tag=tag.id),
+        path.format(
+            id=target.id,
+            session=session.id,
+            album=album.id,
+            tag=tag.id,
+            photo=PHOTO_ID,
+            batch=BATCH_ID,
+        ),
         json=body,
         headers={"X-Umseitig": "1"},
     )

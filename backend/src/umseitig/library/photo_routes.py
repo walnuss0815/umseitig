@@ -1,0 +1,92 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
+
+from umseitig.auth.deps import Role, at_least, require_role
+from umseitig.db import DbSession
+from umseitig.library import photos
+from umseitig.library.schemas import (
+    BulkIn,
+    BulkResult,
+    HistoryOut,
+    PhotoOut,
+    PhotoPage,
+    PhotoPatch,
+    UndoIn,
+)
+from umseitig.models import User
+from umseitig.storage.previews import preview_relpaths
+
+router = APIRouter(prefix="/api/v1")
+
+Viewer = Annotated[User, Depends(require_role(Role.viewer))]
+Editor = Annotated[User, Depends(require_role(Role.editor))]
+
+
+@router.get("/photos")
+def list_photos(
+    _: Viewer,
+    db: DbSession,
+    album_id: uuid.UUID | None = None,
+    tag_id: uuid.UUID | None = None,
+    undated: bool = False,
+    crop_check: bool = False,
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = photos.PAGE,
+) -> PhotoPage:
+    return photos.photo_page(
+        db,
+        album_id=album_id,
+        tag_id=tag_id,
+        undated=undated,
+        crop_check=crop_check,
+        cursor=cursor,
+        limit=limit,
+    )
+
+
+@router.post("/photos/bulk")
+def bulk(body: BulkIn, user: Editor, db: DbSession) -> BulkResult:
+    return photos.bulk_edit(db, user, body)
+
+
+@router.get("/photos/{photo_id}")
+def get_photo(photo_id: uuid.UUID, user: Viewer, db: DbSession) -> PhotoOut:
+    photo = photos.get_photo(db, photo_id, editor=at_least(Role(user.role), Role.editor))
+    return photos.photo_out(db, photo)
+
+
+@router.patch("/photos/{photo_id}")
+def patch_photo(photo_id: uuid.UUID, body: PhotoPatch, user: Editor, db: DbSession) -> PhotoOut:
+    return photos.patch_photo(db, user, photo_id, body)
+
+
+@router.get("/photos/{photo_id}/history")
+def photo_history(photo_id: uuid.UUID, _: Editor, db: DbSession) -> list[HistoryOut]:
+    return photos.history(db, photo_id)
+
+
+@router.post("/photos/{photo_id}/undo")
+def undo(photo_id: uuid.UUID, body: UndoIn, user: Editor, db: DbSession) -> PhotoOut:
+    return photos.undo_change(db, user, photo_id, body.change_id)
+
+
+@router.post("/changes/{batch_id}/undo")
+def undo_batch(batch_id: uuid.UUID, user: Editor, db: DbSession) -> BulkResult:
+    return photos.undo_batch(db, user, batch_id)
+
+
+@router.get("/photos/{photo_id}/download")
+def download(photo_id: uuid.UUID, user: Viewer, db: DbSession, request: Request) -> FileResponse:
+    photo = photos.get_photo(db, photo_id, editor=at_least(Role(user.role), Role.editor))
+    front = photos.front_of(db, photo)
+    path = (
+        request.app.state.settings.data_dir / preview_relpaths(front.id, front.edit_version)["full"]
+    )
+    if not path.is_file():
+        raise photos.refuse(404, "preview_pending")
+    day = photo.date_value
+    stamp = f"{day.year:04d}-{day.month:02d}-{day.day:02d}" if day else "undated"
+    return FileResponse(path, media_type="image/jpeg", filename=f"{stamp}_{photo.id.hex[-8:]}.jpg")

@@ -2,10 +2,10 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, object_session
 
-from umseitig.models import AlbumPhoto, ChangeLog, Photo, PhotoSide
+from umseitig.models import Album, AlbumPhoto, ChangeLog, Photo, PhotoSide, Tag
 
 TEXT_FIELDS = ("own_description", "back_text", "back_names", "caption")
 
@@ -40,10 +40,60 @@ def _db(photo: Photo) -> Session:
     return db
 
 
-def _side(photo: Photo, kind: str) -> PhotoSide | None:
+def side_of(photo: Photo, kind: str) -> PhotoSide | None:
     return _db(photo).scalar(
         select(PhotoSide).where(PhotoSide.photo_id == photo.id, PhotoSide.kind == kind)
     )
+
+
+def tag_key(name: str) -> str:
+    return name.casefold().strip()
+
+
+def resolve_tags(db: Session, names: list[str]) -> list[Tag]:
+    """Existing tags by `name_key`, missing ones created; the same name twice gives one tag."""
+    keys: dict[str, str] = {}
+    for name in names:
+        if name.strip():
+            keys.setdefault(tag_key(name), name.strip())  # the first spelling names a new tag
+    found = {t.name_key: t for t in db.scalars(select(Tag).where(Tag.name_key.in_(keys)))}
+    for key, name in keys.items():
+        # shortcut: two requests creating the same new tag at once fail on the unique key,
+        # upgrade to a retry when that shows up.
+        if key not in found:
+            found[key] = Tag(name=name, name_key=key)
+            db.add(found[key])
+    return list(found.values())
+
+
+def _set_albums(photo: Photo, album_ids: list[Any]) -> None:
+    db = _db(photo)
+    wanted = {uuid.UUID(str(a)) for a in album_ids}
+    if wanted - set(db.scalars(select(Album.id).where(Album.id.in_(wanted)))):
+        raise LookupError("album does not exist")
+    rows = {
+        r.album_id: r for r in db.scalars(select(AlbumPhoto).where(AlbumPhoto.photo_id == photo.id))
+    }
+    sides = select(PhotoSide.id).where(PhotoSide.photo_id == photo.id)
+    for album_id, row in rows.items():
+        if album_id not in wanted:
+            db.delete(row)
+            # a cover may only be a photo that is in the album
+            db.execute(
+                update(Album)
+                .where(Album.id == album_id, Album.cover_side_id.in_(sides))
+                .values(cover_side_id=None)
+            )
+    for album_id in sorted(wanted - rows.keys()):
+        last = db.scalar(
+            select(func.max(AlbumPhoto.position)).where(AlbumPhoto.album_id == album_id)
+        )
+        db.add(
+            AlbumPhoto(
+                album_id=album_id, photo_id=photo.id, position=0 if last is None else last + 1
+            )
+        )
+    db.flush()
 
 
 def field_value(photo: Photo, field: str) -> Any:
@@ -72,7 +122,7 @@ def field_value(photo: Photo, field: str) -> Any:
             return sorted(str(album_id) for album_id in ids)
         case "front.rotation" | "back.rotation" | "front.crop" | "back.crop":
             kind, attribute = field.split(".")
-            side = _side(photo, kind)
+            side = side_of(photo, kind)
             return getattr(side, attribute) if side else None
     raise ValueError(f"unknown field {field!r}")
 
@@ -89,9 +139,13 @@ def apply_field_value(photo: Photo, field: str, value: Any) -> None:
         photo.place_name = value["name"]
         photo.latitude = value["latitude"]
         photo.longitude = value["longitude"]
+    elif field == "tags":
+        photo.tags = resolve_tags(_db(photo), value)
+    elif field == "albums":
+        _set_albums(photo, value)
     elif field in ("front.rotation", "back.rotation", "front.crop", "back.crop"):
         kind, attribute = field.split(".")
-        side = _side(photo, kind)
+        side = side_of(photo, kind)
         if side is None:
             raise LookupError(f"photo has no {kind} side")
         setattr(side, attribute, value)

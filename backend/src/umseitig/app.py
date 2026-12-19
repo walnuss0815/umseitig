@@ -9,7 +9,7 @@ from umseitig.db import make_engine
 from umseitig.imports import check_routes, upload_routes
 from umseitig.imports import routes as import_routes
 from umseitig.imports.upload_guard import UploadGuard
-from umseitig.library import albums, tags
+from umseitig.library import albums, photo_routes, photos, tags
 from umseitig.library import routes as library_routes
 from umseitig.spa import default_static_dir, mount_spa
 from umseitig.users import routes as user_routes
@@ -20,6 +20,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.settings = settings
     app.state.engine = make_engine(settings.database_url)
     app.state.login_limiter = LoginLimiter()
+    app.add_exception_handler(photos.Refusal, photos.refusal_response)
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(UploadGuard)
     app.include_router(health.router)
@@ -31,5 +32,6 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(library_routes.router)
     app.include_router(albums.router)
     app.include_router(tags.router)
+    app.include_router(photo_routes.router)
     mount_spa(app, settings.static_dir or default_static_dir())
     return app
