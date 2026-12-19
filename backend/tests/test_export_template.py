@@ -156,8 +156,8 @@ def test_all_names_in_back_text_leaves_no_line() -> None:
             dt.datetime(1974, 12, 24, 12),
             "day",
             True,
-            "Date: 1974-12-24 (approximate)",
-            "Datum: 1974-12-24 (ungefähr)",
+            "Date: 24 December 1974 (approximate)",
+            "Datum: 24. Dezember 1974 (ungefähr)",
         ),
         (
             dt.datetime(1874, 7, 4, 12),
@@ -173,6 +173,12 @@ def test_date_notes(
 ) -> None:
     assert note(date, precision, approximate, "en") == english
     assert note(date, precision, approximate, "de") == german
+
+
+def test_approximate_minute_shows_the_day_only() -> None:
+    date = dt.datetime(1974, 5, 3, 15, 30)
+    assert note(date, "minute", True, "en") == "Date: 3 May 1974 (approximate)"
+    assert note(date, "minute", True, "de") == "Datum: 3. Mai 1974 (ungefähr)"
 
 
 def test_no_date_note_for_exact_dates_or_no_date() -> None:

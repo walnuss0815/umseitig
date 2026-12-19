@@ -24,6 +24,7 @@ WORDS = {
         "season": "season",
         "decade": "decade",
         "decade_suffix": "s",
+        "day_dot": "",
     },
     "de": {
         "date": "Datum",
@@ -33,6 +34,7 @@ WORDS = {
         "season": "Jahreszeit",
         "decade": "Jahrzehnt",
         "decade_suffix": "er",
+        "day_dot": ".",
     },
 }
 
@@ -78,7 +80,7 @@ def _date_note(photo: Photo, language: str) -> str:
         "season": f"{SEASONS[language][date.month % 12 // 3]} {date.year}",
         "month": f"{month} {date.year}",
         "year": str(date.year),
-    }.get(precision, f"{date.year:04d}-{date.month:02d}-{date.day:02d}")
+    }.get(precision, f"{date.day}{words['day_dot']} {month} {date.year}")
     # a decade is approximate by nature, so it is named as what it is
     label = words["approximate" if photo.date_approximate and precision != "decade" else precision]
     return f"{words['date']}: {shown} ({label})"
