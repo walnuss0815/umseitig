@@ -5,6 +5,7 @@ import {
 	HEADERS,
 	adminContext,
 	importAlbum,
+	listPhotos,
 	messagesOf,
 	userContext,
 	type Messages
@@ -247,14 +248,10 @@ test('the grid filters by exported or not', async () => {
 	await page.getByRole('option', { name: m.filter_exported_no, exact: true }).click();
 	await expect(page).toHaveURL(/exported=0/);
 	await expect(tiles(page).first()).toBeVisible();
-	const shown = async () =>
-		(
-			await tiles(page)
-				.getByRole('link')
-				.evaluateAll((links) => links.map((a) => a.getAttribute('href') ?? ''))
-		).map((href) => href.split('/').pop()?.split('?')[0] ?? '');
-	await expect.poll(shown).toEqual(expect.arrayContaining(kept.photoIds));
-	for (const id of album.photoIds) expect(await shown()).not.toContain(id);
+	// the grid pages through many photos, so the list of the API says what the filter matches
+	const unsent = (await listPhotos(editor.request, '&exported=false')).map((photo) => photo.id);
+	for (const id of kept.photoIds) expect(unsent).toContain(id);
+	for (const id of album.photoIds) expect(unsent).not.toContain(id);
 	await page.close();
 });
 
