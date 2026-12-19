@@ -214,6 +214,9 @@ test('phone layout', async () => {
 	}
 });
 
+// real dragleave events carry the pointer position
+const INSIDE = { clientX: 300, clientY: 300 };
+
 const files = (pair: Locator) => pair.locator('figcaption');
 
 // A warning with the files it is about: three names at most, then "+N".
@@ -682,16 +685,38 @@ test('dropping files on a pair adds the back, elsewhere nothing happens', async 
 
 	await dragFiles(target, 'dragenter', scan('back-0.jpg', 'x.jpg'));
 	await expect(pair.getByText(m.drop_here)).toBeVisible();
-	await target.dispatchEvent('dragleave');
+	await target.dispatchEvent('dragleave', INSIDE);
 	await expect(pair.getByText(m.drop_here)).toHaveCount(0);
 
 	// entering a child before the card is left (and no relatedTarget, as in Safari) keeps the highlight
 	const figure = pair.locator('figure').first();
 	await dragFiles(target, 'dragenter', scan('back-0.jpg', 'x.jpg'));
 	await dragFiles(figure, 'dragenter', scan('back-0.jpg', 'x.jpg'));
-	await target.dispatchEvent('dragleave');
+	await target.dispatchEvent('dragleave', INSIDE);
 	await expect(pair.getByText(m.drop_here)).toBeVisible();
-	await figure.dispatchEvent('dragleave');
+	await figure.dispatchEvent('dragleave', INSIDE);
+	await expect(pair.getByText(m.drop_here)).toHaveCount(0);
+
+	// a drag that ends without matching dragleave events does not leave the highlight stuck
+	const windowEvent = (type: string, init: { clientX?: number; clientY?: number }) =>
+		page.evaluate(({ t, i }) => window.dispatchEvent(new DragEvent(t, i)), { t: type, i: init });
+	for (const [type, init] of [
+		['dragend', {}],
+		['drop', {}],
+		['dragleave', { clientX: -1, clientY: 100 }]
+	] as const) {
+		await dragFiles(target, 'dragenter', scan('back-0.jpg', 'x.jpg'));
+		await dragFiles(figure, 'dragenter', scan('back-0.jpg', 'x.jpg'));
+		await target.dispatchEvent('dragleave', INSIDE);
+		await expect(pair.getByText(m.drop_here)).toBeVisible();
+		await windowEvent(type, init);
+		await expect(pair.getByText(m.drop_here), type).toHaveCount(0);
+	}
+	// a leave inside the window does not end it
+	await dragFiles(target, 'dragenter', scan('back-0.jpg', 'x.jpg'));
+	await windowEvent('dragleave', { clientX: 300, clientY: 300 });
+	await expect(pair.getByText(m.drop_here)).toBeVisible();
+	await target.dispatchEvent('dragleave', INSIDE);
 	await expect(pair.getByText(m.drop_here)).toHaveCount(0);
 
 	await dragFiles(target, 'drop', scan('back-0.jpg', 'x.jpg'), scan('back-1.png', 'y.png'));
@@ -700,7 +725,7 @@ test('dropping files on a pair adds the back, elsewhere nothing happens', async 
 	await expect(files(pair).nth(1)).toHaveText('');
 
 	await dragFiles(target, 'drop', scan('back-0.jpg', 'dropped.jpg'));
-	await expect(files(pair).nth(1)).toHaveText('dropped.jpg', { timeout: 15_000 });
+	await expect(files(pair).nth(1)).toHaveText('dropped.jpg');
 	expect(sent).toBe(1);
 	await page.unroute('**/api/v1/photos/*/back');
 
@@ -743,8 +768,10 @@ test('session view: select photos, discard them and discard all', async () => {
 	await expect(page.getByTestId('photo-count')).toHaveText('0');
 });
 
-test('selected items that vanish on the next poll are dropped from the selection', async () => {
-	const side = (n: number) => ({
+const ghostPair = (n: number) => ({
+	photo_id: `00000000-0000-4000-8000-00000000020${n}`,
+	version: 3,
+	front: {
 		id: `00000000-0000-4000-8000-00000000010${n}`,
 		file_name: `gone${n}.jpg`,
 		is_blank: false,
@@ -752,28 +779,25 @@ test('selected items that vanish on the next poll are dropped from the selection
 		page_index: 0,
 		preview_400: null,
 		preview_2048: null
-	});
-	const pair = (n: number) => ({
-		photo_id: `00000000-0000-4000-8000-00000000020${n}`,
-		version: 3,
-		front: side(n),
-		back: null
-	});
+	},
+	back: null
+});
+
+// Shows `pairs` in one closed load, whatever the real session holds.
+const withLoad = (body: Record<string, unknown>, pairs: ReturnType<typeof ghostPair>[]) => {
+	body.loads = [
+		{ number: 1, closed: true, confirmed: false, pairs, waiting_backs: [], warnings: [] }
+	];
+};
+
+test('selected items that vanish on the next poll are dropped from the selection', async () => {
+	const pair = ghostPair;
 	let vanished = false;
 	const sessionUrl = /\/api\/v1\/sessions\/[0-9a-f-]+$/;
 	await page.route(sessionUrl, async (route) => {
 		const response = await route.fetch();
 		const body = (await response.json()) as Record<string, unknown>;
-		body.loads = [
-			{
-				number: 1,
-				closed: true,
-				confirmed: false,
-				pairs: vanished ? [pair(1)] : [pair(1), pair(2)],
-				waiting_backs: [],
-				warnings: []
-			}
-		];
+		withLoad(body, vanished ? [pair(1)] : [pair(1), pair(2)]);
 		await route.fulfill({ response, json: body });
 	});
 	let body: { items: Record<string, unknown>[] } | null = null;
@@ -797,6 +821,73 @@ test('selected items that vanish on the next poll are dropped from the selection
 		.getByRole('button', { name: m.check_discard, exact: true })
 		.click();
 	await expect.poll(() => body?.items).toEqual([{ photo_id: pair(1).photo_id, version: 3 }]);
+
+	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
+	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed, {
+		timeout: 20_000
+	});
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('session view: a stale poll is ignored and drops wait for a running action', async () => {
+	let shown = [ghostPair(1), ghostPair(2)];
+	let hold = false;
+	let release!: () => void;
+	const poll = new Promise<void>((resolve) => (release = resolve));
+	let heldResolve!: () => void;
+	const held = new Promise<void>((resolve) => (heldResolve = resolve));
+	let finish!: () => void;
+	const action = new Promise<void>((resolve) => (finish = resolve));
+	let sent = 0;
+	await page.route(/\/api\/v1\/sessions\/[0-9a-f-]+$/, async (route) => {
+		const response = await route.fetch();
+		const body = (await response.json()) as Record<string, unknown>;
+		withLoad(body, shown);
+		if (hold) {
+			hold = false;
+			heldResolve();
+			await poll;
+		}
+		await route.fulfill({ response, json: body });
+	});
+	await page.route('**/api/v1/pairs/bulk', async (route) => {
+		await action;
+		await route.fulfill({ json: { changed: 1 } });
+	});
+	await page.route('**/api/v1/photos/*/back', async (route) => {
+		sent += 1;
+		await route.continue();
+	});
+	await page.goto('/import');
+	await page.getByLabel(m.import_album_name, { exact: true }).fill('Stale');
+	await page.getByRole('button', { name: m.import_start }).click();
+	const pairs = page.getByTestId('pair');
+	await expect(pairs).toHaveCount(2);
+
+	// the discard runs (held), a drop on the other pair is refused
+	await checkbox(page, 'gone2.jpg').check();
+	await bar().getByRole('button', { name: m.check_discard, exact: true }).click();
+	await page
+		.getByRole('dialog', { name: m.discard_selected_title })
+		.getByRole('button', { name: m.check_discard, exact: true })
+		.click();
+	await dragFiles(
+		pairs.first().locator('[data-drop-target]'),
+		'drop',
+		scan('back-0.jpg', 'busy.jpg')
+	);
+	await expect(page.getByText(m.drop_busy)).toBeVisible();
+	expect(sent).toBe(0);
+
+	// a poll that read the old state is still on its way when the action ends
+	hold = true;
+	await held;
+	shown = [ghostPair(1)];
+	finish();
+	await expect(pairs).toHaveCount(1);
+	release();
+	await page.waitForTimeout(500);
+	await expect(pairs).toHaveCount(1);
 
 	await page.getByRole('button', { name: m.session_stop, exact: true }).click();
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed, {
@@ -925,7 +1016,7 @@ test('dropping a file on a pair works in the import check', async () => {
 	const session = page.getByRole('region', { name: 'Dropcheck', exact: true });
 	const pair = session.getByTestId('pair').first();
 	await dragFiles(pair.locator('[data-drop-target]'), 'drop', scan('back-1.png', 'new.png'));
-	await expect(files(pair).nth(1)).toHaveText('new.png', { timeout: 15_000 });
+	await expect(files(pair).nth(1)).toHaveText('new.png');
 	await expect(pair).toBeFocused();
 
 	// a drop while an action runs is refused

@@ -33,8 +33,12 @@
 		dragging = true;
 	}
 
+	// dragover repeats while the pointer stays, so it also repairs a highlight that was reset too early
 	function over(event: DragEvent) {
-		if (hasFiles(event)) event.preventDefault();
+		if (!hasFiles(event)) return;
+		event.preventDefault();
+		depth = Math.max(depth, 1);
+		dragging = true;
 	}
 
 	function leave() {
@@ -42,11 +46,40 @@
 		if (depth === 0) dragging = false;
 	}
 
+	function reset() {
+		depth = 0;
+		dragging = false;
+	}
+
+	// A drag can end without a dragleave here: dropped elsewhere, cancelled, left the window or the
+	// element it entered was removed. The window is only listened to while the card is highlighted.
+	$effect(() => {
+		if (!dragging) return;
+		const outside = (event: DragEvent) => {
+			const { clientX: x, clientY: y } = event;
+			if (x <= 0 || y <= 0 || x >= innerWidth || y >= innerHeight) reset();
+		};
+		window.addEventListener('drop', reset);
+		window.addEventListener('dragend', reset);
+		window.addEventListener('dragleave', outside);
+		return () => {
+			window.removeEventListener('drop', reset);
+			window.removeEventListener('dragend', reset);
+			window.removeEventListener('dragleave', outside);
+		};
+	});
+
+	// The card shows another photo or back now.
+	const stamp = $derived(`${pair.photo_id}:${pair.version}`);
+	$effect(() => {
+		void stamp;
+		reset();
+	});
+
 	async function drop(event: DragEvent) {
 		if (!hasFiles(event)) return;
 		event.preventDefault();
-		depth = 0;
-		dragging = false;
+		reset();
 		const files = Array.from(event.dataTransfer?.files ?? []);
 		if (files.length !== 1) {
 			toast.error(m.drop_one_file());

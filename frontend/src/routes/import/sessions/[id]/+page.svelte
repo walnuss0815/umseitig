@@ -81,7 +81,14 @@
 	// Idle bookkeeping lives outside $state: it is only read inside poll responses.
 	let askedFor: string | null = null;
 
-	function update(next: SessionOut, response: Response) {
+	// Every request takes a number before it is sent; an answer older than the newest one
+	// already shown (a poll that overtook a reload) is ignored.
+	let sent = 0;
+	let applied = 0;
+
+	function update(next: SessionOut, response: Response, ticket: number): boolean {
+		if (ticket < applied) return false;
+		applied = ticket;
 		session = next;
 		selection.retain(
 			new Set(
@@ -106,6 +113,7 @@
 			askedFor = activity;
 			askToStop = true;
 		}
+		return true;
 	}
 
 	$effect(() => {
@@ -126,6 +134,7 @@
 			if (busyPolling || gone) return;
 			busyPolling = true;
 			clearTimeout(timer);
+			const ticket = ++sent;
 			try {
 				const {
 					data: next,
@@ -136,8 +145,7 @@
 				});
 				if (gone) return;
 				if (next) {
-					update(next, response);
-					closed = next.state === 'closed';
+					if (update(next, response, ticket)) closed = next.state === 'closed';
 				} else {
 					error = errorText(err, response);
 				}
@@ -176,10 +184,11 @@
 		if (!session) return;
 		selection.clear();
 		const index = cardEls().findIndex((card) => card.dataset.card === id);
+		const ticket = ++sent;
 		const { data: next, response } = await api.GET('/sessions/{session_id}', {
 			params: { path: { session_id: session.id } }
 		});
-		if (next) update(next, response);
+		if (next) update(next, response, ticket);
 		await tick();
 		const now = cardEls();
 		(
@@ -271,6 +280,7 @@
 		if (!session) return;
 		busy = true;
 		askToStop = false;
+		const ticket = ++sent;
 		try {
 			const {
 				data: next,
@@ -279,7 +289,7 @@
 			} = await api.POST('/sessions/{session_id}/stop', {
 				params: { path: { session_id: session.id } }
 			});
-			if (next) update(next, response);
+			if (next) update(next, response, ticket);
 			else error = errorText(err, response);
 		} catch {
 			error = m.error_unknown();
@@ -447,6 +457,7 @@
 								>
 									<PairCard
 										{pair}
+										{busy}
 										onBackAdded={load.closed ? () => reload(pair.photo_id) : undefined}
 									>
 										{#snippet actions()}
