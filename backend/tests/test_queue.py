@@ -6,11 +6,12 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from tests import jobhelpers
 from umseitig.config import Settings
-from umseitig.jobs import queue, registry
+from umseitig.jobs import queue, registry, worker
 from umseitig.jobs.locks import acquire_lock, release_lock
 from umseitig.jobs.queue import (
     BACKOFF,
@@ -213,6 +214,33 @@ def test_handler_retry_later_and_error(settings: Settings, db: Session) -> None:
         ),
     )
     assert load(db, error).state == "queued"
+
+
+@pytest.mark.parametrize("finish", ["complete", "fail"])
+def test_a_locked_database_when_finishing_does_not_end_the_worker(
+    settings: Settings, db: Session, monkeypatch: pytest.MonkeyPatch, finish: str
+) -> None:
+    monkeypatch.setattr(worker, "FINISH_BACKOFF", (0.01, 0.01))
+    real = getattr(queue, finish)
+    job_type = "test.echo" if finish == "complete" else "no.such.type"
+    job_id = enqueue(db, job_type, {"n": 2}, priority=Priority.IMPORT)
+    db.commit()
+    calls = 0
+
+    def locked_twice(engine: Engine, ended: UUID, *args: object) -> object:
+        nonlocal calls
+        if ended == job_id:
+            calls += 1
+            if calls <= 2:
+                raise OperationalError("UPDATE job", {}, Exception("database is locked"))
+        return real(engine, ended, *args)
+
+    monkeypatch.setattr(queue, finish, locked_twice)
+    if finish == "complete":
+        run_until(settings, lambda: load(db, job_id).state == "done")
+    else:
+        run_until(settings, lambda: load(db, job_id).error == "unknown job type")
+    assert calls == 3
 
 
 def test_heartbeat_stops_when_handler_raises_system_exit(

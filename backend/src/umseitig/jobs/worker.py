@@ -2,9 +2,12 @@ import logging
 import os
 import socket
 import threading
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
@@ -18,6 +21,8 @@ from umseitig.storage import previews as _previews  # noqa: F401  (registers pre
 log = logging.getLogger(__name__)
 
 PURGE_EVERY = timedelta(hours=1)
+# seconds between tries to record a job's end; together well within the lease
+FINISH_BACKOFF = (1, 2, 5, 10)
 
 
 def _now() -> datetime:
@@ -35,11 +40,26 @@ def _heartbeat(engine: Engine, job: queue.ClaimedJob, name: str, done: threading
             log.exception("lease extension failed for job %s", job.id)
 
 
+def _finish(job: queue.ClaimedJob, record: Callable[[], object]) -> None:
+    """Records the end of a job. A locked or unreachable database must not end the worker: after
+    the last try the job is left to its lease, and runs again once that has run out."""
+    for delay in (*FINISH_BACKOFF, None):
+        try:
+            record()
+            return
+        except OperationalError:
+            if delay is None:
+                log.exception("could not record the end of job %s", job.id)
+                return
+            log.warning("could not record the end of job %s, trying again", job.id)
+            time.sleep(delay)
+
+
 def _run(engine: Engine, name: str, job: queue.ClaimedJob) -> None:
     try:
         handler = registry.get(job.type)
     except KeyError:
-        queue.fail(engine, job.id, name, "unknown job type", _now())
+        _finish(job, lambda: queue.fail(engine, job.id, name, "unknown job type", _now()))
         return
     done = threading.Event()
     beat = threading.Thread(target=_heartbeat, args=(engine, job, name, done), daemon=True)
@@ -52,12 +72,14 @@ def _run(engine: Engine, name: str, job: queue.ClaimedJob) -> None:
             done.set()
             beat.join()
     except queue.RetryLater as retry:
-        queue.retry_later(engine, job.id, name, retry.delay, _now())
+        delay = retry.delay
+        _finish(job, lambda: queue.retry_later(engine, job.id, name, delay, _now()))
     except Exception as error:
         log.exception("job %s (%s) failed", job.id, job.type)
-        queue.fail(engine, job.id, name, f"{type(error).__name__}: {error}"[:2000], _now())
+        message = f"{type(error).__name__}: {error}"[:2000]
+        _finish(job, lambda: queue.fail(engine, job.id, name, message, _now()))
     else:
-        queue.complete(engine, job.id, name)
+        _finish(job, lambda: queue.complete(engine, job.id, name))
 
 
 def run_worker(
