@@ -14,10 +14,10 @@ from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
 from umseitig.imports import pairing
 from umseitig.imports.folders import (
-    FOLDER_ERROR_CODE,
     FOLDER_ERRORS_KEY,
     GONE,
     GONE_BEFORE_IMPORT,
+    folder_error_code,
     user_label,
 )
 from umseitig.imports.pairing import LoadResult, ScanImage, assign_loads, natural_key, pair_load
@@ -606,7 +606,7 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
         envelope=[side(s) for s in rows.sides if s.kind == "envelope"],
         loads=loads,
         folder_error=folder_error,
-        folder_error_code=FOLDER_ERROR_CODE if folder_error else None,
+        folder_error_code=folder_error_code(folder_error) if folder_error else None,
         mode_hint="single_page_files" if single_pages else None,
     )
 

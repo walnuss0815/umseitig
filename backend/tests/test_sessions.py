@@ -762,3 +762,25 @@ def test_poll_skips_a_pair_whose_photo_is_being_rebuilt(
 def test_every_error_code_is_known_to_the_api() -> None:
     assert set(ERROR_CODES.values()) == set(get_args(ErrorCode))
     assert error_code("something raw: /secret") == "unreadable"
+
+
+def test_unreadable_folder_has_its_own_code(
+    client: TestClient, login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    login_as("editor")
+    db.add(
+        AppSetting(
+            key="import_folder_errors",
+            value={
+                "import/editor": "folder cannot be read",
+                "import/other": "folder is not writable",
+            },
+        )
+    )
+    db.commit()
+    assert client.get("/api/v1/import/status").json()["folder_error_codes"] == {
+        "import/editor": "not_readable",
+        "import/other": "not_writable",
+    }
+    session = client.post("/api/v1/sessions", json=START).json()
+    assert session["folder_error_code"] == "not_readable"

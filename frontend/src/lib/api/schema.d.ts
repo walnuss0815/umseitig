@@ -612,7 +612,7 @@ export interface components {
         /** FailedFileOut */
         FailedFileOut: {
             /** Code */
-            code: ("unsupported_type" | "heic_unsupported" | "too_large" | "too_many_pixels" | "password_protected" | "unreadable" | "no_pages" | "disappeared" | "empty_file" | "never_readable" | "import_failed_repeatedly" | "decode_timeout" | "read_error") | null;
+            code: ("unsupported_type" | "heic_unsupported" | "too_large" | "too_many_pixels" | "password_protected" | "unreadable" | "no_pages" | "disappeared" | "empty_file" | "never_readable" | "import_failed_repeatedly" | "decode_timeout" | "read_error" | "internal_error") | null;
             /** Error */
             error: string | null;
             /**
@@ -632,7 +632,7 @@ export interface components {
         ImportStatus: {
             /** Folder Error Codes */
             folder_error_codes?: {
-                [key: string]: "not_writable";
+                [key: string]: "not_writable" | "not_readable";
             };
             /** Folder Errors */
             folder_errors?: {
@@ -753,7 +753,7 @@ export interface components {
             /** Folder Error */
             folder_error: string | null;
             /** Folder Error Code */
-            folder_error_code: "not_writable" | null;
+            folder_error_code: ("not_writable" | "not_readable") | null;
             /**
              * Id
              * Format: uuid

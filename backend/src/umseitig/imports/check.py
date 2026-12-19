@@ -406,7 +406,7 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
     for s in moving:
         s.position = (s.position or 0) + 1
     doomed = {s.photo_id for s in moving if s.photo_id is not None}
-    # a back added by hand has no position, but it hangs on a photo that goes
+    # A back added by hand has no position, but its photo goes, so it is affected as well.
     affected = [s for s in sides if s in moving or s.photo_id in doomed]
     # what stays behind keeps its kind: a back never turns into a photo on its own
     was = {s.id: s.kind for s in affected if s not in moving}

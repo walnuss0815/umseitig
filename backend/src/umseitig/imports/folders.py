@@ -2,7 +2,8 @@ from typing import Literal
 
 FOLDER_ERRORS_KEY = "import_folder_errors"
 MAIN_LABEL = "import"  # the main import folder, which belongs to no user
-FOLDER_ERROR_CODE: Literal["not_writable"] = "not_writable"
+NOT_WRITABLE = "folder is not writable"
+NOT_READABLE = "folder cannot be read"
 
 GONE = "file disappeared"
 GONE_BEFORE_IMPORT = "file disappeared before import"
@@ -15,6 +16,7 @@ READ_ERROR = "file could not be read"
 EMPTY = "file is empty"
 NEVER_READABLE = "file did not become readable"
 REPEATED = "import failed repeatedly"
+INTERNAL = "the server could not store the file"
 
 # The one place that gives a failure reason the code the UI translates; an unknown reason is
 # unreadable. The texts from the decoder are in storage/formats.py.
@@ -33,11 +35,16 @@ ERROR_CODES = {
     REPEATED: "import_failed_repeatedly",
     TIMED_OUT: "decode_timeout",
     READ_ERROR: "read_error",
+    INTERNAL: "internal_error",
 }
 
 
 def error_code(reason: str) -> str:
     return ERROR_CODES.get(reason, "unreadable")
+
+
+def folder_error_code(message: str) -> Literal["not_writable", "not_readable"]:
+    return "not_readable" if message == NOT_READABLE else "not_writable"
 
 
 def user_label(username: str) -> str:

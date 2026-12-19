@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 from umseitig.auth.deps import Role, require_role
 from umseitig.config import Settings
 from umseitig.db import DbSession
-from umseitig.imports.folders import UNREADABLE
+from umseitig.imports.folders import INTERNAL
 from umseitig.imports.importer import _fail, import_path
 from umseitig.imports.schemas import AlbumName, PairingMode, SessionOut, SideOut
 from umseitig.imports.sessions import (
@@ -89,9 +89,7 @@ def _import(request: Request, row_id: uuid.UUID, path: Path) -> None:
         import_path(engine, settings, row_id, path, delete_source=False, enqueue_pairing=False)
     except Exception:
         log.exception("importing upload %s failed", row_id)
-        _fail(
-            engine, settings, row_id, path, UNREADABLE, delete_source=False, enqueue_pairing=False
-        )
+        _fail(engine, settings, row_id, path, INTERNAL, delete_source=False, enqueue_pairing=False)
 
 
 @router.post("/uploads", status_code=201)
@@ -221,7 +219,7 @@ def add_back(
         path.unlink(missing_ok=True)
     db.refresh(row)  # the importer changed it on another connection
     if row.state == "failed":
-        raise HTTPException(status_code=422, detail=row.error or "import failed")
+        raise HTTPException(status_code=422, detail=row.error_code or "unreadable")
     sides = list(db.scalars(select(PhotoSide).where(PhotoSide.source_file_id == row.id)))
     if len(sides) != 1:
         _reject(db, sides, user, 422, "one_page_only", row.session_id)

@@ -19,6 +19,8 @@ from umseitig.imports.folders import (
     GONE,
     MAIN_LABEL,
     NEVER_READABLE,
+    NOT_READABLE,
+    NOT_WRITABLE,
     REPEATED,
     error_code,
     user_label,
@@ -45,7 +47,7 @@ def _list_folder(folder: Path, label: str, errors: dict[str, str]) -> Listing | 
     try:
         folder.mkdir(exist_ok=True)
         if not os.access(folder, os.W_OK | os.X_OK):
-            errors[label] = "folder is not writable"
+            errors[label] = NOT_WRITABLE
             return None
         files: Listing = {}
         with os.scandir(folder) as entries:
@@ -64,7 +66,7 @@ def _list_folder(folder: Path, label: str, errors: dict[str, str]) -> Listing | 
                     continue
     except OSError:
         log.exception("cannot read folder %s", folder)
-        errors[label] = "folder cannot be read"
+        errors[label] = NOT_READABLE
         return None
     return files
 

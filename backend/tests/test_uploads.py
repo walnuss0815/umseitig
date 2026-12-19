@@ -257,7 +257,7 @@ def test_add_back_conflicts_and_bad_input(
     two_pages = add_back(editor_client, photo_id, files["tiff_2page"].read_bytes())
     assert two_pages.status_code == 422
     broken = add_back(editor_client, photo_id, files["heic_header"].read_bytes())
-    assert (broken.status_code, broken.json()) == (422, {"detail": "HEIC is not supported yet"})
+    assert (broken.status_code, broken.json()) == (422, {"detail": "heic_unsupported"})
     missing = add_back(editor_client, UUID(int=1), back)
     assert (missing.status_code, missing.json()) == (404, {"detail": "not_found"})
 
@@ -499,6 +499,21 @@ def test_multipart_with_a_made_up_session_is_refused_unread(client: TestClient, 
 
 
 @pytest.mark.parametrize("path", ["/api/v1/uploads", f"/api/v1/photos/{UUID(int=1)}/back"])
+def test_multipart_from_a_viewer_is_refused_unread(
+    login_as: Callable[[str], TestClient], path: str
+) -> None:
+    viewer = login_as("viewer")
+    headers = {
+        "X-Umseitig": "1",
+        "Content-Length": "10",
+        "Content-Type": "multipart/form-data",
+        "Cookie": f"umseitig_session={viewer.cookies['umseitig_session']}",
+    }
+    status, body = call_asgi(viewer, path, headers)
+    assert (status, json.loads(body)) == (403, {"detail": "forbidden"})
+
+
+@pytest.mark.parametrize("path", ["/api/v1/uploads", f"/api/v1/photos/{UUID(int=1)}/back"])
 @pytest.mark.parametrize("length", [None, str(1024 * 1024 * 50 + 1)])
 def test_multipart_size_is_capped_unread(
     editor_client: TestClient, settings: Settings, path: str, length: str | None
@@ -611,7 +626,7 @@ def test_error_while_importing_fails_that_upload_only(
     body = response.json()
     assert body["state"] == "checking" and body["pending_files"] == 0
     assert [(f["name"], f["error"], f["code"]) for f in body["failed_files"]] == [
-        ("b.jpg", "damaged or unreadable file", "unreadable")
+        ("b.jpg", "the server could not store the file", "internal_error")
     ]
     assert "/secret/path" not in response.text
     assert len(body["loads"][0]["pairs"]) == 2
@@ -630,7 +645,7 @@ def test_error_while_importing_a_back_fails_that_back(
     response = add_back(editor_client, photo_id, test_photos["back"][0].read_bytes())
     assert (response.status_code, response.json()) == (
         422,
-        {"detail": "damaged or unreadable file"},
+        {"detail": "internal_error"},
     )
     db.expire_all()
     assert {r.state for r in db.scalars(select(SourceFile))} == {"imported", "failed"}

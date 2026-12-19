@@ -20,8 +20,9 @@ ErrorCode = Literal[
     "import_failed_repeatedly",
     "decode_timeout",
     "read_error",
+    "internal_error",
 ]
-FolderErrorCode = Literal["not_writable"]
+FolderErrorCode = Literal["not_writable", "not_readable"]
 AlbumName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
