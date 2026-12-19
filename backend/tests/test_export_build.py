@@ -1,5 +1,8 @@
 import datetime as dt
 import hashlib
+import io
+import logging
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -7,7 +10,7 @@ import pytest
 from PIL import Image, ImageChops, ImageCms, ImageStat, JpegImagePlugin
 from sqlalchemy.orm import Session
 
-from tests.exporthelpers import add_scanner_exif, make_image, read_tags, seed_photo
+from tests.exporthelpers import add_scanner_exif, exiftool, make_image, read_tags, seed_photo
 from umseitig.config import Settings
 from umseitig.export import metadata
 from umseitig.export.build import build_export_file
@@ -267,4 +270,93 @@ def test_unreadable_source_is_an_error(db: Session, settings: Settings, tmp_path
     with pytest.raises(ExportError) as error:
         build(db, settings, photo)
     assert error.value.code == "source_missing"
+    assert list((settings.data_dir / "tmp").iterdir()) == []
+
+
+def text_of(path: Path, tag: str) -> str:
+    return exiftool("-s3", "-n", tag, path).rstrip("\n")
+
+
+@pytest.mark.parametrize("text", ["1.50", "1e3", "-0", "true", "0042", "null"])
+def test_values_that_look_like_numbers_or_booleans_read_back(
+    db: Session, settings: Settings, tmp_path: Path, text: str
+) -> None:
+    photo = seed_photo(db, settings, make_image(tmp_path / "a.jpg"), caption=text, tags=(text,))
+    path = build(db, settings, photo)
+    assert text_of(path, "-IFD0:ImageDescription") == text
+    assert text_of(path, "-XMP-dc:Description") == text
+    assert text_of(path, "-XMP-digiKam:TagsList") == text
+
+
+def test_control_characters_are_dropped(db: Session, settings: Settings, tmp_path: Path) -> None:
+    photo = seed_photo(
+        db,
+        settings,
+        make_image(tmp_path / "a.jpg"),
+        caption="a\x0bb\x00c\x7f\nd\te",
+        place_name="K\x0cöln",
+        latitude=1.5,
+        longitude=2.5,
+        tags=("t\x0bx", "\x01", "ty"),
+    )
+    path = build(db, settings, photo)
+    tags = read_tags(path)
+    assert tags["IFD0:ImageDescription"] == "abc\nd\te"
+    assert tags["XMP-photoshop:City"] == "Köln"
+    assert tags["XMP-digiKam:TagsList"] == ["tx", "ty"]
+
+
+def test_the_embedded_srgb_profile_has_a_fixed_date() -> None:
+    assert SRGB_ICC[24:36] == struct.pack(">6H", 2024, 1, 1, 0, 0, 0)
+    assert ImageCms.ImageCmsProfile(io.BytesIO(SRGB_ICC))
+
+
+def test_the_bytes_do_not_name_the_exiftool_version(
+    db: Session, settings: Settings, tmp_path: Path
+) -> None:
+    photo = seed_photo(db, settings, make_image(tmp_path / "a.jpg"), caption="c")
+    tags = read_tags(build(db, settings, photo))
+    assert names(tags, "XMPToolkit") == []
+    assert tags["XMP-dc:Description"] == "c"
+
+
+def test_the_copy_keeps_orientation_color_space_and_interoperability(
+    db: Session, settings: Settings, tmp_path: Path
+) -> None:
+    scan = make_image(tmp_path / "scan.jpg")
+    exiftool("-overwrite_original", "-Orientation#=3", "-ColorSpace#=1", "-InteropIndex=R98", scan)
+    photo = seed_photo(db, settings, scan, caption="c")
+    tags = read_tags(build(db, settings, photo))
+    assert tags["IFD0:Orientation"] == 3
+    assert tags["ExifIFD:ColorSpace"] == 1
+    assert tags["InteropIFD:InteropIndex"] == "R98"
+
+
+def fake_exiftool(tmp_path: Path, script: str) -> str:
+    path = tmp_path / "fake-exiftool"
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_an_exiftool_failure_is_logged(
+    db: Session, settings: Settings, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    photo = seed_photo(db, settings, make_image(tmp_path / "a.jpg"))
+    broken = settings.model_copy(
+        update={"exiftool": fake_exiftool(tmp_path, "echo boom >&2; exit 1")}
+    )
+    with caplog.at_level(logging.ERROR), pytest.raises(ExportError) as error:
+        build(db, broken, photo)
+    assert error.value.code == "exiftool_failed"
+    assert "boom" in caplog.text
+    assert list((settings.data_dir / "tmp").iterdir()) == []
+
+
+def test_exiftool_leftovers_are_removed(db: Session, settings: Settings, tmp_path: Path) -> None:
+    photo = seed_photo(db, settings, make_image(tmp_path / "a.jpg"))
+    script = 'touch "$(tail -n 1 "$2")_exiftool_tmp"; exit 1'
+    broken = settings.model_copy(update={"exiftool": fake_exiftool(tmp_path, script)})
+    with pytest.raises(ExportError):
+        build(db, broken, photo)
     assert list((settings.data_dir / "tmp").iterdir()) == []
