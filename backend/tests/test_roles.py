@@ -30,7 +30,7 @@ from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 70
+ROUTE_COUNT = 72
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
 BATCH_ID = uuid.UUID(int=3)
@@ -97,6 +97,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("POST", "/api/v1/targets", {"name": "New disk", "type": "folder"}, "admin"),
     ("GET", "/api/v1/targets/{target}", None, "admin"),
     ("PATCH", "/api/v1/targets/{target}", {"enabled": False}, "admin"),
+    ("POST", "/api/v1/targets/{target}/check", None, "admin"),
     ("DELETE", "/api/v1/targets/{spare}", None, "admin"),
     ("POST", "/api/v1/exports/preflight", {"photo_ids": [str(PHOTO_ID)]}, "editor"),
     (
