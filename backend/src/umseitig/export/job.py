@@ -2,7 +2,7 @@ import logging
 import time
 import uuid
 from datetime import timedelta
-from typing import Any
+from typing import Any, NoReturn
 
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
@@ -11,13 +11,14 @@ from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
 from umseitig.export.build import build_export_file
 from umseitig.export.errors import ExportError
+from umseitig.export.runs import job_key
 from umseitig.export.secrets import SecretUnreadable
 from umseitig.export.targets import open_target
 from umseitig.export.targets.base import TargetClient, TargetUnreachable
 from umseitig.jobs.queue import RetryLater
 from umseitig.jobs.registry import register
 from umseitig.library.photos import usable
-from umseitig.models import ExportItem, ExportRun, ExportTarget, Photo, now
+from umseitig.models import ExportItem, ExportRun, ExportTarget, Job, Photo, now
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +74,8 @@ def _process(
         db.commit()
     except TargetUnreachable:
         db.rollback()
+        item.attempts -= 1  # the target was at fault, not the photo
+        db.commit()
         raise
     except Exception as error:
         db.rollback()
@@ -82,6 +85,12 @@ def _process(
     finally:
         if built is not None:
             built.path.unlink(missing_ok=True)
+
+
+def _wait(db: Session, run: ExportRun, code: str, delay: timedelta) -> NoReturn:
+    run.error = code
+    db.commit()
+    raise RetryLater(delay)
 
 
 def _client(db: Session, settings: Settings, run: ExportRun) -> TargetClient | None:
@@ -99,10 +108,10 @@ def _client(db: Session, settings: Settings, run: ExportRun) -> TargetClient | N
         client.check()
     except SecretUnreadable:
         log.warning("target %s: target_key_unreadable (the secret key changed?)", target.name)
-        raise RetryLater(KEY_DELAY) from None
+        _wait(db, run, "target_key_unreadable", KEY_DELAY)
     except TargetUnreachable as error:
         log.warning("target %s unreachable: %s", target.name, error)
-        raise RetryLater(UNREACHABLE_DELAY) from error
+        _wait(db, run, error.code, UNREACHABLE_DELAY)
     return client
 
 
@@ -119,6 +128,13 @@ def _finish(db: Session, run: ExportRun) -> bool:
         select(func.count()).where(ExportItem.run_id == run.id, ExportItem.state == "failed")
     )
     run.state, run.finished_at = ("failed" if failed else "done"), now()
+    # with the run still locked, so that a retry sees either the job's key or a free one: the job
+    # is running until it returns, and its key would make the retry's enqueue a no-op
+    db.execute(
+        update(Job)
+        .where(Job.dedupe_key == job_key(run.id), Job.state == "running")
+        .values(dedupe_key=None)
+    )
     db.commit()
     return False
 
@@ -131,8 +147,10 @@ def run_batch(engine: Engine, settings: Settings, run_id: uuid.UUID) -> bool:
         if run is None:
             return False
         client = _client(db, settings, run)
-        if run.state != "running" and client is not None:
-            run.state, run.finished_at = "running", None
+        if client is not None:
+            run.error = None
+            if run.state != "running":
+                run.state, run.finished_at = "running", None
         db.commit()
         albums: dict[str, Any] = {}
         for _ in range(BATCH_ITEMS):
@@ -146,7 +164,11 @@ def run_batch(engine: Engine, settings: Settings, run_id: uuid.UUID) -> bool:
             ).first()
             if item is None:
                 break
-            _process(db, settings, run, item, client, albums)
+            try:
+                _process(db, settings, run, item, client, albums)
+            except TargetUnreachable as error:
+                log.warning("target went away during an export: %s", error)
+                _wait(db, run, error.code, UNREACHABLE_DELAY)
         return _finish(db, run)
 
 

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
 
 from tests.exporthelpers import make_image, read_tags, seed_photo
@@ -17,6 +17,8 @@ from umseitig.export.build import build_export_file
 from umseitig.export.errors import ExportError
 from umseitig.export.secrets import SecretUnreadable
 from umseitig.export.targets import REGISTRY
+from umseitig.export.targets.base import TargetUnreachable
+from umseitig.export.targets.folder import FolderTarget
 from umseitig.jobs import queue
 from umseitig.jobs.queue import Priority, RetryLater
 from umseitig.jobs.worker import _run
@@ -46,6 +48,11 @@ def settings(settings: Settings, tmp_path: Path) -> Settings:
 @pytest.fixture
 def editor(client: TestClient, login_as: Callable[[str], TestClient]) -> TestClient:
     return login_as("editor")
+
+
+@pytest.fixture
+def admin_client(client: TestClient, login_as: Callable[[str], TestClient]) -> TestClient:
+    return login_as("admin")
 
 
 @pytest.fixture
@@ -392,7 +399,8 @@ def test_the_job_requeues_itself_while_items_remain(
         db.expire_all()
         row = db.scalars(select(Job).where(Job.type == "export.run")).one()
         assert (row.state, row.attempts) == (expected, 0 if expected == "queued" else 1)
-        assert row.dedupe_key == f"export.run:{run['id']}"
+        # an ended run gives its key up, a continuing job keeps it
+        assert row.dedupe_key == (f"export.run:{run['id']}" if expected == "queued" else None)
     assert len(exported(settings)) == 3
     assert queue.claim(engine, "w", now()) is None
 
@@ -438,9 +446,17 @@ def test_unreachable_target_leaves_the_items_alone(
     [item] = items(db, run["id"])
     assert (item.state, item.attempts, item.error) == ("waiting", 0, None)
     db.expire_all()
-    assert db.get(ExportRun, uuid.UUID(run["id"])).state == "waiting"  # type: ignore[union-attr]
+    waiting = db.get(ExportRun, uuid.UUID(run["id"]))
+    assert waiting is not None and (waiting.state, waiting.error) == (
+        "waiting",
+        "export_dir_missing",
+    )
+    assert editor.get(f"/api/v1/exports/{run['id']}").json()["error"] == "export_dir_missing"
     assert job.run_batch(engine, settings, uuid.UUID(run["id"])) is False
     assert items(db, run["id"])[0].state == "done"
+    db.expire_all()
+    assert db.get(ExportRun, uuid.UUID(run["id"])).error is None  # type: ignore[union-attr]
+    assert editor.get(f"/api/v1/exports/{run['id']}").json()["error"] is None
 
 
 def test_unreadable_key_waits_instead_of_failing(
@@ -463,6 +479,8 @@ def test_unreadable_key_waits_instead_of_failing(
         job.run_batch(engine, settings, uuid.UUID(run["id"]))
     assert later.value.delay == job.KEY_DELAY
     assert items(db, run["id"])[0].state == "waiting"
+    db.expire_all()
+    assert db.get(ExportRun, uuid.UUID(run["id"])).error == "target_key_unreadable"  # type: ignore[union-attr]
 
 
 def test_unknown_target_type_waits(
@@ -475,6 +493,8 @@ def test_unknown_target_type_waits(
     with pytest.raises(RetryLater):
         job.run_batch(engine, settings, uuid.UUID(run["id"]))
     assert items(db, run["id"])[0].state == "waiting"
+    db.expire_all()
+    assert db.get(ExportRun, uuid.UUID(run["id"])).error == "target_type_unavailable"  # type: ignore[union-attr]
 
 
 def test_target_disabled_while_waiting_fails_the_rest(
@@ -672,3 +692,109 @@ def test_user_is_recorded(
     row = db.get(ExportRun, uuid.UUID(run["id"]))
     user = db.scalars(select(User).where(User.username == "editor")).one()
     assert row is not None and row.started_by == user.id
+
+
+# --- fix round 1 -----------------------------------------------------------------------------
+
+
+def test_a_retry_while_the_job_is_ending_is_not_lost(
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_: Any, **__: Any) -> Any:
+        raise ExportError("render_failed")
+
+    monkeypatch.setattr(job, "build_export_file", broken)
+    run = start(editor, target, [make.photo().id]).json()
+    claimed = queue.claim(engine, "w", now())  # the job is running when its run ends
+    assert claimed is not None
+    assert job.run_batch(engine, settings, uuid.UUID(run["id"])) is False
+    db.expire_all()
+    running = db.scalars(select(Job).where(Job.type == "export.run")).one()
+    assert (running.state, running.dedupe_key) == ("running", None)
+    monkeypatch.undo()
+    retried = editor.post(f"/api/v1/exports/{run['id']}/retry")
+    assert retried.status_code == 200
+    db.expire_all()
+    states = sorted(j.state for j in db.scalars(select(Job).where(Job.type == "export.run")))
+    assert states == ["queued", "running"]
+
+
+def test_retry_rescues_a_run_that_has_no_job(
+    editor: TestClient, db: Session, target: ExportTarget, make: Maker
+) -> None:
+    run = start(editor, target, [make.photo().id]).json()
+    db.execute(delete(Job))
+    db.commit()
+    retried = editor.post(f"/api/v1/exports/{run['id']}/retry")
+    assert retried.status_code == 200
+    assert db.scalar(select(func.count()).select_from(Job).where(Job.state == "queued")) == 1
+    # a second click does not queue a second job
+    assert editor.post(f"/api/v1/exports/{run['id']}/retry").status_code == 200
+    assert db.scalar(select(func.count()).select_from(Job).where(Job.state == "queued")) == 1
+
+
+def test_retry_on_a_disabled_target_is_refused_before_anything_changes(
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    run = start(editor, target, [make.photo().id]).json()
+    target.enabled = False
+    db.commit()
+    job.run_batch(engine, settings, uuid.UUID(run["id"]))  # fails the item: target_disabled
+    refused = editor.post(f"/api/v1/exports/{run['id']}/retry")
+    assert (refused.status_code, refused.json()["detail"]) == (409, "target_disabled")
+    assert items(db, run["id"])[0].state == "failed"
+
+
+def test_target_going_away_during_an_item_waits_and_undoes_the_attempt(
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def down(*_: Any) -> Any:
+        raise TargetUnreachable("share_gone", "the share went away")
+
+    monkeypatch.setattr(FolderTarget, "send", down)
+    run = start(editor, target, [make.photo().id, make.photo().id]).json()
+    with pytest.raises(RetryLater) as later:
+        job.run_batch(engine, settings, uuid.UUID(run["id"]))
+    assert later.value.delay == job.UNREACHABLE_DELAY
+    assert [(i.state, i.attempts, i.error) for i in items(db, run["id"])] == [
+        ("waiting", 0, None)
+    ] * 2
+    db.expire_all()
+    waiting = db.get(ExportRun, uuid.UUID(run["id"]))
+    assert waiting is not None and (waiting.state, waiting.error) == ("running", "share_gone")
+    monkeypatch.undo()
+    assert job.run_batch(engine, settings, uuid.UUID(run["id"])) is False
+    assert [i.state for i in items(db, run["id"])] == ["done", "done"]
+
+
+def test_a_bad_request_does_not_echo_what_was_sent(admin_client: TestClient) -> None:
+    secret = "k" * 501
+    response = admin_client.post(
+        "/api/v1/targets",
+        json={
+            "name": "x",
+            "type": "immich",
+            "settings": {"url": "https://x.lan"},
+            "api_key": secret,
+        },
+    )
+    assert response.status_code == 422
+    assert secret not in response.text
+    assert response.json()["detail"][0]["loc"] == ["body", "api_key"]

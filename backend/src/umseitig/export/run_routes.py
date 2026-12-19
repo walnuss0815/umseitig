@@ -4,7 +4,7 @@ from typing import Annotated, Any, Self, cast
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
@@ -67,6 +67,7 @@ class RunOut(BaseModel):
     album_id: uuid.UUID | None
     started_at: datetime
     finished_at: datetime | None
+    error: str | None
     counts: dict[str, int]
 
 
@@ -85,6 +86,7 @@ def _outs(db: Session, rows: list[tuple[ExportRun, str]]) -> list[RunOut]:
             album_id=r.album_id,
             started_at=r.started_at,
             finished_at=r.finished_at,
+            error=r.error,
             counts=counts[r.id],
         )
         for r, name in rows
@@ -177,6 +179,9 @@ def retry(run_id: uuid.UUID, _: Editor, db: DbSession, body: RetryIn | None = No
     run = db.scalars(select(ExportRun).where(ExportRun.id == run_id).with_for_update()).first()
     if run is None:
         raise refuse(404, "not_found")
+    target = db.get(ExportTarget, run.target_id)
+    if target is None or not target.enabled:
+        raise refuse(409, "target_disabled")
     chosen = body.photo_ids if body else None
     query = update(ExportItem).where(ExportItem.run_id == run_id, ExportItem.state == "failed")
     if chosen is not None:
@@ -186,12 +191,19 @@ def retry(run_id: uuid.UUID, _: Editor, db: DbSession, body: RetryIn | None = No
             synchronize_session=False
         )
     )
-    changed = cast("CursorResult[Any]", result).rowcount
-    if not changed:
-        raise refuse(409, "nothing_to_retry")
-    run.state, run.finished_at = "waiting", None
-    # shortcut: when the run's job is just ending, its dedupe key may still be taken and no new job
-    # is queued; retry again after a moment, or upgrade to a startup scan for waiting runs
+    if not cast("CursorResult[Any]", result).rowcount:
+        # an unfinished run that lost its job is started again; a finished one has nothing to do
+        open_items = db.scalar(
+            select(func.count()).where(
+                ExportItem.run_id == run_id, ExportItem.state.in_(("waiting", "sent"))
+            )
+        )
+        if run.state not in ("waiting", "running") or not open_items:
+            raise refuse(409, "nothing_to_retry")
+    else:
+        run.state, run.finished_at = "waiting", None
+    # the job of a finished run gave up its dedupe key before it ended, so this queues a new one;
+    # for an unfinished run the existing job is found and nothing is queued twice
     runs.enqueue_run(db, run_id)
     db.flush()
     return _detail(db, run_id)

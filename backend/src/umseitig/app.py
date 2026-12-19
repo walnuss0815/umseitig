@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from umseitig import health
 from umseitig.auth import routes as auth_routes
@@ -19,12 +21,20 @@ from umseitig.spa import default_static_dir, mount_spa
 from umseitig.users import routes as user_routes
 
 
+def validation_response(_: Request, error: Exception) -> JSONResponse:
+    """FastAPI's 422 without the `input` of each error: it would echo secrets such as a key."""
+    assert isinstance(error, RequestValidationError)  # noqa: S101
+    detail = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in error.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="Umseitig", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.engine = make_engine(settings.database_url)
     app.state.login_limiter = LoginLimiter()
     app.add_exception_handler(photos.Refusal, photos.refusal_response)
+    app.add_exception_handler(RequestValidationError, validation_response)
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(UploadGuard)
     app.include_router(health.router)

@@ -422,6 +422,8 @@ class ExportRun(Base):
     # no foreign key: the album may be deleted later
     album_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     state: Mapped[str] = mapped_column(String, default="waiting")
+    # why the run waits (target unreachable, key unreadable); cleared when a batch can start
+    error: Mapped[str | None] = mapped_column(String)
     started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 

@@ -1596,6 +1596,8 @@ export interface components {
             counts: {
                 [key: string]: number;
             };
+            /** Error */
+            error: string | null;
             /** Failed */
             failed: components["schemas"]["FailedItem"][];
             /** Finished At */
@@ -1628,6 +1630,8 @@ export interface components {
             counts: {
                 [key: string]: number;
             };
+            /** Error */
+            error: string | null;
             /** Finished At */
             finished_at: string | null;
             /**
