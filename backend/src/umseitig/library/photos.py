@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from umseitig.analysis.quality import RESCAN_BELOW
 from umseitig.db import lock_rows
 from umseitig.imports.schemas import AlbumRef, OwnerRef
 from umseitig.library.dates import parse_date
@@ -169,6 +170,7 @@ def photo_page(
     tag_id: uuid.UUID | None,
     undated: bool,
     crop_check: bool,
+    rescan: bool,
     cursor: str | None,
     limit: int,
     exported: bool | None = None,
@@ -199,6 +201,8 @@ def photo_page(
             ExportItem.photo_id == Photo.id, ExportItem.state.in_(("done", "already_there"))
         )
         query = query.where(sent if exported else ~sent)
+    if rescan:  # a front that was never analysed has no quality and is not listed
+        query = query.where(front.quality_total < RESCAN_BELOW)
     if cursor:
         query = query.where(_after(cursor))
     rows = db.execute(query).all()

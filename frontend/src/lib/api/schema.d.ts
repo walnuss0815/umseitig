@@ -3090,6 +3090,7 @@ export interface operations {
                 undated?: boolean;
                 crop_check?: boolean;
                 exported?: boolean | null;
+                rescan?: boolean;
                 cursor?: string | null;
                 limit?: number;
             };

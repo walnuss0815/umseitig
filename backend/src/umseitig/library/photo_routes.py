@@ -36,6 +36,7 @@ def list_photos(
     undated: bool = False,
     crop_check: bool = False,
     exported: bool | None = None,
+    rescan: bool = False,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = photos.PAGE,
 ) -> PhotoPage:
@@ -46,6 +47,7 @@ def list_photos(
         undated=undated,
         crop_check=crop_check,
         exported=exported,
+        rescan=rescan,
         cursor=cursor,
         limit=limit,
     )

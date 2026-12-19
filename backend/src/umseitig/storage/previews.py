@@ -11,6 +11,7 @@ from PIL import Image
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
+from umseitig.analysis.schedule import enqueue_analysis
 from umseitig.config import get_settings
 from umseitig.db import make_engine
 from umseitig.jobs.queue import Priority, enqueue
@@ -255,5 +256,7 @@ def render_job(payload: dict[str, Any]) -> None:
                 raise
         with Session(engine) as db:  # a purge during the render must not leave its output behind
             delete_unreferenced_files(db, settings.data_dir, set(), {side_id})
+        with Session(engine) as db, db.begin():  # runs for a front only; a pairing queues the rest
+            enqueue_analysis(db, side_id, payload["edit_version"])
     finally:
         engine.dispose()

@@ -10,6 +10,9 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from umseitig.analysis import front as _front  # noqa: F401  (registers analysis.front)
+from umseitig.analysis import pairs as _pairs  # noqa: F401  (registers duplicates.search)
+from umseitig.analysis.schedule import schedule_search
 from umseitig.config import Settings
 from umseitig.db import make_engine
 from umseitig.export import job as _export_job  # noqa: F401  (registers export.run)
@@ -108,6 +111,11 @@ def run_worker(
                 schedule_backfill(db)
         except Exception:
             log.exception("could not schedule the crop backfill")
+        try:  # also queues the analysis of fronts that have none: the backfill for old libraries
+            with Session(engine) as db, db.begin():
+                schedule_search(db)
+        except Exception:
+            log.exception("could not schedule the duplicate search")
         if watch_folders:
             watcher.start()
         while not stop.is_set():

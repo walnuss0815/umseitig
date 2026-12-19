@@ -9,6 +9,8 @@ from uuid import UUID
 from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.orm import Session
 
+from umseitig.analysis.pairs import delete_pairs
+from umseitig.analysis.schedule import schedule_search
 from umseitig.config import get_settings
 from umseitig.db import lock_rows, make_engine
 from umseitig.imports.check import _lock_file
@@ -173,6 +175,7 @@ def restore(db: Session, photo_ids: Sequence[UUID], side_ids: Sequence[UUID]) ->
     db.flush()
     for session_id in sorted({s for s, _ in again}):
         _settle(db, sessions[session_id])
+    schedule_search(db)  # a restored photo may have a twin again
     return None
 
 
@@ -215,6 +218,7 @@ def purge(
         .values(cover_side_id=None, version=Album.version + 1)
     )
     drop_queued_renders(db, sides)
+    delete_pairs(db, photos)  # pairs point at the photo's sides, which go first
     db.execute(delete(PhotoSide).where(PhotoSide.id.in_(sides)))
     # the export records stay for their counts, without what could identify the photo
     db.execute(

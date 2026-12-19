@@ -14,6 +14,7 @@ from umseitig.models import now as utcnow
 class Priority(IntEnum):
     IMPORT = 10
     PREVIEW = 20
+    ANALYSIS = 25
     EXPORT = 30
     AI = 40
     MAINTENANCE = 50

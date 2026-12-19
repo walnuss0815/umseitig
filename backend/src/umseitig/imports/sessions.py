@@ -9,6 +9,8 @@ from fastapi import HTTPException
 from sqlalchemy import Engine, and_, delete, select, update
 from sqlalchemy.orm import Session
 
+from umseitig.analysis.pairs import delete_pairs
+from umseitig.analysis.schedule import schedule_search
 from umseitig.auth.deps import Role
 from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
@@ -158,6 +160,7 @@ def _show_clean(db: Session, file_ids: list[UUID]) -> None:
     for file_id in file_ids:
         ids = [s.photo_id for s in sides if s.source_file_id == file_id and s.photo_id]
         db.execute(update(Photo).where(Photo.id.in_(ids)).values(visible=file_id not in warned))
+    schedule_search(db)
 
 
 def _scan_images(sides: Sequence[PhotoSide], files: dict[UUID, SourceFile]) -> list[ScanImage]:
@@ -215,6 +218,7 @@ def delete_photos(db: Session, photo_ids: Any) -> None:
     """Deletes photos and what hangs on them; their sides must be detached or deleted already."""
     for table in (ChangeLog, PhotoTag, AlbumPhoto):
         db.execute(delete(table).where(table.photo_id.in_(photo_ids)))
+    delete_pairs(db, photo_ids)
     db.execute(delete(Photo).where(Photo.id.in_(photo_ids)))
 
 
@@ -424,6 +428,7 @@ def _settle(db: Session, session: ImportSession) -> None:
         PhotoSide.source_file_id.in_(list(rows.files)), PhotoSide.photo_id.is_not(None)
     )
     db.execute(update(Photo).where(Photo.id.in_(own)).values(visible=True))
+    schedule_search(db)
 
 
 def update_unsessioned(db: Session, source_file_id: UUID, now: datetime) -> None:

@@ -353,6 +353,18 @@ class PhotoSide(Base):
     crop: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
     crop_origin: Mapped[str] = mapped_column(String, default="none")
     edit_version: Mapped[int] = mapped_column(Integer, default=0)
+    # 48 hex characters: the 64-bit hashes of the full image and of its 5 % and 10 % centre trims,
+    # for the image turned clockwise by 0, 90, 180 and 270 degrees
+    hash_0: Mapped[str | None] = mapped_column(String)
+    hash_90: Mapped[str | None] = mapped_column(String)
+    hash_180: Mapped[str | None] = mapped_column(String)
+    hash_270: Mapped[str | None] = mapped_column(String)
+    quality_sharpness: Mapped[float | None] = mapped_column(Float)
+    quality_exposure: Mapped[float | None] = mapped_column(Float)
+    quality_resolution: Mapped[float | None] = mapped_column(Float)
+    quality_total: Mapped[float | None] = mapped_column(Float)
+    # the edit_version the hashes and quality values were computed for
+    analysed_version: Mapped[int | None] = mapped_column(Integer)
     position: Mapped[int | None] = mapped_column(Integer)
     discarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     discarded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
@@ -392,6 +404,33 @@ class ChangeLog(Base):
     changed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
     changed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+
+
+class DuplicatePair(Base):
+    __tablename__ = "duplicate_pair"
+    __table_args__ = (
+        CheckConstraint("photo_a < photo_b", name="ck_duplicate_pair_order"),
+        enum_check("kind", ("identical", "similar"), "ck_duplicate_pair_kind"),
+        CheckConstraint("rotation IN (0,90,180,270)", name="ck_duplicate_pair_rotation"),
+        enum_check("state", ("open", "merged", "not_duplicate"), "ck_duplicate_pair_state"),
+        Index("ix_duplicate_pair_state", "state"),
+    )
+
+    photo_a: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo.id"), primary_key=True)
+    photo_b: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo.id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String)
+    distance: Mapped[int] = mapped_column(Integer)
+    # degrees clockwise that photo_a is turned to look like photo_b
+    rotation: Mapped[int] = mapped_column(Integer, default=0)
+    suggested_keep: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photo.id"))
+    state: Mapped[str] = mapped_column(String, default="open")
+    merged_batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    merged_back_side_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photo_side.id"))
+    merged_displaced_back_side_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("photo_side.id")
+    )
+    merged_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
 
 
 class ExportTarget(Base):
