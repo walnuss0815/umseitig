@@ -201,6 +201,7 @@
 	"error_session_open": "Du hast bereits eine offene Sitzung.",
 	"error_not_owner": "Nur wer die Sitzung gestartet hat oder ein Admin kann sie beenden.",
 	"error_album_not_found": "Dieses Album gibt es nicht mehr.",
+	"error_photos_edited": "Diese Fotos wurden nach dem Import in der Bibliothek bearbeitet, daher kann die Verschiebung sie nicht neu aufbauen.",
 	"error_invalid_credentials": "Benutzername oder Passwort falsch.",
 	"error_rate_limited": "Zu viele Versuche. Versuche es in {seconds} Sekunden erneut.",
 	"error_username_taken": "Dieser Benutzername ist bereits vergeben.",

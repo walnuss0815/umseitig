@@ -235,9 +235,7 @@ def test_shift_fixes_a_missing_back(api: TestClient, db: Session, owner: User) -
     ]
 
 
-def test_shift_drops_the_edits_of_the_photos_it_replaces(
-    api: TestClient, db: Session, owner: User
-) -> None:
+def test_shift_refuses_to_delete_edited_photos(api: TestClient, db: Session, owner: User) -> None:
     seed(db, owner, ["s1", "s2", "s3", "s4", "s5"])
     edited = photo_of(db, "s2")
     tag = Tag(name="x", name_key="x")
@@ -247,11 +245,29 @@ def test_shift_drops_the_edits_of_the_photos_it_replaces(
     db.add(ChangeLog(photo_id=edited.id, field="caption", old_value=None, new_value="c"))
     db.commit()
     edited_id = edited.id
+    positions = [side(db, n).position for n in ("s1", "s2", "s3", "s4", "s5")]
+    response = api.post("/api/v1/pairs/shift", json=act(db, "s2"))
+    assert (response.status_code, response.json()) == (409, {"detail": "photos_edited"})
+    db.expire_all()
+    assert db.get(Photo, edited_id) is not None
+    assert len(db.scalars(select(ChangeLog)).all()) == 1
+    assert len(db.scalars(select(PhotoTag)).all()) == 1
+    assert side(db, "s2").photo_id == edited_id
+    assert [side(db, n).position for n in ("s1", "s2", "s3", "s4", "s5")] == positions
+
+
+def test_shift_clears_the_covers_of_the_sides_it_resets(
+    api: TestClient, db: Session, owner: User
+) -> None:
+    seed(db, owner, ["s1", "s2", "s3", "s4", "s5"])
+    album = db.scalars(select(Album)).one()
+    album.cover_side_id = side(db, "s2").id
+    db.commit()
+    album_id, version = album.id, album.version
     assert api.post("/api/v1/pairs/shift", json=act(db, "s2")).status_code == 200
     db.expire_all()
-    assert db.get(Photo, edited_id) is None
-    assert db.scalars(select(ChangeLog)).all() == []
-    assert db.scalars(select(PhotoTag)).all() == []
+    album = db.get_one(Album, album_id)
+    assert (album.cover_side_id, album.version) == (None, version + 1)
 
 
 def test_swap_keeps_parity_for_a_shift(api: TestClient, db: Session, owner: User) -> None:

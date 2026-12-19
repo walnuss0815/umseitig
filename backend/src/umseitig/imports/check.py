@@ -32,11 +32,14 @@ from umseitig.imports.sessions import (
     session_out,
 )
 from umseitig.models import (
+    Album,
     AlbumPhoto,
+    ChangeLog,
     ImportLoad,
     ImportSession,
     Photo,
     PhotoSide,
+    PhotoTag,
     SourceFile,
     User,
 )
@@ -404,9 +407,17 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
     sides = [s for s in rows.sides if s.source_file_id in in_load and s.kind != "envelope"]
     placed = [s for s in sides if s.position is not None]
     moving = [s for s in placed if (s.position or 0) >= side.position]
+    doomed = {s.photo_id for s in moving if s.photo_id is not None}
+    # the shift rebuilds the photos from this position on, also ones edited in the library since
+    edited = (
+        select(ChangeLog.photo_id)
+        .where(ChangeLog.photo_id.in_(doomed))
+        .union(select(PhotoTag.photo_id).where(PhotoTag.photo_id.in_(doomed)))
+    )
+    if db.scalar(edited.limit(1)) is not None:
+        raise _refuse(409, "photos_edited")
     for s in moving:
         s.position = (s.position or 0) + 1
-    doomed = {s.photo_id for s in moving if s.photo_id is not None}
     # A back added by hand has no position, but its photo goes, so it is affected as well.
     affected = [s for s in sides if s in moving or s.photo_id in doomed]
     # what stays behind keeps its kind: a back never turns into a photo on its own
@@ -421,6 +432,11 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
     for s in affected:
         s.kind, s.photo_id = "pending", None
     db.flush()
+    db.execute(
+        update(Album)
+        .where(Album.cover_side_id.in_([s.id for s in affected]))
+        .values(cover_side_id=None, version=Album.version + 1)
+    )
     delete_photos(db, doomed)
 
     end = 0

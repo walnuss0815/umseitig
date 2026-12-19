@@ -201,6 +201,7 @@
 	"error_session_open": "You already have an open listening session.",
 	"error_not_owner": "Only the owner of this session or an admin can stop it.",
 	"error_album_not_found": "This album no longer exists.",
+	"error_photos_edited": "These photos were edited in the library after the import, so the shift cannot rebuild them.",
 	"error_invalid_credentials": "Wrong username or password.",
 	"error_rate_limited": "Too many attempts. Try again in {seconds} seconds.",
 	"error_username_taken": "This username is already taken.",
