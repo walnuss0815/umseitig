@@ -2,7 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 
 from umseitig.auth.deps import Role, at_least, require_role
 from umseitig.db import DbSession
@@ -17,7 +17,7 @@ from umseitig.library.schemas import (
     UndoIn,
 )
 from umseitig.models import User
-from umseitig.storage.previews import preview_relpaths
+from umseitig.storage.previews import candidates, read_file
 
 router = APIRouter(prefix="/api/v1")
 
@@ -79,14 +79,19 @@ def undo_batch(batch_id: uuid.UUID, user: Editor, db: DbSession) -> BulkResult:
 
 
 @router.get("/photos/{photo_id}/download")
-def download(photo_id: uuid.UUID, user: Viewer, db: DbSession, request: Request) -> FileResponse:
+def download(photo_id: uuid.UUID, user: Viewer, db: DbSession, request: Request) -> Response:
     photo = photos.get_photo(db, photo_id, editor=at_least(Role(user.role), Role.editor))
     front = photos.front_of(photo)
-    path = (
-        request.app.state.settings.data_dir / preview_relpaths(front.id, front.edit_version)["full"]
-    )
-    if not path.is_file():
-        raise photos.refuse(404, "preview_pending")
-    day = photo.date_value
-    stamp = f"{day.year:04d}-{day.month:02d}-{day.day:02d}" if day else "undated"
-    return FileResponse(path, media_type="image/jpeg", filename=f"{stamp}_{photo.id.hex[-8:]}.jpg")
+    data_dir = request.app.state.settings.data_dir
+    # shortcut: the whole JPEG is read into memory, stream it if scans get much larger
+    for path in candidates(data_dir, front.id, "full", front.edit_version):
+        if found := read_file(path):
+            day = photo.date_value
+            stamp = f"{day.year:04d}-{day.month:02d}-{day.day:02d}" if day else "undated"
+            name = f"{stamp}_{photo.id.hex[-8:]}.jpg"
+            return Response(
+                found[0],
+                media_type="image/jpeg",
+                headers={"Content-Disposition": f'attachment; filename="{name}"'},
+            )
+    raise photos.refuse(404, "preview_pending")

@@ -579,7 +579,7 @@ def test_a_fallback_survives_the_newest_file_being_deleted_meanwhile(
             path.unlink()
         return found
 
-    monkeypatch.setattr(sides, "existing_versions", listed_then_pruned)
+    monkeypatch.setattr(previews, "existing_versions", listed_then_pruned)
     served = fetch(client, front, query="?v=3")
     assert (served.status_code, served.content) == (200, older)
 
@@ -599,7 +599,7 @@ def test_a_preview_whose_every_file_vanished_is_pending(
                 path.unlink()
         return found
 
-    monkeypatch.setattr(sides, "existing_versions", listed_then_pruned)
+    monkeypatch.setattr(previews, "existing_versions", listed_then_pruned)
     assert fetch(client, front).json() == {"detail": "preview_pending"}
 
 

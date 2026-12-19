@@ -1,26 +1,26 @@
-import os
 import uuid
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
-from umseitig.db import DbSession
+from umseitig.db import DbSession, lock_rows
 from umseitig.library.history import log_change
 from umseitig.models import Album, Job, Photo, PhotoSide, User
 from umseitig.storage.previews import (
+    candidates,
     enqueue_render,
-    existing_versions,
     preview_relpaths,
     raw_relpath,
+    read_file,
     render_dedupe_key,
+    rerender,
 )
 
 router = APIRouter(prefix="/api/v1/sides")
@@ -30,7 +30,6 @@ Viewer = Annotated[User, Depends(require_role(Role.viewer))]
 IMMUTABLE = "private, max-age=31536000, immutable"
 REVALIDATE = "private, no-cache"
 MIN_CROP_AREA = 0.01
-FILE_SUFFIX = {"400": "400.webp", "2048": "2048.webp"}
 
 
 def validate_quad(corners: list[list[float]]) -> list[list[float]]:
@@ -102,24 +101,18 @@ def edit_side(side_id: uuid.UUID, body: SideEditIn, user: Editor, db: DbSession)
     if side is None or side.photo_id is None or side.kind not in ("front", "back"):
         raise HTTPException(status_code=404, detail="not_found")
     photo_id = side.photo_id
-    # a write first, so SQLite takes its lock before the version is read
-    db.execute(
-        update(Photo)
-        .where(Photo.id == photo_id)
-        .values(version=Photo.version)
-        .execution_options(synchronize_session=False)
-    )
-    photo = db.scalars(
-        select(Photo)
-        .where(Photo.id == photo_id, Photo.deleted_at.is_(None))
-        .execution_options(populate_existing=True)
-    ).first()
+    photo = next(iter(lock_rows(db, Photo, [photo_id])), None)
     side = db.scalars(
         select(PhotoSide)
         .where(PhotoSide.id == side_id, PhotoSide.photo_id == photo_id)
         .execution_options(populate_existing=True)
     ).first()
-    if photo is None or side is None or side.kind not in ("front", "back"):
+    if (
+        photo is None
+        or photo.deleted_at is not None
+        or side is None
+        or side.kind not in ("front", "back")
+    ):
         raise HTTPException(status_code=404, detail="not_found")
     if photo.version != body.version:
         raise HTTPException(status_code=409, detail="version_conflict")
@@ -134,11 +127,8 @@ def edit_side(side_id: uuid.UUID, body: SideEditIn, user: Editor, db: DbSession)
                 db, photo.id, f"{side.kind}.{attribute}", getattr(side, attribute), new, user.id
             )
             setattr(side, attribute, new)
-        if "crop" in changes:
-            side.crop_origin = "manual"
         photo.version += 1
-        side.edit_version += 1
-        enqueue_render(db, side)
+        rerender(db, side, crop_changed="crop" in changes)
     return SideEditOut(
         id=side.id,
         kind=side.kind,
@@ -184,24 +174,6 @@ def _visible_side(db: Session, user: User, side_id: uuid.UUID) -> PhotoSide:
     return side
 
 
-def _read(path: Path) -> tuple[bytes, str] | None:
-    """The file's bytes and ETag, or None if it is gone: renders delete older versions."""
-    try:
-        with path.open("rb") as file:
-            stat = os.fstat(file.fileno())
-            return file.read(), f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
-    except FileNotFoundError:
-        return None
-
-
-def _candidates(data_dir: Path, side_id: uuid.UUID, size: str, wanted: int) -> Iterator[Path]:
-    yield data_dir / preview_relpaths(side_id, wanted)[size]
-    # the render of this version is still queued: then the newest one that exists
-    versions = existing_versions(data_dir, side_id)
-    for number in sorted(versions, reverse=True):
-        yield from (p for p in versions[number] if p.name.endswith(FILE_SUFFIX[size]))
-
-
 def _respond(request: Request, found: tuple[bytes, str], cache: str) -> Response:
     content, etag = found
     headers = {"Cache-Control": cache, "ETag": etag}
@@ -223,8 +195,8 @@ def side_preview(
     data_dir: Path = request.app.state.settings.data_dir
     wanted = side.edit_version if v is None else v
     exact = data_dir / preview_relpaths(side.id, wanted)[size]
-    for path in _candidates(data_dir, side.id, size, wanted):
-        if found := _read(path):
+    for path in candidates(data_dir, side.id, size, wanted):
+        if found := read_file(path):
             # the URL names the version only when the client sent v, so only then is it immutable
             return _respond(
                 request, found, IMMUTABLE if path == exact and v is not None else REVALIDATE
@@ -235,7 +207,7 @@ def side_preview(
 @router.get("/{side_id}/raw")
 def side_raw(side_id: uuid.UUID, user: Editor, db: DbSession, request: Request) -> Response:
     side = _visible_side(db, user, side_id)
-    found = _read(request.app.state.settings.data_dir / raw_relpath(side.id))
+    found = read_file(request.app.state.settings.data_dir / raw_relpath(side.id))
     if found is None:
         # a side from before raw copies existed: a render writes one, but only one is ever
         # queued per edit version, so a failed render is not retried on every reload

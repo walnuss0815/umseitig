@@ -2,6 +2,7 @@ import math
 import os
 import re
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -43,6 +44,26 @@ def existing_versions(data_dir: Path, side_id: UUID) -> dict[int, list[Path]]:
         if match := pattern.fullmatch(path.name):
             found.setdefault(int(match[1]), []).append(path)
     return found
+
+
+def read_file(path: Path) -> tuple[bytes, str] | None:
+    """The file's bytes and ETag, or None if it is gone: renders delete older versions."""
+    try:
+        with path.open("rb") as file:
+            stat = os.fstat(file.fileno())
+            return file.read(), f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+    except FileNotFoundError:
+        return None
+
+
+def candidates(data_dir: Path, side_id: UUID, kind: str, wanted: int) -> Iterator[Path]:
+    """Files to serve for `kind` (400, 2048 or full): the wanted version, then the newest ones."""
+    yield data_dir / preview_relpaths(side_id, wanted)[kind]
+    # the render of this version may still be queued: then the newest one that exists
+    suffix = {"400": "400.webp", "2048": "2048.webp", "full": "full.jpg"}[kind]
+    versions = existing_versions(data_dir, side_id)
+    for number in sorted(versions, reverse=True):
+        yield from (p for p in versions[number] if p.name.endswith(suffix))
 
 
 def _save(image: Image.Image, path: Path, **options: Any) -> None:
@@ -160,6 +181,14 @@ def enqueue_render(db: Session, side: PhotoSide) -> None:
         priority=Priority.PREVIEW,
         dedupe_key=render_dedupe_key(side),
     )
+
+
+def rerender(db: Session, side: PhotoSide, *, crop_changed: bool = False) -> None:
+    """After a rotation or crop change: a new edit version and its render."""
+    if crop_changed:
+        side.crop_origin = "manual"
+    side.edit_version += 1
+    enqueue_render(db, side)
 
 
 @register("previews.render")

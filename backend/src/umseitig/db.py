@@ -1,12 +1,13 @@
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Annotated, Any
+from uuid import UUID
 
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from fastapi import Depends, Request
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, select, update
 from sqlalchemy.orm import DeclarativeBase, Session
 
 
@@ -37,6 +38,33 @@ def get_db(request: Request) -> Iterator[Session]:
         except Exception:
             session.rollback()
             raise
+
+
+def lock_rows(db: Session, model: Any, ids: Iterable[UUID]) -> list[Any]:
+    """The rows, locked in ascending id order and read after the lock, so they are current.
+
+    SQLite ignores row locks and only takes its write lock at the first write, so it gets a no-op
+    UPDATE first.
+    """
+    wanted = sorted(set(ids))
+    if not wanted:
+        return []
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(
+            update(model)
+            .where(model.id.in_(wanted))
+            .values(id=model.id, updated_at=model.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+    return list(
+        db.scalars(
+            select(model)
+            .where(model.id.in_(wanted))
+            .order_by(model.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
 
 
 # scope="function" commits before the response is sent; the default scope commits after it.

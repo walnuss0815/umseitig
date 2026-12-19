@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from tests.test_import_models import make_side, make_source
 from umseitig.config import Settings
 from umseitig.library import history as library_history
-from umseitig.library import photos
+from umseitig.library import photo_routes, photos
 from umseitig.models import (
     Album,
     AlbumPhoto,
@@ -581,6 +581,7 @@ def test_bulk_rotation_turns_fronts_and_renders_again(api: TestClient, db: Sessi
     assert {j.payload["side_id"] for j in jobs} == {str(sides["front"].id)}
     assert sorted(j.payload["rotation"] for j in jobs) == [90, 270]
     assert all("crop" in j.payload for j in jobs)
+    assert {j.dedupe_key for j in jobs} == {f"preview:{sides['front'].id}:{n}" for n in (1, 2)}
 
 
 @pytest.mark.parametrize(
@@ -841,3 +842,75 @@ def test_clearing_a_cover_bumps_the_album_version(api: TestClient, db: Session) 
         2,
     )
     assert db.get_one(Album, other.id).version == 1
+
+
+def test_undo_of_a_crop_renders_again(api: TestClient, db: Session) -> None:
+    photo = seed(db)
+    front = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == photo.id)).one()
+    quad = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
+    assert side_edit(api, front, crop=quad, version=1).status_code == 200
+    change = history(api, photo)[0]
+    response = api.post(f"/api/v1/photos/{photo.id}/undo", json={"change_id": change["id"]})
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    front = db.get_one(PhotoSide, front.id)
+    assert (front.crop, front.edit_version, front.crop_origin) == (None, 2, "manual")
+    jobs = {j.payload["edit_version"]: j for j in db.scalars(select(Job))}
+    assert jobs[2].payload["crop"] is None and jobs[2].payload["rotation"] == 0
+    assert jobs[1].payload["crop"] == quad
+    assert {j.dedupe_key for j in jobs.values()} == {f"preview:{front.id}:{n}" for n in (1, 2)}
+
+
+def test_bulk_leaving_an_album_clears_its_cover(api: TestClient, db: Session) -> None:
+    album, photo = Album(name="A"), seed(db)
+    db.add(album)
+    db.flush()
+    db.add(AlbumPhoto(album_id=album.id, photo_id=photo.id, position=0))
+    front = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == photo.id)).one()
+    album.cover_side_id = front.id
+    db.commit()
+    assert bulk(api, [photo], remove_album=str(album.id)).status_code == 200
+    db.expire_all()
+    assert (db.get_one(Album, album.id).cover_side_id, db.get_one(Album, album.id).version) == (
+        None,
+        2,
+    )
+
+
+# --- download of an edited side ----------------------------------------------------------------
+
+
+def side_edit(api: TestClient, side: PhotoSide, **body: Any) -> Any:
+    return api.patch(f"/api/v1/sides/{side.id}", json=body)
+
+
+def put_full(settings: Settings, side: PhotoSide, version: int, content: bytes) -> None:
+    path = settings.data_dir / preview_relpaths(side.id, version)["full"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+
+def test_download_serves_the_last_render_while_the_new_one_is_queued(
+    api: TestClient, db: Session, settings: Settings
+) -> None:
+    photo = seed(db)
+    front = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == photo.id)).one()
+    put_full(settings, front, 0, b"before")
+    assert side_edit(api, front, rotation=90, version=1).status_code == 200
+    response = api.get(f"/api/v1/photos/{photo.id}/download")
+    assert (response.status_code, response.content) == (200, b"before")
+    put_full(settings, front, 1, b"after")
+    assert api.get(f"/api/v1/photos/{photo.id}/download").content == b"after"
+
+
+def test_download_skips_a_file_that_vanished(
+    api: TestClient, db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    photo = seed(db)
+    front = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == photo.id)).one()
+    put_full(settings, front, 0, b"kept")
+    gone = settings.data_dir / "gone.jpg"
+    real = settings.data_dir / preview_relpaths(front.id, 0)["full"]
+    monkeypatch.setattr(photo_routes, "candidates", lambda *_: iter([gone, real]))
+    response = api.get(f"/api/v1/photos/{photo.id}/download")
+    assert (response.status_code, response.content) == (200, b"kept")
