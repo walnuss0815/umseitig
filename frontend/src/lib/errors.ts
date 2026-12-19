@@ -27,7 +27,9 @@ export function errorText(error: unknown, response: Response): string {
 // The text of a stored error code (a failed export item, the reason a run waits, a failed
 // connection test); a code nobody translated is shown as it is.
 export function codeText(code: string): string {
-	const message = (m as unknown as Record<string, Message | undefined>)[`error_${code}`];
+	// Immich's other refusals come as `immich_http_<status>`, a failed album step as `immich_album_<reason>`
+	const key = code.replace(/^(immich_http|immich_album)_.+$/, '$1');
+	const message = (m as unknown as Record<string, Message | undefined>)[`error_${key}`];
 	return message ? message({ seconds: '' }) : code;
 }
 
