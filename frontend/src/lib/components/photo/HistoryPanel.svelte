@@ -11,6 +11,7 @@
 		photoId,
 		version,
 		albums,
+		canUndo,
 		onphoto,
 		onreload
 	}: {
@@ -18,6 +19,7 @@
 		// the entries are fetched again when this changes
 		version: number;
 		albums: Map<string, string>;
+		canUndo: boolean;
 		onphoto: (photo: PhotoOut) => void;
 		onreload: () => void;
 	} = $props();
@@ -117,17 +119,19 @@
 							entry.changed_at
 						)}
 					</p>
-					<div class="flex flex-wrap gap-2">
-						<Button variant="outline" disabled={busy} onclick={() => undo(entry)}>
-							{m.photopage_undo()}
-						</Button>
-						{#if entry.batch_id}
-							{@const batchId = entry.batch_id}
-							<Button variant="outline" disabled={busy} onclick={() => undoBatch(batchId)}>
-								{m.photopage_undo_batch()}
+					{#if canUndo}
+						<div class="flex flex-wrap gap-2">
+							<Button variant="outline" disabled={busy} onclick={() => undo(entry)}>
+								{m.photopage_undo()}
 							</Button>
-						{/if}
-					</div>
+							{#if entry.batch_id}
+								{@const batchId = entry.batch_id}
+								<Button variant="outline" disabled={busy} onclick={() => undoBatch(batchId)}>
+									{m.photopage_undo_batch()}
+								</Button>
+							{/if}
+						</div>
+					{/if}
 				</li>
 			{/each}
 		</ol>

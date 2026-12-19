@@ -15,9 +15,16 @@
 	let {
 		sideId,
 		corners = $bindable(),
+		rotation,
 		disabled = false,
 		testid
-	}: { sideId: string; corners: Corners; disabled?: boolean; testid: string } = $props();
+	}: {
+		sideId: string;
+		corners: Corners;
+		rotation: number;
+		disabled?: boolean;
+		testid: string;
+	} = $props();
 
 	const hintId = $props.id();
 	const raw = $derived(`/api/v1/sides/${sideId}/raw`);
@@ -88,6 +95,11 @@
 {#if status === 'ready'}
 	<div class="grid gap-2">
 		<p id={hintId} class="text-sm text-muted-foreground">{m.photopage_crop_hint()}</p>
+		{#if rotation !== 0}
+			<p class="text-sm text-muted-foreground" data-testid="{testid}-unrotated">
+				{m.photopage_crop_unrotated({ degrees: rotation })}
+			</p>
+		{/if}
 		<!-- room for the handles, half of which stick out of the image -->
 		<div class="p-6">
 			<div bind:this={box} class="relative mx-auto w-fit max-w-full touch-none select-none">

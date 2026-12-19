@@ -9,11 +9,14 @@
 	let {
 		value = $bindable(),
 		albumId,
+		stored,
 		readonly = false,
 		rejected = $bindable(false)
 	}: {
 		value: string;
 		albumId: string | null;
+		// the reading saved with the photo, shown while the text is the saved one
+		stored: ParsedDate | null;
 		readonly?: boolean;
 		rejected?: boolean;
 	} = $props();
@@ -24,10 +27,12 @@
 	// never shown for newer text.
 	let parsed = $state<{ for: string; result: ParsedDate } | null>(null);
 
+	const savedText = $derived(stored?.text.trim() ?? null);
+
 	$effect(() => {
 		const text = value.trim();
 		const album = albumId;
-		if (!text) return;
+		if (!text || text === savedText) return;
 		const controller = new AbortController();
 		const timer = setTimeout(() => void ask(), 300);
 		async function ask() {
@@ -47,7 +52,13 @@
 		};
 	});
 
-	const result = $derived(parsed && parsed.for === value.trim() ? parsed.result : null);
+	const result = $derived(
+		stored && value.trim() !== '' && value.trim() === savedText
+			? stored
+			: parsed && parsed.for === value.trim()
+				? parsed.result
+				: null
+	);
 	const error = $derived(result?.error ?? null);
 	const refused = $derived(
 		error === 'invalid_date' || error === 'future' || error === 'unrecognised'

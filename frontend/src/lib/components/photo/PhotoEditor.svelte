@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -32,6 +32,7 @@
 		type Field,
 		type PhotoForm
 	} from '#lib/photo/form.js';
+	import { describeDate, storedReading } from '#lib/photo/dates.js';
 	import type { Neighbours } from '#lib/photo/neighbours.js';
 	import ConflictDialog, { type Row } from './ConflictDialog.svelte';
 	import DateField from './DateField.svelte';
@@ -69,14 +70,29 @@
 	let dateRejected = $state(false);
 	let conflict = $state<{ current: PhotoOut; rows: Field[] } | null>(null);
 	let trashing = $state(false);
+	let leaving = false;
+	// open crops with changes, by side
+	const cropsDirty = $state({ front: false, back: false });
 
 	const changed = $derived(changedFields(base, form));
+	const unsaved = $derived(changed.length > 0 || cropsDirty.front || cropsDirty.back);
+
+	// Leaving with unsaved changes asks first: the browser asks when the tab is closed or reloaded.
+	beforeNavigate(({ cancel, type }) => {
+		if (leaving || !unsaved) return;
+		if (type === 'leave') cancel();
+		else if (!confirm(m.photopage_leave())) cancel();
+	});
 	const problem = $derived(placeProblem(form));
 	const albumNames = $derived(
 		new Map([...photo.albums, ...albums].map((album) => [album.id, album.name]))
 	);
-	// The date text is read against the album when there is only one.
-	const dateAlbum = $derived(form.albums.length === 1 ? form.albums[0] : null);
+	// The date text is read against the album the backend uses when it saves: the one the photo was
+	// imported into, else the only one.
+	const dateAlbum = $derived(
+		photo.origin_album_id ?? (form.albums.length === 1 ? form.albums[0] : null)
+	);
+	const stored = $derived(storedReading(photo));
 
 	const labels: Record<Field, () => string> = {
 		own_description: () => m.photopage_field_own_description(),
@@ -120,9 +136,10 @@
 		if (data) follow(data);
 	}
 
-	async function save(fields: Field[] = changed) {
+	async function save(fields: Field[] = changed, retries = 3) {
 		if (saving || fields.length === 0) return;
 		saving = true;
+		let again = false;
 		const sent = $state.snapshot(form);
 		try {
 			const { data, error, response } = await api.PATCH('/photos/{photo_id}', {
@@ -134,7 +151,7 @@
 				toast.success(m.photopage_saved());
 			} else if (response.status === 409) {
 				const current = (error as { current?: PhotoOut } | undefined)?.current;
-				if (current) askWhich(current);
+				if (current) again = askWhich(current);
 				else await reload();
 			} else {
 				toast.error(failure(error, response));
@@ -144,17 +161,22 @@
 		} finally {
 			saving = false;
 		}
+		// nothing clashed: my changes go on top of what is saved now
+		if (again && retries > 0) await save(undefined, retries - 1);
 	}
 
-	function askWhich(current: PhotoOut) {
+	// Asks which value to keep when both people changed a field to different values. Returns whether
+	// the save should simply be sent again on top of the current photo.
+	function askWhich(current: PhotoOut): boolean {
 		const rows = conflicts(base, form, fromPhoto(current));
 		if (rows.length > 0) {
 			conflict = { current, rows };
-			return;
+			return false;
 		}
-		// the other person saved the same values: there is nothing left to decide
 		follow(current);
-		toast.success(m.photopage_saved());
+		if (changed.length > 0) return true;
+		toast.success(m.photopage_saved()); // the other person saved what I wanted
+		return false;
 	}
 
 	function keepMine() {
@@ -194,11 +216,12 @@
 	const conflictRows = $derived.by<Row[] | null>(() => {
 		if (!conflict) return null;
 		const theirs = fromPhoto(conflict.current);
+		const reading = storedReading(conflict.current);
 		return conflict.rows.map((field) => ({
 			field,
 			label: labels[field](),
 			mine: shown(field, form),
-			theirs: shown(field, theirs)
+			theirs: (field === 'date_text' && reading && describeDate(reading)) || shown(field, theirs)
 		}));
 	});
 
@@ -232,6 +255,7 @@
 			});
 			if (response.ok) {
 				toast.success(m.photopage_trashed());
+				leaving = true;
 				// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() plus the grid filters
 				await goto(keep(resolve('/')));
 			} else {
@@ -314,6 +338,7 @@
 				{canEdit}
 				onedited={(out: SideEditOut) => sideEdited('front', out)}
 				onstale={sideStale}
+				ondirty={(dirty: boolean) => (cropsDirty.front = dirty)}
 			/>
 		{/if}
 		{#if photo.back}
@@ -335,6 +360,7 @@
 					{canEdit}
 					onedited={(out: SideEditOut) => sideEdited('back', out)}
 					onstale={sideStale}
+					ondirty={(dirty: boolean) => (cropsDirty.back = dirty)}
 				/>
 			{/if}
 		{:else}
@@ -356,6 +382,7 @@
 			<DateField
 				bind:value={form.date_text}
 				albumId={dateAlbum}
+				{stored}
 				readonly={!canEdit}
 				bind:rejected={dateRejected}
 			/>
@@ -473,6 +500,7 @@
 				photoId={photo.id}
 				version={photo.version}
 				albums={albumNames}
+				canUndo={canEdit}
 				onphoto={(updated: PhotoOut) => follow(updated)}
 				onreload={reload}
 			/>

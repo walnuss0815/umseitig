@@ -1,4 +1,4 @@
-import type { ParsedDate } from '#lib/api/client.js';
+import type { ParsedDate, PhotoOut } from '#lib/api/client.js';
 import { m } from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 
@@ -42,4 +42,21 @@ export function describeDate(parsed: ParsedDate): string | null {
 // The text that makes a suggested date typed in: unambiguous in every locale.
 export function isoDay(iso: string): string {
 	return utc(iso).toISOString().slice(0, 10);
+}
+
+// The reading the server kept for a saved date, in the shape of a fresh one; null for a photo
+// without a date. A written range (1974–76) is shown by its first year, the end is not stored.
+export function storedReading(
+	photo: Pick<PhotoOut, 'date_text' | 'date_value' | 'date_precision' | 'date_approximate'>
+): ParsedDate | null {
+	if (!photo.date_value) return null;
+	return {
+		text: photo.date_text ?? '',
+		value: photo.date_value,
+		precision: photo.date_precision as ParsedDate['precision'],
+		approximate: photo.date_approximate,
+		error: null,
+		suggestion: null,
+		end: null
+	};
 }

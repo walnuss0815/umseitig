@@ -128,15 +128,26 @@ describe('placeProblem', () => {
 describe('conflicts', () => {
 	const base = form();
 
-	it('lists my changes that differ from what is saved now', () => {
+	it('lists the fields both people changed to different values', () => {
 		const mine = form({ caption: 'mine', own_description: 'same', date_text: 'mine' });
-		const theirs = form({ caption: 'theirs', own_description: 'same', back_text: 'theirs' });
+		const theirs = form({
+			caption: 'theirs',
+			own_description: 'same',
+			date_text: 'theirs',
+			back_text: 'theirs'
+		});
 		expect(conflicts(base, mine, theirs)).toEqual(['caption', 'date_text']);
 	});
 
 	it('has none if the other person saved the same', () => {
 		const mine = form({ caption: 'same' });
 		expect(conflicts(base, mine, form({ caption: 'same' }))).toEqual([]);
+	});
+
+	it('does not count a field that only I changed', () => {
+		const mine = form({ caption: 'mine', tags: ['Family'] });
+		const theirs = form({ back_text: 'theirs' });
+		expect(conflicts(base, mine, theirs)).toEqual([]);
 	});
 });
 

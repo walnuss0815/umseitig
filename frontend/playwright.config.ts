@@ -11,6 +11,8 @@ const locales = [
 // These build on the library the earlier specs leave and need a server that is set up already;
 // the auth spec needs one that is not, so they run in a project of their own, after the first.
 const LIBRARY = ['**/albums.spec.ts', '**/trash.spec.ts'];
+// The photo page spec imports photos of its own and runs last, so that it leaves the others' counts alone.
+const PHOTO = '**/photo.spec.ts';
 
 export default defineConfig({
 	testDir: 'e2e',
@@ -27,8 +29,9 @@ export default defineConfig({
 	projects: locales.flatMap(({ name, locale, port }) => {
 		const use = { locale, baseURL: `http://localhost:${port}` };
 		return [
-			{ name, use, testIgnore: LIBRARY },
-			{ name: `${name}-library`, use, testMatch: LIBRARY, dependencies: [name] }
+			{ name, use, testIgnore: [...LIBRARY, PHOTO] },
+			{ name: `${name}-library`, use, testMatch: LIBRARY, dependencies: [name] },
+			{ name: `${name}-photo`, use, testMatch: PHOTO, dependencies: [`${name}-library`] }
 		];
 	}),
 	webServer: locales.map(({ port }) => ({

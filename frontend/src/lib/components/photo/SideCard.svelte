@@ -2,6 +2,7 @@
 	import CropIcon from '@lucide/svelte/icons/crop';
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
+	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { api, type PhotoSideOut, type SideEditOut } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -17,7 +18,8 @@
 		photoVersion,
 		canEdit,
 		onedited,
-		onstale
+		onstale,
+		ondirty
 	}: {
 		kind: 'front' | 'back';
 		side: PhotoSideOut;
@@ -25,6 +27,8 @@
 		canEdit: boolean;
 		onedited: (out: SideEditOut) => void;
 		onstale: () => void;
+		// whether an open crop has changes that are not saved
+		ondirty: (dirty: boolean) => void;
 	} = $props();
 
 	const label = $derived(kind === 'front' ? m.photopage_front() : m.photopage_back());
@@ -32,11 +36,17 @@
 	let busy = $state(false);
 	let cropping = $state(false);
 	let draft = $state<Corners>(FULL);
+	let cropButton = $state<HTMLElement | null>(null);
 
 	// What would be saved: the full image means no crop.
 	const wanted = $derived(sameCorners(draft, FULL) ? null : draft);
 	const saved = $derived(side.crop as Corners | null);
 	const dirty = $derived(!sameCorners(wanted, saved));
+
+	$effect(() => {
+		ondirty(cropping && dirty);
+		return () => ondirty(false);
+	});
 
 	type Rotation = 0 | 90 | 180 | 270;
 
@@ -73,10 +83,26 @@
 		cropping = true;
 	}
 
+	// closing the editor puts the focus back on the button that opened it
+	async function closeCrop() {
+		cropping = false;
+		await tick();
+		cropButton?.focus();
+	}
+
 	async function saveCrop() {
-		if (await send({ crop: wanted })) cropping = false;
+		if (await send({ crop: wanted })) await closeCrop();
+	}
+
+	function onkeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape' && cropping && !busy && !event.defaultPrevented) {
+			event.preventDefault();
+			void closeCrop();
+		}
 	}
 </script>
+
+<svelte:window {onkeydown} />
 
 <section class="grid gap-2" aria-label={label} data-testid="{kind}-card">
 	<div class="flex items-center justify-between gap-2">
@@ -87,13 +113,19 @@
 	</div>
 
 	{#if cropping}
-		<CropEditor sideId={side.id} bind:corners={draft} disabled={busy} testid={kind} />
+		<CropEditor
+			sideId={side.id}
+			bind:corners={draft}
+			rotation={side.rotation}
+			disabled={busy}
+			testid={kind}
+		/>
 		<div class="flex flex-wrap gap-2">
 			<Button disabled={busy || !dirty} onclick={saveCrop}>{m.photopage_crop_save()}</Button>
 			<Button variant="outline" disabled={busy} onclick={() => (draft = copy(FULL))}>
 				{m.photopage_crop_reset()}
 			</Button>
-			<Button variant="outline" disabled={busy} onclick={() => (cropping = false)}>
+			<Button variant="outline" disabled={busy} onclick={closeCrop}>
 				{m.photopage_crop_cancel()}
 			</Button>
 		</div>
@@ -116,7 +148,7 @@
 					{m.photopage_rotate_right()}
 					<span class="sr-only">{label}</span>
 				</Button>
-				<Button variant="outline" disabled={busy} onclick={startCrop}>
+				<Button variant="outline" disabled={busy} onclick={startCrop} bind:ref={cropButton}>
 					<CropIcon aria-hidden="true" />
 					{m.photopage_crop()}
 					<span class="sr-only">{label}</span>

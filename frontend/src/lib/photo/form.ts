@@ -131,9 +131,12 @@ const copyField = (field: Field, from: PhotoForm, to: PhotoForm) => {
 	else to[field] = from[field];
 };
 
-// Fields that both sides changed: what the person editing has against what is saved now.
+// Real clashes: fields I changed that someone else changed too, to another value. A field only I
+// changed, or one that now holds what I want, needs no decision.
 export function conflicts(base: PhotoForm, mine: PhotoForm, current: PhotoForm): Field[] {
-	return changedFields(base, mine).filter((field) => !same(field, mine, current));
+	return changedFields(base, mine).filter(
+		(field) => !same(field, base, current) && !same(field, mine, current)
+	);
 }
 
 // The form after the saved photo moved on: my changes stay, everything else follows `current`.

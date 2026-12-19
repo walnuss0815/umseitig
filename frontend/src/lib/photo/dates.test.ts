@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ParsedDate } from '#lib/api/client.js';
-import { describeDate, formatDate, isoDay } from './dates.js';
+import { describeDate, formatDate, isoDay, storedReading } from './dates.js';
 
 const parsed = (patch: Partial<ParsedDate>): ParsedDate => ({
 	approximate: false,
@@ -51,4 +51,15 @@ test('there is nothing to say about an error or an empty result', () => {
 
 test('a suggestion becomes an unambiguous text', () => {
 	expect(isoDay('1974-05-13T12:00:00')).toBe('1974-05-13');
+});
+
+test('a saved date is read back without asking the server', () => {
+	const photo = {
+		date_text: 'Sommer 74',
+		date_value: '1974-06-01T12:00:00',
+		date_precision: 'season',
+		date_approximate: true
+	};
+	expect(describeDate(storedReading(photo)!)).toBe('Sommer 74 → 1 June 1974, approximate');
+	expect(storedReading({ ...photo, date_value: null })).toBeNull();
 });
