@@ -549,7 +549,7 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
     ]
     single_pages = (
         session.pairing_mode == "two_page"
-        and bool(scanned)
+        and len(scanned) >= 2  # one single-page file proves nothing
         and all(f.page_count == 1 for f in scanned)
     )
     errors = folder_errors(db)

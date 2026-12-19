@@ -260,6 +260,14 @@ def test_mode_hint(api: TestClient, db: Session, me: User) -> None:
     assert api.get(f"/api/v1/sessions/{empty.id}").json()["mode_hint"] is None
 
 
+def test_mode_hint_needs_two_files(api: TestClient, db: Session, me: User) -> None:
+    one = seed(db, me, ["only"], mode="two_page")
+    assert api.get(f"/api/v1/sessions/{one.id}").json()["mode_hint"] is None
+    add_file(db, one, "second", T0 + timedelta(seconds=30))
+    db.commit()
+    assert api.get(f"/api/v1/sessions/{one.id}").json()["mode_hint"] == "single_page_files"
+
+
 def test_mode_hint_ignores_the_envelope_file(api: TestClient, db: Session, me: User) -> None:
     session = ImportSession(
         user_id=me.id, kind="folder", pairing_mode="two_page", expects_envelope=True
@@ -268,6 +276,7 @@ def test_mode_hint_ignores_the_envelope_file(api: TestClient, db: Session, me: U
     db.flush()
     add_file(db, session, "0-envelope", T0, pages=2)
     add_file(db, session, "f1", T0 + timedelta(seconds=1))
+    add_file(db, session, "f2", T0 + timedelta(seconds=2))
     db.commit()
     update_session(db, session.id, LATER, PAUSE)
     db.commit()
@@ -410,10 +419,14 @@ def test_switch_after_a_racing_add_back_frees_the_new_back(
 
 
 def test_mode_hint_ignores_added_backs(api: TestClient, db: Session, me: User) -> None:
-    session = seed(db, me, ["only"], mode="two_page")
+    session = seed(db, me, ["a", "b", "c"], mode="two_page")
     hint = api.get(f"/api/v1/sessions/{session.id}").json()["mode_hint"]
     assert hint == "single_page_files"
-    db.scalars(select(SourceFile)).one().added_back = True
+    files = db.scalars(select(SourceFile).order_by(SourceFile.original_name)).all()
+    files[0].added_back = True
+    db.commit()
+    assert api.get(f"/api/v1/sessions/{session.id}").json()["mode_hint"] == "single_page_files"
+    files[1].added_back = True  # a single file left proves nothing
     db.commit()
     assert api.get(f"/api/v1/sessions/{session.id}").json()["mode_hint"] is None
 
