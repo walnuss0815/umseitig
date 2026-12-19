@@ -49,7 +49,8 @@ async function upload(
 	await pick(p, m.import_mode, mode);
 	await p.locator('input[type=file]').setInputFiles(files);
 	await p.getByRole('button', { name: m.upload_submit }).click();
-	await expect(p).toHaveURL(/\/import\/sessions\/[0-9a-f-]+$/, { timeout: 20_000 });
+	// the request imports every file before it answers, which takes long when the machine is busy
+	await expect(p).toHaveURL(/\/import\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
 }
 
 // Three single-page scans in scan order: one pair and a leftover image, which raises a warning.

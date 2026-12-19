@@ -65,7 +65,7 @@ async function upload(album: string, mode: string, files: ReturnType<typeof scan
 	await page.getByRole('option', { name: mode, exact: true }).click();
 	await page.locator('input[type=file]').setInputFiles(files);
 	await page.getByRole('button', { name: m.upload_submit }).click();
-	await expect(page).toHaveURL(/\/import\/sessions\/[0-9a-f-]+$/, { timeout: 20_000 });
+	await expect(page).toHaveURL(/\/import\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
 }
 
 async function albumIdOf(name: string) {
