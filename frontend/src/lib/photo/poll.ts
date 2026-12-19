@@ -11,11 +11,17 @@ export async function previewReady(url: string): Promise<boolean> {
 	}
 }
 
-export async function rawReady(url: string): Promise<boolean> {
+// The raw image of a side: 404 `preview_pending` while it is made, `preview_failed` when the render
+// failed, which will not change by asking again.
+export async function rawReady(url: string): Promise<boolean | 'stop'> {
 	try {
 		const response = await fetch(url);
-		if (response.ok) await response.blob();
-		return response.ok;
+		if (response.ok) {
+			await response.blob();
+			return true;
+		}
+		const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+		return body?.detail === 'preview_failed' ? 'stop' : false;
 	} catch {
 		return false;
 	}
@@ -34,15 +40,18 @@ const sleep = (ms: number, signal: AbortSignal) =>
 		);
 	});
 
-// Asks until `check` says yes: true then, false after `tries` answers or when `signal` aborts.
+// Asks until `check` says yes: true then, false after `tries` answers, when `check` says 'stop' or
+// when `signal` aborts.
 export async function waitUntil(
-	check: () => Promise<boolean>,
+	check: () => Promise<boolean | 'stop'>,
 	signal: AbortSignal,
 	{ tries = 60, delay = 1000 } = {}
 ): Promise<boolean> {
 	for (let n = 0; n < tries; n++) {
 		if (signal.aborted) return false;
-		if (await check()) return !signal.aborted;
+		const answer = await check();
+		if (answer === 'stop') return false;
+		if (answer) return !signal.aborted;
 		await sleep(delay, signal);
 	}
 	return false;

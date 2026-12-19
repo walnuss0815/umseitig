@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { previewReady, waitUntil } from './poll.js';
+import { previewReady, rawReady, waitUntil } from './poll.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -28,6 +28,23 @@ describe('previewReady', () => {
 	});
 });
 
+describe('rawReady', () => {
+	const refuse = (detail: string) =>
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => Promise.resolve(Response.json({ detail }, { status: 404 })))
+		);
+
+	it('waits while the image is made and stops when the render failed', async () => {
+		answer(200, 'x');
+		expect(await rawReady('/r')).toBe(true);
+		refuse('preview_pending');
+		expect(await rawReady('/r')).toBe(false);
+		refuse('preview_failed');
+		expect(await rawReady('/r')).toBe('stop');
+	});
+});
+
 describe('waitUntil', () => {
 	const options = { delay: 0, tries: 5 };
 
@@ -51,6 +68,20 @@ describe('waitUntil', () => {
 		);
 		expect(ok).toBe(false);
 		expect(asked).toBe(5);
+	});
+
+	it('does not ask again after a stop', async () => {
+		let asked = 0;
+		const ok = await waitUntil(
+			() => {
+				asked++;
+				return Promise.resolve('stop' as const);
+			},
+			new AbortController().signal,
+			options
+		);
+		expect(ok).toBe(false);
+		expect(asked).toBe(1);
 	});
 
 	it('stops when aborted', async () => {
