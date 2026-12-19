@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tests.test_albums import add_photo
+from tests.test_albums import add_photo, assert_locked_before, statements
 from umseitig.models import ChangeLog, Photo, PhotoTag, Tag
 
 
@@ -53,8 +53,43 @@ def test_rename(editor: TestClient, db: Session) -> None:
     db.expire_all()
     assert db.get_one(Tag, uuid.UUID(first["id"])).name_key == "alt"
     assert db.get_one(Tag, uuid.UUID(other["id"])).name == "Anders"
-    assert db.scalars(select(ChangeLog)).all() == []
-    assert db.get_one(Photo, photo.id).version == 1
+    [change] = db.scalars(select(ChangeLog))
+    assert (change.old_value, change.new_value) == (["Alt"], ["alt"])
+    assert db.get_one(Photo, photo.id).version == 2
+
+
+def test_rename_logs_and_bumps_every_tagged_photo(editor: TestClient, db: Session) -> None:
+    anna = uuid.UUID(editor.post("/api/v1/tags", json={"name": "Anna"}).json()["id"])
+    mid = uuid.UUID(editor.post("/api/v1/tags", json={"name": "Mid"}).json()["id"])
+    both, _ = add_photo(db)
+    trashed, _ = add_photo(db, deleted=True)
+    outsider, _ = add_photo(db)
+    db.add_all([PhotoTag(photo_id=both.id, tag_id=t) for t in (anna, mid)])
+    db.add_all(
+        [PhotoTag(photo_id=trashed.id, tag_id=anna), PhotoTag(photo_id=outsider.id, tag_id=mid)]
+    )
+    db.commit()
+    assert editor.patch(f"/api/v1/tags/{anna}", json={"name": "Anna"}).status_code == 200
+    assert editor.patch(f"/api/v1/tags/{anna}", json={"name": "Zed"}).status_code == 200
+    db.expire_all()
+    assert [p.version for p in (both, trashed, outsider)] == [2, 2, 1]
+    changes = {
+        c.photo_id: c for c in db.scalars(select(ChangeLog).where(ChangeLog.field == "tags"))
+    }
+    assert set(changes) == {both.id, trashed.id}
+    assert (changes[both.id].old_value, changes[both.id].new_value) == (
+        ["Anna", "Mid"],
+        ["Mid", "Zed"],
+    )
+    assert (changes[trashed.id].old_value, changes[trashed.id].new_value) == (["Anna"], ["Zed"])
+    assert changes[both.id].batch_id is not None
+    assert changes[both.id].batch_id == changes[trashed.id].batch_id
+
+
+def test_delete_locks_the_tag_row_before_reading_its_links(editor: TestClient, db: Session) -> None:
+    tag = editor.post("/api/v1/tags", json={"name": "Weg"}).json()
+    seen = statements(editor, "DELETE", f"/api/v1/tags/{tag['id']}")
+    assert_locked_before(seen, "FROM tag ", "FROM photo_tag")
 
 
 def test_delete_removes_the_links_only(editor: TestClient, db: Session) -> None:

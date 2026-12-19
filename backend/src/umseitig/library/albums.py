@@ -204,8 +204,12 @@ def _lock_album(db: Session, album_id: uuid.UUID) -> Album:
         .values(version=Album.version, updated_at=Album.updated_at)
         .execution_options(synchronize_session=False)
     )
+    # the real row lock also makes concurrent album_photo inserts (KEY SHARE) wait on PostgreSQL
     album = db.scalars(
-        select(Album).where(Album.id == album_id).execution_options(populate_existing=True)
+        select(Album)
+        .where(Album.id == album_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).first()
     if album is None:
         raise HTTPException(status_code=404, detail="not_found")

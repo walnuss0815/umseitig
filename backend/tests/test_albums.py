@@ -2,10 +2,12 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, event, select, update
 from sqlalchemy.orm import Session
 
 from tests.test_import_models import make_side, make_source
@@ -530,3 +532,39 @@ def test_delete_keeps_a_folder_file_the_watcher_still_sees(
     db.expire_all()
     assert (db.get(SourceFile, source_id) is not None) is kept
     assert original.exists() is kept
+
+
+def statements(client: TestClient, method: str, url: str) -> list[str]:
+    """The SQL one request runs; skips on SQLite, where FOR UPDATE is not emitted."""
+    engine = cast(FastAPI, client.app).state.engine
+    if engine.dialect.name != "postgresql":
+        pytest.skip("row locks are PostgreSQL only")
+    seen: list[str] = []
+
+    def record(_c: object, _cur: object, statement: str, *_a: object) -> None:
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        assert client.request(method, url).status_code == 204
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    return seen
+
+
+def assert_locked_before(seen: list[str], parent: str, links: str) -> None:
+    locked = next(
+        i for i, s in enumerate(seen) if parent in s and s.rstrip().endswith("FOR UPDATE")
+    )
+    read = next(i for i, s in enumerate(seen) if links in s and "SELECT" in s)
+    assert locked < read
+
+
+def test_delete_locks_the_album_row_before_reading_its_members(
+    editor: TestClient, db: Session
+) -> None:
+    album = add_album(db)
+    add_photo(db, album)
+    db.commit()
+    seen = statements(editor, "DELETE", f"/api/v1/albums/{album.id}")
+    assert_locked_before(seen, "FROM album ", "FROM album_photo")

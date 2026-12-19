@@ -62,8 +62,12 @@ def _lock_tag(db: Session, tag_id: uuid.UUID) -> Tag:
         .values(name=Tag.name)
         .execution_options(synchronize_session=False)
     )
+    # the real row lock also makes concurrent photo_tag inserts (KEY SHARE) wait on PostgreSQL
     tag = db.scalars(
-        select(Tag).where(Tag.id == tag_id).execution_options(populate_existing=True)
+        select(Tag)
+        .where(Tag.id == tag_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).first()
     if tag is None:
         raise HTTPException(status_code=404, detail="not_found")
@@ -83,17 +87,8 @@ def create_tag(body: TagIn, _: Editor, db: DbSession) -> TagOut:
     return _tags(db, tag.id)[0]
 
 
-@router.patch("/{tag_id}")
-def rename_tag(tag_id: uuid.UUID, body: TagIn, _: Editor, db: DbSession) -> TagOut:
-    tag = _lock_tag(db, tag_id)
-    tag.name, tag.name_key = body.name, body.name.casefold()
-    _flush(db)
-    return _tags(db, tag.id)[0]
-
-
-@router.delete("/{tag_id}", status_code=204)
-def delete_tag(tag_id: uuid.UUID, user: Editor, db: DbSession) -> None:
-    tag = _lock_tag(db, tag_id)
+def _retag(db: Session, user: User, tag: Tag, now: tuple[str, str] | None) -> None:
+    """Logs `tags` and bumps every photo with the tag; `now` is its (name_key, name) afterwards."""
     tagged = select(PhotoTag.photo_id).where(PhotoTag.tag_id == tag.id)
     photos = list(
         db.scalars(
@@ -115,9 +110,29 @@ def delete_tag(tag_id: uuid.UUID, user: Editor, db: DbSession) -> None:
     batch = uuid.uuid7()
     for photo in photos:
         # the same list `field_value(photo, "tags")` gives: names in name_key order
-        old = [name for _, name in sorted(names[photo.id])]
-        new = [name for key, name in sorted(names[photo.id]) if key != tag.name_key]
-        log_change(db, photo.id, "tags", old, new, user.id, batch)
-        photo.version += 1
+        before = sorted(names[photo.id])
+        after = [(k, n) for k, n in before if k != tag.name_key]
+        after = sorted([*after, now]) if now else after
+        if before != after:
+            log_change(
+                db, photo.id, "tags", [n for _, n in before], [n for _, n in after], user.id, batch
+            )
+            photo.version += 1
+
+
+@router.patch("/{tag_id}")
+def rename_tag(tag_id: uuid.UUID, body: TagIn, user: Editor, db: DbSession) -> TagOut:
+    tag = _lock_tag(db, tag_id)
+    key = body.name.casefold()
+    _retag(db, user, tag, (key, body.name))
+    tag.name, tag.name_key = body.name, key
+    _flush(db)
+    return _tags(db, tag.id)[0]
+
+
+@router.delete("/{tag_id}", status_code=204)
+def delete_tag(tag_id: uuid.UUID, user: Editor, db: DbSession) -> None:
+    tag = _lock_tag(db, tag_id)
+    _retag(db, user, tag, None)
     db.execute(delete(PhotoTag).where(PhotoTag.tag_id == tag.id))
     db.delete(tag)
