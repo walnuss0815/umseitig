@@ -8,7 +8,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from umseitig.auth.deps import Role
+from umseitig.auth.deps import Role, at_least
 from umseitig.auth.sessions import COOKIE_NAME, resolve_session
 
 MULTIPART_POST = re.compile(r"/api/v1/(uploads|photos/[^/]+/back)")
@@ -45,7 +45,7 @@ class UploadGuard:
             role = Role(user.role) if user else None
         if role is None:
             return JSONResponse({"detail": "not_authenticated"}, status_code=401)
-        if role == Role.viewer:
+        if not at_least(role, Role.editor):
             return JSONResponse({"detail": "forbidden"}, status_code=403)
         limit = scope["app"].state.settings.max_file_mb * 1024 * 1024 * FILES_PER_REQUEST
         length = Headers(scope=scope).get("content-length", "")

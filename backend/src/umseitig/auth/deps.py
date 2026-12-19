@@ -27,9 +27,13 @@ def current_user(request: Request, db: DbSession) -> User:
     return user
 
 
+def at_least(role: Role, minimum: Role) -> bool:
+    return _ORDER.index(role) >= _ORDER.index(minimum)
+
+
 def require_role(min_role: Role) -> Callable[..., User]:
     def check(user: Annotated[User, Depends(current_user)]) -> User:
-        if _ORDER.index(Role(user.role)) < _ORDER.index(min_role):
+        if not at_least(Role(user.role), min_role):
             raise HTTPException(status_code=403, detail="forbidden")
         return user
 
