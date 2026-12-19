@@ -85,7 +85,10 @@ def resolve_tags(db: Session, names: list[str]) -> list[Tag]:
 
 
 def join_album(db: Session, album_id: uuid.UUID, photo_ids: Sequence[uuid.UUID]) -> None:
-    """Appends the photos to the album in the given order. The caller holds the album's lock."""
+    """Appends the photos to the album in the given order.
+
+    Callers hold the album's lock, or accept duplicate positions when two joins race.
+    """
     top = db.scalar(select(func.max(AlbumPhoto.position)).where(AlbumPhoto.album_id == album_id))
     db.add_all(
         AlbumPhoto(album_id=album_id, photo_id=photo_id, position=position)

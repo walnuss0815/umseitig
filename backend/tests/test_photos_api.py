@@ -899,6 +899,11 @@ def test_download_serves_the_last_render_while_the_new_one_is_queued(
     assert side_edit(api, front, rotation=90, version=1).status_code == 200
     response = api.get(f"/api/v1/photos/{photo.id}/download")
     assert (response.status_code, response.content) == (200, b"before")
+    assert response.headers["content-length"] == str(len(b"before"))
+    cached = api.get(
+        f"/api/v1/photos/{photo.id}/download", headers={"If-None-Match": response.headers["etag"]}
+    )
+    assert (cached.status_code, cached.content) == (304, b"")
     put_full(settings, front, 1, b"after")
     assert api.get(f"/api/v1/photos/{photo.id}/download").content == b"after"
 

@@ -4,7 +4,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import UUID
 
 from PIL import Image
@@ -46,14 +46,26 @@ def existing_versions(data_dir: Path, side_id: UUID) -> dict[int, list[Path]]:
     return found
 
 
-def read_file(path: Path) -> tuple[bytes, str] | None:
-    """The file's bytes and ETag, or None if it is gone: renders delete older versions."""
+def open_file(path: Path) -> tuple[BinaryIO, str, int] | None:
+    """The open file, its ETag and size, or None if it is gone: renders delete older versions.
+
+    The caller closes the file; once open it stays readable even if a render deletes it.
+    """
     try:
-        with path.open("rb") as file:
-            stat = os.fstat(file.fileno())
-            return file.read(), f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+        file = path.open("rb")
     except FileNotFoundError:
         return None
+    stat = os.fstat(file.fileno())
+    return file, f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"', stat.st_size
+
+
+def read_file(path: Path) -> tuple[bytes, str] | None:
+    """The file's bytes and ETag, or None if it is gone."""
+    if (opened := open_file(path)) is None:
+        return None
+    file, etag, _ = opened
+    with file:
+        return file.read(), etag
 
 
 def candidates(data_dir: Path, side_id: UUID, kind: str, wanted: int) -> Iterator[Path]:

@@ -1,8 +1,9 @@
 import uuid
-from typing import Annotated
+from collections.abc import Iterator
+from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from umseitig.auth.deps import Role, at_least, require_role
 from umseitig.db import DbSession
@@ -17,12 +18,19 @@ from umseitig.library.schemas import (
     UndoIn,
 )
 from umseitig.models import User
-from umseitig.storage.previews import candidates, read_file
+from umseitig.storage.previews import candidates, open_file
 
 router = APIRouter(prefix="/api/v1")
 
 Viewer = Annotated[User, Depends(require_role(Role.viewer))]
 Editor = Annotated[User, Depends(require_role(Role.editor))]
+REVALIDATE = "private, no-cache"
+
+
+def _chunks(file: BinaryIO) -> Iterator[bytes]:
+    with file:
+        while chunk := file.read(1 << 16):
+            yield chunk
 
 
 @router.get("/photos")
@@ -83,15 +91,21 @@ def download(photo_id: uuid.UUID, user: Viewer, db: DbSession, request: Request)
     photo = photos.get_photo(db, photo_id, editor=at_least(Role(user.role), Role.editor))
     front = photos.front_of(photo)
     data_dir = request.app.state.settings.data_dir
-    # shortcut: the whole JPEG is read into memory, stream it if scans get much larger
     for path in candidates(data_dir, front.id, "full", front.edit_version):
-        if found := read_file(path):
+        if opened := open_file(path):
+            file, etag, size = opened
+            if request.headers.get("if-none-match") == etag:
+                file.close()
+                return Response(
+                    status_code=304, headers={"ETag": etag, "Cache-Control": REVALIDATE}
+                )
             day = photo.date_value
             stamp = f"{day.year:04d}-{day.month:02d}-{day.day:02d}" if day else "undated"
-            name = f"{stamp}_{photo.id.hex[-8:]}.jpg"
-            return Response(
-                found[0],
-                media_type="image/jpeg",
-                headers={"Content-Disposition": f'attachment; filename="{name}"'},
-            )
+            headers = {
+                "Content-Disposition": f'attachment; filename="{stamp}_{photo.id.hex[-8:]}.jpg"',
+                "Content-Length": str(size),
+                "Cache-Control": REVALIDATE,
+                "ETag": etag,
+            }
+            return StreamingResponse(_chunks(file), media_type="image/jpeg", headers=headers)
     raise photos.refuse(404, "preview_pending")
