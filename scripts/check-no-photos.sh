@@ -6,7 +6,7 @@ command -v file >/dev/null || { echo "check-no-photos: 'file' not found" >&2; ex
 
 allowed() {
   case "$1" in
-    frontend/static/* | backend/tests/photos/fixtures/*) return 0 ;;
+    frontend/static/*) return 0 ;;
   esac
   return 1
 }

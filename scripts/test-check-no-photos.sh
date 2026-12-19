@@ -12,7 +12,6 @@ png() {
 
 setup_none() { :; }
 setup_static_png() { mkdir -p frontend/static && png > frontend/static/logo.png; }
-setup_fixture_png() { mkdir -p backend/tests/photos/fixtures && png > backend/tests/photos/fixtures/sample.png; }
 setup_root_jpg() { printf 'not really a jpeg' > holiday.JPG; }
 setup_png_as_txt() { png > notes.txt; }
 setup_pdf() { mkdir -p docs && printf '%%PDF-1.4\n' > docs/scan.pdf; }
@@ -38,7 +37,6 @@ run_case() {
 
 run_case "empty repo passes" 0 "" setup_none
 run_case "png under frontend/static passes" 0 "" setup_static_png
-run_case "png under backend fixtures passes" 0 "" setup_fixture_png
 run_case "uppercase JPG at root fails" 1 "holiday.JPG" setup_root_jpg
 run_case "png content in .txt fails" 1 "notes.txt" setup_png_as_txt
 run_case "pdf under docs fails" 1 "docs/scan.pdf" setup_pdf
