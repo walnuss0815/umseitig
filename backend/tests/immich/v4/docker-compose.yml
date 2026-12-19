@@ -5,7 +5,7 @@ name: immich-test-v4
 
 services:
   immich-server:
-    image: ghcr.io/immich-app/immich-server:v4.0.0
+    image: ghcr.io/immich-app/immich-server:v4.0.0@sha256:88829492f94adbfd74200408039fb0be870ebeff1c374976a55a8bfdc7f90ed0
     environment:
       DB_PASSWORD: postgres
       DB_USERNAME: postgres
@@ -31,7 +31,7 @@ services:
       test: redis-cli ping | grep -q PONG || exit 1
 
   database:
-    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_USER: postgres

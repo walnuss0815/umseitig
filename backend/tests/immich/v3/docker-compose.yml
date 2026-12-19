@@ -5,7 +5,7 @@ name: immich-test-v3
 
 services:
   immich-server:
-    image: ghcr.io/immich-app/immich-server:v3.4.3
+    image: ghcr.io/immich-app/immich-server:v3.4.3@sha256:28d427a66d98fd2812211fb596639eab213d3450472b458601cf8de8d2e81440
     environment:
       DB_PASSWORD: postgres
       DB_USERNAME: postgres
