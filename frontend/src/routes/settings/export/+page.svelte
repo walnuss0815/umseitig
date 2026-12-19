@@ -25,7 +25,8 @@
 	let saving = $state(false);
 	let status = $state('');
 	let error = $state('');
-	let preview = $state<{ text: string } | { error: string } | null>(null);
+	// `note`: nothing to show yet, which is no error
+	let preview = $state<{ text: string } | { error: string } | { note: string } | null>(null);
 	const templateId = $props.id();
 
 	// The preview follows the typing, a moment after the last key; an answer to an older text is dropped.
@@ -40,7 +41,10 @@
 				body: { template: text }
 			});
 			if (mine !== ticket) return;
-			preview = shown ? { text: shown.description } : { error: refusal(failed, response) };
+			if (shown) preview = { text: shown.description };
+			// the preview needs a photo to show the description of
+			else if (response.status === 404) preview = { note: m.export_preview_no_photo() };
+			else preview = { error: refusal(failed, response) };
 		} catch {
 			if (mine === ticket) preview = { error: m.error_unknown() };
 		}
@@ -128,16 +132,17 @@
 					</dl>
 					<div class="grid gap-2">
 						<h3 class="text-sm font-medium">{m.export_preview()}</h3>
+						<!-- no live region: the text changes with every key; only an error is announced -->
 						<div
-							role="status"
-							aria-live="polite"
 							class="min-h-16 rounded-lg border bg-muted/30 p-3 text-sm"
 							data-testid="template-preview"
 						>
 							{#if !preview}
 								<span class="text-muted-foreground">{m.export_preview_loading()}</span>
 							{:else if 'error' in preview}
-								<span class="text-destructive">{preview.error}</span>
+								<span role="alert" class="text-destructive">{preview.error}</span>
+							{:else if 'note' in preview}
+								<span class="text-muted-foreground">{preview.note}</span>
 							{:else if preview.text === ''}
 								<span class="text-muted-foreground">{m.export_preview_empty()}</span>
 							{:else}

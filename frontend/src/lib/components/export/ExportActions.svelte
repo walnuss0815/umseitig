@@ -3,7 +3,7 @@
 	import SendIcon from '@lucide/svelte/icons/send';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { downloadJpeg, downloadZip, refusalText } from '#lib/export/download.js';
+	import { downloadJpeg, downloadZip, refusalText, ZIP_MAX } from '#lib/export/download.js';
 	import { m } from '#lib/paraglide/messages.js';
 
 	let {
@@ -20,11 +20,22 @@
 	} = $props();
 
 	let busy = $state(false);
+	// The server makes one ZIP at a time and says so to a second request; a few seconds of waiting
+	// keeps a double click from earning that message.
+	const ZIP_PAUSE_MS = 4000;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(timer));
 
 	async function download() {
+		if (photoIds.length > ZIP_MAX) {
+			toast.error(m.export_zip_too_many({ max: ZIP_MAX }));
+			return;
+		}
 		if (photoIds.length !== 1) {
 			toast.info(m.export_zip_preparing());
 			downloadZip(photoIds, albumId, (text) => toast.error(refusalText(text)));
+			busy = true;
+			timer = setTimeout(() => (busy = false), ZIP_PAUSE_MS);
 			return;
 		}
 		busy = true;

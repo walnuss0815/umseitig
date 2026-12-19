@@ -5,6 +5,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
+	import { EXPORT_MAX } from '#lib/export/download.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
 
@@ -53,7 +54,7 @@
 	// The counts follow the chosen target: what it already received depends on it.
 	$effect(() => {
 		const id = targetId;
-		if (!id) return;
+		if (!id || photoIds.length > EXPORT_MAX) return;
 		const mine = ++ticket;
 		preflight = null;
 		preflightError = '';
@@ -76,6 +77,7 @@
 		})();
 	});
 
+	const tooMany = $derived(photoIds.length > EXPORT_MAX);
 	const news = $derived(preflight ? preflight.photos - preflight.already_exported : 0);
 	const nothingToSend = $derived(preflight !== null && news === 0 && !sendAnyway);
 	const targetOptions = $derived(
@@ -87,7 +89,7 @@
 
 	async function start(event: SubmitEvent) {
 		event.preventDefault();
-		if (starting || !preflight || nothingToSend) return;
+		if (starting || !preflight || nothingToSend || tooMany) return;
 		starting = true;
 		error = '';
 		try {
@@ -149,7 +151,11 @@
 			<form class="grid gap-4" onsubmit={start}>
 				<OptionSelect label={m.export_target()} options={targetOptions} bind:value={targetId} />
 				<div role="status" aria-live="polite" class="grid gap-1 text-sm" data-testid="preflight">
-					{#if preflightError}
+					{#if tooMany}
+						<p class="text-destructive" data-testid="export-too-many">
+							{m.export_too_many({ max: EXPORT_MAX })}
+						</p>
+					{:else if preflightError}
 						<p class="text-destructive">{preflightError}</p>
 					{:else if !preflight}
 						<p class="text-muted-foreground">{m.export_checking()}</p>

@@ -30,7 +30,12 @@
 		await invalidate('app:targets');
 	}
 
+	// the targets whose enabling or disabling is on its way
+	let toggling = $state<string[]>([]);
+
 	async function toggle(target: TargetOut) {
+		if (toggling.includes(target.id)) return;
+		toggling.push(target.id);
 		try {
 			const { error, response } = await api.PATCH('/targets/{target_id}', {
 				params: { path: { target_id: target.id } },
@@ -41,6 +46,7 @@
 			toast.error(m.error_unknown());
 		}
 		await invalidate('app:targets');
+		toggling = toggling.filter((id) => id !== target.id);
 	}
 
 	async function remove(target: TargetOut) {

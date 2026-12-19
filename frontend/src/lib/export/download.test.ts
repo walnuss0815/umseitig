@@ -19,6 +19,10 @@ test('a refused ZIP is told in words, whatever the frame showed', () => {
 	expect(refusalText('{"detail":"export_busy"}')).toBe(m.error_export_busy());
 	expect(refusalText('{"detail":[{"loc":["body"]}]}')).toBe(m.error_validation());
 	expect(refusalText('{"detail":"nobody_knows_this"}')).toBe('nobody_knows_this');
+	// the JSON inside a page of its own is found all the same
+	expect(refusalText('<html><pre>{"detail": "export_busy"</pre></html>')).toBe(
+		m.error_export_busy()
+	);
 	expect(refusalText('<html>502 Bad Gateway</html>')).toBe(m.error_unknown());
 	expect(refusalText('')).toBe(m.error_unknown());
 });

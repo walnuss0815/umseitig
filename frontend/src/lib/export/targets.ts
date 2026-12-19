@@ -18,7 +18,12 @@ export function patternProblem(pattern: string): PatternProblem | null {
 	if (!names.every((name) => PLACEHOLDERS.includes(name))) return 'placeholders';
 	if (names.filter((name) => name === 'number').length !== 1) return 'number';
 	if (!pattern.toLowerCase().endsWith('.jpg') || /[/\\]/.test(pattern)) return 'extension';
-	if (ODD.test(pattern) || pattern.includes('..') || /^[ .]|[ .]$/.test(pattern)) {
+	if (
+		ODD.test(pattern) ||
+		pattern.includes('..') ||
+		/^[ .]|[ .]$/.test(pattern) ||
+		pattern.normalize('NFC') !== pattern
+	) {
 		return 'characters';
 	}
 	return null;
@@ -26,6 +31,33 @@ export function patternProblem(pattern: string): PatternProblem | null {
 
 // The messages name the placeholders, and braces are the message format's own: they are handed in.
 export const LITERALS = { date: '{date}', number: '{number}', album: '{album}' };
+
+const MAX_NAME_BYTES = 150;
+
+// One path part as the backend cleans it (`sanitize` in export/names.py): no separators or
+// control characters, no `..`, not hidden, NFC, at most 150 bytes.
+export function sanitize(name: string): string {
+	const clean = name
+		.replace(new RegExp(ODD, 'g'), '_')
+		.normalize('NFC')
+		.replaceAll('..', '_')
+		.replace(/^[ .]+|[ .]+$/g, '');
+	const bytes = new TextEncoder().encode(clean).slice(0, MAX_NAME_BYTES);
+	// a cut inside a character leaves a replacement character at the end: it goes
+	const clipped = new TextDecoder().decode(bytes).replace(/\uFFFD+$/, '');
+	return clipped.replace(/^[ .]+|[ .]+$/g, '') || '_';
+}
+
+// The subfolder as the backend saves it (`_relative` of FolderSettings), or null when it refuses
+// it: it must be relative and without `..`.
+export function cleanSubfolder(value: string): string | null {
+	const parts = value.replaceAll('\\', '/').split('/');
+	if (/^[/\\]/.test(value) || parts.includes('..')) return null;
+	return parts
+		.filter((part) => part !== '' && part !== '.')
+		.map(sanitize)
+		.join('/');
+}
 
 export const PATTERN_PROBLEMS: Record<PatternProblem, () => string> = {
 	placeholders: () => m.targets_pattern_placeholders(LITERALS),

@@ -602,5 +602,11 @@
 	"error_folder_outside_export_dir": "Der Ordner liegt außerhalb des Exportordners des Servers.",
 	"error_export_dir_missing": "Der Exportordner des Servers existiert nicht.",
 	"error_folder_not_writable": "In den Ordner des Ziels kann nicht geschrieben werden.",
-	"error_target_key_unreadable": "Der gespeicherte Schlüssel ist nicht lesbar. Gib den API-Schlüssel noch einmal ein."
+	"error_target_key_unreadable": "Der gespeicherte Schlüssel ist nicht lesbar. Gib den API-Schlüssel noch einmal ein.",
+	"export_update_failed": "Die Aktualisierung ist fehlgeschlagen. Der letzte Stand wird gezeigt; es wird weiter versucht.",
+	"export_zip_too_many": "Ein ZIP enthält höchstens {max} Fotos. Wähle weniger aus.",
+	"export_too_many": "Ein Export umfasst höchstens {max} Fotos. Wähle weniger aus.",
+	"targets_subfolder_relative": "Der Unterordner muss relativ und ohne „..“ sein.",
+	"targets_path_example": "Geschrieben nach: {path}",
+	"export_preview_no_photo": "Es gibt noch kein Foto für die Vorschau."
 }

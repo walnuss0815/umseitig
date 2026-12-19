@@ -7,6 +7,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
 	import {
+		cleanSubfolder,
 		DEFAULT_PATTERN,
 		LITERALS,
 		MAX_PATTERN,
@@ -37,6 +38,10 @@
 	let saving = $state(false);
 
 	const problem = $derived(type === 'folder' ? patternProblem(pattern) : null);
+	// the subfolder as the server will keep it, or null when it is refused
+	const cleaned = $derived(cleanSubfolder(subfolder));
+	const subfolderBad = $derived(type === 'folder' && cleaned === null);
+	const example = $derived(patternExample(pattern, m.targets_example_album()));
 	const typeOptions = $derived([
 		{ value: 'folder', label: m.targets_type_folder() },
 		{ value: 'immich', label: m.targets_type_immich() }
@@ -44,13 +49,14 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (saving || problem) return;
+		if (saving || problem || subfolderBad) return;
 		saving = true;
 		error = '';
 		const body = {
 			name,
 			settings: type === 'folder' ? { subfolder, pattern } : { url: url.trim() },
-			...(apiKey ? { api_key: apiKey } : {})
+			// only an Immich target has a key
+			...(apiKey && type === 'immich' ? { api_key: apiKey } : {})
 		};
 		try {
 			const { error: failed, response } = target
@@ -86,6 +92,7 @@
 					label={m.targets_subfolder()}
 					bind:value={subfolder}
 					hint={m.targets_subfolder_hint()}
+					error={subfolderBad ? m.targets_subfolder_relative() : undefined}
 					maxlength={200}
 					autocomplete="off"
 				/>
@@ -93,20 +100,20 @@
 					label={m.targets_pattern()}
 					bind:value={pattern}
 					hint={m.targets_pattern_hint(LITERALS)}
+					error={problem ? PATTERN_PROBLEMS[problem]() : undefined}
 					maxlength={MAX_PATTERN}
 					autocomplete="off"
 					required
-					aria-invalid={problem ? true : undefined}
 				/>
-				<p role="status" class="text-sm" data-testid="pattern-example">
-					{#if problem}
-						<span class="text-destructive">{PATTERN_PROBLEMS[problem]()}</span>
-					{:else}
-						{m.targets_pattern_example({
-							example: patternExample(pattern, m.targets_example_album())
+				{#if !problem && !subfolderBad}
+					<p class="text-sm" data-testid="pattern-example">
+						{m.targets_pattern_example({ example })}
+						<br />
+						{m.targets_path_example({
+							path: `${cleaned ? `${cleaned}/` : ''}${m.targets_example_album()}/${example}`
 						})}
-					{/if}
-				</p>
+					</p>
+				{/if}
 			{:else}
 				<Field
 					label={m.targets_url()}
@@ -114,6 +121,7 @@
 					hint={m.targets_url_hint()}
 					type="text"
 					inputmode="url"
+					pattern="https?://\S+"
 					maxlength={500}
 					autocomplete="off"
 					required
@@ -122,7 +130,10 @@
 					label={m.targets_key()}
 					bind:value={apiKey}
 					type="password"
-					autocomplete="off"
+					autocomplete="new-password"
+					data-1p-ignore="true"
+					data-lpignore="true"
+					spellcheck="false"
 					maxlength={500}
 					required={!target?.has_key}
 					hint={target?.has_key ? m.targets_key_saved_hint() : m.targets_key_hint()}
@@ -133,7 +144,9 @@
 			{/if}
 			<Dialog.Footer>
 				<Button type="button" variant="outline" onclick={onclose}>{m.cancel()}</Button>
-				<Button type="submit" disabled={saving || problem !== null}>{m.save()}</Button>
+				<Button type="submit" disabled={saving || problem !== null || subfolderBad}>
+					{m.save()}
+				</Button>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>

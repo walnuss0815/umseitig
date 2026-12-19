@@ -602,5 +602,11 @@
 	"error_folder_outside_export_dir": "The folder is outside the export folder of the server.",
 	"error_export_dir_missing": "The export folder of the server does not exist.",
 	"error_folder_not_writable": "The folder of the target cannot be written to.",
-	"error_target_key_unreadable": "The saved key cannot be read. Enter the API key again."
+	"error_target_key_unreadable": "The saved key cannot be read. Enter the API key again.",
+	"export_update_failed": "The update failed. Showing the last state; trying again.",
+	"export_zip_too_many": "A ZIP holds at most {max} photos. Select fewer.",
+	"export_too_many": "An export takes at most {max} photos. Select fewer.",
+	"targets_subfolder_relative": "The subfolder must be relative and without “..”.",
+	"targets_path_example": "Written to: {path}",
+	"export_preview_no_photo": "There is no photo to preview yet."
 }

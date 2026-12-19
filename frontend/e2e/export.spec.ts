@@ -95,18 +95,37 @@ test('an admin adds a folder target; the pattern shows an example and rejects mi
 	const save = dialog.getByRole('button', { name: m.save, exact: true });
 
 	await pattern.fill('{album}.jpg');
-	await expect(example).toHaveText(m.targets_pattern_number);
+	await expect(dialog.getByText(m.targets_pattern_number)).toBeVisible();
+	// the message is tied to the field
+	const described = await pattern.getAttribute('aria-describedby');
+	expect(described).toContain('-error');
+	await expect(dialog.locator(`[id="${described?.split(' ').pop()}"]`)).toHaveText(
+		m.targets_pattern_number
+	);
+	await expect(pattern).toHaveAttribute('aria-invalid', 'true');
 	await expect(save).toBeDisabled();
 	await pattern.fill('{album}-{number}.txt');
-	await expect(example).toHaveText(m.targets_pattern_extension);
+	await expect(dialog.getByText(m.targets_pattern_extension)).toBeVisible();
 	await pattern.fill('{album}-{number}.jpg');
-	await expect(example).toHaveText(
+	await expect(example).toContainText(
 		say(m.targets_pattern_example, { example: `${m.targets_example_album}-001.jpg` })
 	);
 	await pattern.fill('{date}_{number}.jpg');
-	await expect(example).toHaveText(
+	await expect(example).toContainText(
 		say(m.targets_pattern_example, { example: '1974-06-01_001.jpg' })
 	);
+	// the subfolder is shown as the server will keep it, and an absolute one is refused
+	const subfolder = dialog.getByLabel(m.targets_subfolder, { exact: true });
+	await subfolder.fill('a:b/ c ');
+	await expect(example).toContainText(
+		say(m.targets_path_example, {
+			path: `a_b/c/${m.targets_example_album}/1974-06-01_001.jpg`
+		})
+	);
+	await subfolder.fill('/etc');
+	await expect(dialog.getByText(m.targets_subfolder_relative)).toBeVisible();
+	await expect(save).toBeDisabled();
+	await subfolder.fill(FOLDER_A);
 	expect(await overflows(page)).toBe(false);
 
 	await save.click();
@@ -131,8 +150,20 @@ test('an Immich target takes the key write-only and tests the connection', async
 	await dialog.getByLabel(m.targets_name, { exact: true }).fill('Immich A');
 	await dialog.getByLabel(m.targets_type, { exact: true }).click();
 	await page.getByRole('option', { name: m.targets_type_immich, exact: true }).click();
-	await dialog.getByLabel(m.targets_url, { exact: true }).fill('http://127.0.0.1:9');
-	await dialog.getByLabel(m.targets_key, { exact: true }).fill('not-a-real-key');
+	const url = dialog.getByLabel(m.targets_url, { exact: true });
+	await url.fill('ftp://127.0.0.1');
+	expect(await url.evaluate((input: HTMLInputElement) => input.validity.patternMismatch)).toBe(
+		true
+	);
+	await url.fill('http://127.0.0.1:9');
+	expect(await url.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(true);
+	const key = dialog.getByLabel(m.targets_key, { exact: true });
+	// a password manager must not offer to fill in or save this
+	await expect(key).toHaveAttribute('autocomplete', 'new-password');
+	await expect(key).toHaveAttribute('data-1p-ignore', 'true');
+	await expect(key).toHaveAttribute('data-lpignore', 'true');
+	await expect(key).toHaveAttribute('spellcheck', 'false');
+	await key.fill('not-a-real-key');
 	await dialog.getByRole('button', { name: m.save, exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	const card = page.getByTestId('target').filter({ hasText: 'Immich A' });
@@ -386,6 +417,46 @@ test('a run that waits says why, in words', async () => {
 	await page.close();
 });
 
+test('a failed update keeps the last state, says so, and goes on asking', async () => {
+	const page = await editor.newPage();
+	const run = {
+		id: '00000000-0000-4000-8000-000000000001',
+		target_id: '00000000-0000-4000-8000-000000000002',
+		target_name: 'Away',
+		state: 'running',
+		album_id: null,
+		started_at: new Date().toISOString(),
+		finished_at: null,
+		error: null,
+		counts: { waiting: 2, done: 1 }
+	};
+	let asked = 0;
+	await page.route('**/api/v1/exports', (route) => {
+		asked++;
+		// the first answer is good, the next two fail, then it works again
+		if (asked === 2 || asked === 3) return route.abort();
+		return route.fulfill({
+			json: [{ ...run, counts: { waiting: asked > 3 ? 0 : 2, done: asked > 3 ? 3 : 1 } }]
+		});
+	});
+	await page.goto('/exports');
+	await expect(page.getByTestId('run-counts')).toContainText(
+		say(m.export_progress, { done: 1, total: 3 })
+	);
+	await expect(page.getByTestId('update-failed')).toHaveText(m.export_update_failed, {
+		timeout: 15_000
+	});
+	// the list stays where it was
+	await expect(page.getByTestId('run-counts')).toContainText(
+		say(m.export_progress, { done: 1, total: 3 })
+	);
+	await expect(page.getByTestId('update-failed')).toHaveCount(0, { timeout: 15_000 });
+	await expect(page.getByTestId('run-counts')).toContainText(
+		say(m.export_progress, { done: 3, total: 3 })
+	);
+	await page.close();
+});
+
 test('a viewer sees no export actions and cannot reach the export pages', async () => {
 	const page = await open(viewer, `/albums/${album.albumId}`);
 	await expect(tiles(page)).toHaveCount(3);
@@ -412,6 +483,17 @@ test('a viewer sees no export actions and cannot reach the export pages', async 
 	await page.close();
 });
 
+test('a preview without any photo says so instead of failing', async () => {
+	const page = await admin.newPage();
+	await page.route('**/api/v1/export/template/preview', (route) =>
+		route.fulfill({ status: 404, json: { detail: 'not_found' } })
+	);
+	await page.goto('/settings/export');
+	await expect(page.getByTestId('template-preview')).toHaveText(m.export_preview_no_photo);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await page.close();
+});
+
 test('the description template shows a live preview and is saved', async () => {
 	const version = (
 		(await (await admin.request.get(`/api/v1/photos/${album.photoIds[0]}`)).json()) as {
@@ -434,9 +516,11 @@ test('the description template shows a live preview and is saved', async () => {
 	await box.fill('{bogus} {own_description}');
 	await expect(preview).toHaveText(say(m.export_unknown_placeholder, { names: 'bogus' }));
 	await page.getByRole('button', { name: m.save, exact: true }).click();
-	await expect(page.getByRole('alert')).toHaveText(
+	// the preview and the save both say it
+	await expect(page.getByRole('alert')).toHaveText([
+		say(m.export_unknown_placeholder, { names: 'bogus' }),
 		say(m.export_unknown_placeholder, { names: 'bogus' })
-	);
+	]);
 	expect(await overflows(page)).toBe(false);
 
 	await box.fill('Hello {own_description}\n{date_note}');

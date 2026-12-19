@@ -1,12 +1,13 @@
 <script lang="ts">
-	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
-	import { api } from '#lib/api/client.js';
+	import { api, type RunDetail } from '#lib/api/client.js';
 	import RunSummary from '#lib/components/export/RunSummary.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { codeText, errorText } from '#lib/errors.js';
-	import { isOpen, POLL_MS } from '#lib/export/runs.js';
+	import { startPolling } from '#lib/export/poll.js';
+	import { isOpen } from '#lib/export/runs.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -16,19 +17,37 @@
 	// takes focus when the button that was pressed is gone
 	let heading = $state<HTMLElement>();
 
-	const open = $derived(data.run !== null && isOpen(data.run));
+	// The last good answer: a failed update leaves it standing and says so.
+	let latest = $state<RunDetail | null>(null);
+	let updateFailed = $state(false);
+	const run = $derived(latest?.id === page.params.id ? latest : data.run);
+
+	async function refresh() {
+		try {
+			const { data: fresh } = await api.GET('/exports/{run_id}', {
+				params: { path: { run_id: page.params.id ?? '' } }
+			});
+			if (fresh) latest = fresh;
+			updateFailed = !fresh;
+		} catch {
+			updateFailed = true;
+		}
+	}
+
+	// asks again until the run is over, also after a failed answer, and while it never loaded
+	const keepAsking = $derived(
+		(run !== null && isOpen(run)) || updateFailed || (!run && !data.missing)
+	);
 	$effect(() => {
-		if (!open) return;
-		const timer = setInterval(() => void invalidate('app:export-run'), POLL_MS);
-		return () => clearInterval(timer);
+		if (keepAsking) return startPolling(refresh);
 	});
 
 	async function retry(photoId?: string) {
-		if (!data.run || retrying) return;
+		if (!run || retrying) return;
 		retrying = true;
 		try {
 			const { error, response } = await api.POST('/exports/{run_id}/retry', {
-				params: { path: { run_id: data.run.id } },
+				params: { path: { run_id: run.id } },
 				body: photoId ? { photo_ids: [photoId] } : null
 			});
 			if (!response.ok) toast.error(errorText(error, response));
@@ -39,7 +58,7 @@
 		} catch {
 			toast.error(m.error_unknown());
 		}
-		await invalidate('app:export-run');
+		await refresh();
 		retrying = false;
 	}
 </script>
@@ -52,12 +71,16 @@
 	</p>
 	<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.export_run_title()}</h1>
 
-	{#if !data.run}
+	{#if updateFailed && run}
+		<p role="status" class="text-sm text-amber-700 dark:text-amber-400" data-testid="update-failed">
+			{m.export_update_failed()}
+		</p>
+	{/if}
+	{#if !run}
 		<p role="alert" class="py-8 text-center text-muted-foreground">
 			{data.missing ? m.export_run_missing() : m.exports_load_failed()}
 		</p>
 	{:else}
-		{@const run = data.run}
 		<div class="rounded-lg border p-3"><RunSummary {run} /></div>
 
 		{#if run.failed.length > 0}

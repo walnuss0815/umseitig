@@ -16,16 +16,22 @@ export function zipPayload(photoIds: string[], albumId?: string): string {
 }
 
 // The text for what the frame shows when the server refused the ZIP: `{"detail": "export_busy"}`.
+// A page around it (a browser's JSON viewer, a proxy's error page) may keep the JSON from parsing;
+// the detail is then looked for in the text.
 export function refusalText(body: string): string {
 	let detail: unknown;
 	try {
 		detail = (JSON.parse(body) as { detail?: unknown }).detail;
 	} catch {
-		return m.error_unknown();
+		detail = /"detail"\s*:\s*"([a-z_]+)"/.exec(body)?.[1];
 	}
 	if (typeof detail === 'string') return codeText(detail);
 	return Array.isArray(detail) ? m.error_validation() : m.error_unknown();
 }
+
+// What the request takes at most; more is refused before anything is sent.
+export const ZIP_MAX = 1000;
+export const EXPORT_MAX = 5000;
 
 // The JPEG of one photo, saved by the browser; the error text, or null when it went through.
 export async function downloadJpeg(photoId: string): Promise<string | null> {
@@ -81,7 +87,7 @@ export function downloadZip(
 		const shown = frame.contentDocument;
 		// the empty page of a new frame is no answer
 		if (!shown || shown.location.href === 'about:blank') return;
-		refused(shown.body?.innerText ?? '');
+		refused(shown.body?.textContent ?? '');
 		done();
 	});
 	document.body.append(form);
