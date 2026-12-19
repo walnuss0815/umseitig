@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageEnhance, ImageFilter
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.orm import Session
 
 from tests.photos.generate import generate
@@ -142,6 +142,14 @@ def test_resolution_follows_the_dpi_else_the_short_edge(fronts: list[Image.Image
     assert fingerprint(image, 200)["resolution"] == 50
     assert fingerprint(image, 150)["resolution"] == 25
     assert fingerprint(image)["resolution"] == pytest.approx(25)  # 600 px short edge
+
+
+def test_a_dark_scan_is_flagged_for_rescan(fronts: list[Image.Image]) -> None:
+    for original in fronts:
+        good = fingerprint(print_of(original), 300)["total"]
+        dark = fingerprint(print_of(original).point(lambda v: v // 3), 300)["total"]
+        assert dark < good
+        assert dark < RESCAN_BELOW
 
 
 @pytest.mark.parametrize("dpi", [72, 96, 149])
@@ -867,3 +875,29 @@ def test_a_render_of_a_side_that_is_not_a_front_queues_no_analysis(
     )
 
     assert db.scalars(select(Job).where(Job.type == "analysis.front")).all() == []
+
+
+def test_a_photo_purged_during_the_comparison_gets_no_pair(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = save(fronts[1], tmp_path, "original.png")
+    one, two, three = (add_photo(db, settings, path) for _ in range(3))
+    real = pairs.compare
+
+    def purge_two(found: list[Candidate]) -> object:
+        with Session(db.get_bind()) as other:
+            other.execute(delete(PhotoSide).where(PhotoSide.photo_id == two.id))
+            delete_photos(other, [two.id])
+            other.commit()
+        return real(found)
+
+    monkeypatch.setattr(pairs, "compare", purge_two)
+
+    assert find_pairs(db) == 1
+
+    (pair,) = all_pairs(db)
+    assert {pair.photo_a, pair.photo_b} == {one.id, three.id}

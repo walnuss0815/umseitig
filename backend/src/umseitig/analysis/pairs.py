@@ -131,9 +131,22 @@ def compare(found: list[Candidate]) -> Found:
 def store(db: Session, found: list[Candidate], pairs: Found) -> int:
     """Inserts the pairs that are not there yet and returns how many were new.
 
-    A pair that exists in any state, or appears meanwhile, stays as it is.
+    A pair that exists in any state, or appears meanwhile, stays as it is; pairs of photos that
+    are gone by now are dropped.
     """
     by_id = {c.photo_id: c for c in found}
+    ids = sorted({i for key in pairs for i in key})
+    # shared locks: a purge waits for this transaction, so no photo goes while its pairs are added
+    alive = {
+        i
+        for start in range(0, len(ids), BATCH)
+        for i in db.scalars(
+            select(Photo.id)
+            .where(Photo.id.in_(ids[start : start + BATCH]))
+            .with_for_update(read=True)
+        )
+    }
+    pairs = {key: value for key, value in pairs.items() if alive.issuperset(key)}
     rows = [
         {
             "photo_a": a,

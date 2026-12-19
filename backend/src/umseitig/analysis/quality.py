@@ -51,7 +51,8 @@ def _sharpness(gray: NDArray[np.float64]) -> float:
 def _exposure(gray: NDArray[np.float64]) -> float:
     clipped = float(((gray <= CLIPPED_AT[0]) | (gray >= CLIPPED_AT[1])).mean())
     off_centre = max(0.0, abs(float(gray.mean()) - 128) - 30)  # a bright or dark scan as a whole
-    return 100 - min(60.0, clipped * 200) - min(40.0, off_centre * 40 / 70)
+    # steep, so a scan at a third of its brightness rates below 30 and is flagged
+    return 100 - min(60.0, clipped * 200) - min(80.0, off_centre * 1.5)
 
 
 def rate(image: Image.Image, dpi: int | None, short_edge: int) -> Quality:

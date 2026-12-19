@@ -87,9 +87,8 @@ def _pdf_page(path: Path, page_index: int, max_pixels: int) -> Image.Image:
                 return image
         scale = PDF_DPI / 72
         _check_size(round(width_pt * scale), round(height_pt * scale), max_pixels)
-        image = cast(Image.Image, page.render(scale=scale).to_pil())
-        image.info["dpi"] = (PDF_DPI, PDF_DPI)
-        return image
+        # no dpi: a drawn page has no scan resolution, the render size is only ours
+        return cast(Image.Image, page.render(scale=scale).to_pil())
 
 
 def open_side_image(

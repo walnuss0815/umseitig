@@ -179,3 +179,10 @@ def test_pdf_dpi_comes_from_the_drawn_width(tmp_path: Path) -> None:
     pdf.save(path)
     image = open_side_image(path, "application/pdf", 0, max_pixels=PIXELS)
     assert image.info["dpi"] == (300, 300)
+
+
+def test_a_rendered_pdf_page_has_no_dpi(tmp_path: Path) -> None:
+    # a drawn page has no resolution of its own: the render size is no scan metadata
+    drawn = generate_files(tmp_path)["pdf_drawn"]
+    assert "dpi" not in open_side_image(drawn, "application/pdf", 0, max_pixels=PIXELS).info
+    assert inspect_file(drawn, "application/pdf", max_pixels=PIXELS)[0].dpi is None
