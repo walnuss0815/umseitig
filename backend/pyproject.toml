@@ -16,6 +16,8 @@ dependencies = [
     "pypdfium2",
     "opencv-python-headless",
     "python-multipart>=0.0.37",
+    "httpx2",
+    "cryptography",
 ]
 
 [project.scripts]
@@ -24,7 +26,6 @@ umseitig = "umseitig.cli:main"
 [dependency-groups]
 dev = [
     "pytest",
-    "httpx2",
     "ruff",
     "mypy",
     "pikepdf",

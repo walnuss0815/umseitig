@@ -15,7 +15,7 @@ from umseitig.models import Album, ChangeLog, ImportSession, Photo, PhotoSide, S
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 55
+ROUTE_COUNT = 57
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
 BATCH_ID = uuid.UUID(int=3)
@@ -71,6 +71,8 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("POST", "/api/v1/trash/restore", {}, "editor"),
     ("POST", "/api/v1/trash/delete", {}, "admin"),
     ("PATCH", "/api/v1/sides/{side}", {"rotation": 90, "version": 1}, "editor"),
+    ("GET", "/api/v1/settings/export", None, "admin"),
+    ("PUT", "/api/v1/settings/export", {"content_language": "en"}, "admin"),
 ]
 
 

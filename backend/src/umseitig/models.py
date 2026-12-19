@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
     Uuid,
@@ -391,3 +392,60 @@ class ChangeLog(Base):
     changed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
     changed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
     batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+
+
+class ExportTarget(Base):
+    __tablename__ = "export_target"
+    __table_args__ = (enum_check("type", ("folder", "immich"), "ck_export_target_type"),)
+
+    id: Mapped[uuid.UUID] = id_column()
+    name: Mapped[str] = mapped_column(String, unique=True)
+    type: Mapped[str] = mapped_column(String)
+    settings: Mapped[Any] = mapped_column(JSON, default=dict)
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+
+
+class ExportRun(Base):
+    __tablename__ = "export_run"
+    __table_args__ = (
+        enum_check("state", ("waiting", "running", "done", "failed"), "ck_export_run_state"),
+        enum_check("content_language", ("de", "en"), "ck_export_run_content_language"),
+    )
+
+    id: Mapped[uuid.UUID] = id_column()
+    target_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("export_target.id"))
+    started_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    template: Mapped[str] = mapped_column(String)
+    content_language: Mapped[str] = mapped_column(String)
+    # no foreign key: the album may be deleted later
+    album_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    state: Mapped[str] = mapped_column(String, default="waiting")
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class ExportItem(Base):
+    __tablename__ = "export_item"
+    __table_args__ = (
+        enum_check(
+            "state",
+            ("waiting", "sent", "done", "already_there", "skipped", "failed"),
+            "ck_export_item_state",
+        ),
+        Index("ix_export_item_photo_id_state", "photo_id", "state"),
+    )
+
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("export_run.id"), primary_key=True)
+    # no foreign key: export records outlive the purge of their photo
+    photo_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    album_name: Mapped[str | None] = mapped_column(String)
+    file_name: Mapped[str | None] = mapped_column(String)
+    photo_version: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String, default="waiting")
+    remote_id: Mapped[str | None] = mapped_column(String)
+    file_sha256: Mapped[str | None] = mapped_column(String)
+    file_sha1: Mapped[str | None] = mapped_column(String)
+    error: Mapped[str | None] = mapped_column(String)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
