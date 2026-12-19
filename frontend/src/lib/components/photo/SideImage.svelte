@@ -3,7 +3,7 @@
 	import LoaderIcon from '@lucide/svelte/icons/loader-circle';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { previewReady, waitUntil } from '#lib/photo/poll.js';
+	import { PATIENT_DELAYS, waitForPreview } from '#lib/previewPending.js';
 
 	let {
 		sideId,
@@ -25,7 +25,7 @@
 		const version = editVersion;
 		const controller = new AbortController();
 		failed = false;
-		void waitUntil(() => previewReady(url(id, version)), controller.signal).then((ready) => {
+		void waitForPreview(url(id, version), controller.signal, PATIENT_DELAYS).then((ready) => {
 			if (controller.signal.aborted) return;
 			if (ready) shown = { id, version };
 			else failed = true;

@@ -10,7 +10,7 @@
 		pointAt,
 		type Corners
 	} from '#lib/photo/crop.js';
-	import { rawReady, waitUntil } from '#lib/photo/poll.js';
+	import { PATIENT_DELAYS, waitForRaw } from '#lib/previewPending.js';
 
 	let {
 		sideId,
@@ -35,7 +35,7 @@
 		const url = raw;
 		const controller = new AbortController();
 		status = 'loading';
-		void waitUntil(() => rawReady(url), controller.signal).then((ready) => {
+		void waitForRaw(url, controller.signal, PATIENT_DELAYS).then((ready) => {
 			if (!controller.signal.aborted) status = ready ? 'ready' : 'failed';
 		});
 		return () => controller.abort();

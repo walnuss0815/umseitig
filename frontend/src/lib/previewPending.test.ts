@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { waitForPreview } from './previewPending.js';
+import { waitForPreview, waitForRaw } from './previewPending.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -42,4 +42,20 @@ test('a network error is one more failed try; an abort stops at once', async () 
 	vi.stubGlobal('fetch', fetcher);
 	expect(await waitForPreview('/p?v=2', controller.signal, [1, 2], nowait)).toBe(false);
 	expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+test('the raw image: waits while it is made, gives up when the render failed', async () => {
+	const refuse = (detail: string) => Response.json({ detail }, { status: 404 });
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(refuse('preview_pending'))
+		.mockResolvedValueOnce(new Response('x'));
+	vi.stubGlobal('fetch', fetcher);
+	expect(await waitForRaw('/r', undefined, [1, 2], nowait)).toBe(true);
+	expect(fetcher).toHaveBeenCalledTimes(2);
+
+	const failed = vi.fn(() => Promise.resolve(refuse('preview_failed')));
+	vi.stubGlobal('fetch', failed);
+	expect(await waitForRaw('/r', undefined, [1, 2], nowait)).toBe(false);
+	expect(failed).toHaveBeenCalledTimes(1);
 });
