@@ -42,11 +42,7 @@ def test_file_variant_wins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 def test_env_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UMSEITIG_SECRET_KEY", KEY)
     s = Settings()
-    assert (s.data_dir, s.import_dir, s.export_dir) == (
-        Path("/data"),
-        Path("/import"),
-        Path("/export"),
-    )
+    assert (s.data_dir, s.import_dir) == (Path("/data"), Path("/import"))
     assert (s.poll_seconds, s.max_file_mb, s.max_megapixels) == (3, 300, 200)
     assert (s.stable_seconds, s.decode_timeout_seconds) == (30, 300)
     assert s.base_url is None
@@ -92,3 +88,25 @@ def test_plain_http_warning(base_url: str | None, warns: bool) -> None:
         assert isinstance(warning, str) and warning
     else:
         assert warning is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "poll_seconds",
+        "load_pause_seconds",
+        "decode_timeout_seconds",
+        "max_file_mb",
+        "max_megapixels",
+    ],
+)
+@pytest.mark.parametrize("value", [0, -1])
+def test_numeric_settings_must_be_positive(name: str, value: int) -> None:
+    with pytest.raises(ValidationError):
+        make(**{name: value})
+
+
+def test_stable_seconds_may_be_zero_but_not_negative() -> None:
+    assert make(stable_seconds=0).stable_seconds == 0
+    with pytest.raises(ValidationError):
+        make(stable_seconds=-1)

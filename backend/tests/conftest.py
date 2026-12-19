@@ -30,14 +30,13 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    dirs = {name: tmp_path / name for name in ("data", "import", "export")}
+    dirs = {name: tmp_path / name for name in ("data", "import")}
     for d in dirs.values():
         d.mkdir()
     return Settings(
         secret_key="t" * 32,
         data_dir=dirs["data"],
         import_dir=dirs["import"],
-        export_dir=dirs["export"],
         database_url=os.environ.get(TEST_DATABASE_URL, ""),
     )
 

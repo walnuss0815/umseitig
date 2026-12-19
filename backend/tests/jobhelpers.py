@@ -67,7 +67,6 @@ def run_watching_worker_process(
         UMSEITIG_SECRET_KEY=config.secret_key.get_secret_value(),
         UMSEITIG_DATA_DIR=str(config.data_dir),
         UMSEITIG_IMPORT_DIR=str(config.import_dir),
-        UMSEITIG_EXPORT_DIR=str(config.export_dir),
         UMSEITIG_DATABASE_URL=config.database_url,
     )
 

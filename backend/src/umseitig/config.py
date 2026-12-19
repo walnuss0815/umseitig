@@ -40,15 +40,14 @@ class Settings(BaseSettings):
     secret_key: SecretStr = Field(min_length=32)
     data_dir: Path = Path("/data")
     import_dir: Path = Path("/import")
-    export_dir: Path = Path("/export")
     database_url: str = ""
     base_url: str | None = None
-    poll_seconds: int = 3
-    load_pause_seconds: int = 60
-    stable_seconds: int = 30
-    decode_timeout_seconds: int = 300
-    max_file_mb: int = 300
-    max_megapixels: int = 200
+    poll_seconds: int = Field(3, gt=0)
+    load_pause_seconds: int = Field(60, gt=0)
+    stable_seconds: int = Field(30, ge=0)  # 0 is valid: no quiet time needed
+    decode_timeout_seconds: int = Field(300, gt=0)
+    max_file_mb: int = Field(300, gt=0)
+    max_megapixels: int = Field(200, gt=0)
     trusted_proxies: Annotated[list[str], NoDecode] = []
     static_dir: Path | None = None
 
