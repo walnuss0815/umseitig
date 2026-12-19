@@ -159,5 +159,11 @@
 		<Button variant="outline" href={resolve('/settings/users')} class="justify-self-start">
 			{m.nav_users()}
 		</Button>
+		<Button variant="outline" href={resolve('/settings/targets')} class="justify-self-start">
+			{m.targets_title()}
+		</Button>
+		<Button variant="outline" href={resolve('/settings/export')} class="justify-self-start">
+			{m.export_settings_title()}
+		</Button>
 	{/if}
 </div>

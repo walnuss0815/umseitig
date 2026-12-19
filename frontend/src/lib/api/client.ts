@@ -49,3 +49,7 @@ export type PhotoPatch = components['schemas']['PhotoPatch'];
 export type PhotoSideOut = components['schemas']['PhotoSideOut'];
 export type HistoryOut = components['schemas']['HistoryOut'];
 export type SideEditOut = components['schemas']['SideEditOut'];
+export type TargetOut = components['schemas']['TargetOut'];
+export type RunOut = components['schemas']['RunOut'];
+export type RunDetail = components['schemas']['RunDetail'];
+export type PreflightOut = components['schemas']['PreflightOut'];

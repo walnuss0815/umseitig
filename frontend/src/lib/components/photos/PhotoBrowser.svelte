@@ -3,6 +3,8 @@
 	import { untrack } from 'svelte';
 	import type { AlbumOut, PhotoRef, TagOut } from '#lib/api/client.js';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import ExportActions from '#lib/components/export/ExportActions.svelte';
+	import ExportDialog from '#lib/components/export/ExportDialog.svelte';
 	import BulkActions from '#lib/components/photos/BulkActions.svelte';
 	import BulkDialog from '#lib/components/photos/BulkDialog.svelte';
 	import ConflictDialog from '#lib/components/photos/ConflictDialog.svelte';
@@ -23,6 +25,8 @@
 		albums,
 		tags,
 		canEdit,
+		isAdmin = false,
+		albumName,
 		onsaved = () => {},
 		inAlbum = false,
 		oncover,
@@ -34,6 +38,10 @@
 		tags: TagOut[];
 		// viewers browse; selecting and editing is for editors
 		canEdit: boolean;
+		// the export dialog points to the settings of the targets
+		isAdmin?: boolean;
+		// the album page's name, for the export dialog
+		albumName?: string;
 		// after a bulk edit went through (albums and tags may have changed)
 		onsaved?: () => void;
 		// the query's album is the page's own: its photos can be removed from it, one can be its cover
@@ -77,6 +85,7 @@
 	const cards = $derived(list.items.map(photoCard));
 	let dialog = $state<BulkKind | null>(null);
 	let trashing = $state(false);
+	let exporting = $state(false);
 
 	async function run(set: Parameters<PhotoBulk['run']>[0]) {
 		const error = await bulk.run(set);
@@ -127,6 +136,12 @@
 					: undefined}
 				oncover={cover}
 			/>
+			<ExportActions
+				{disabled}
+				photoIds={selection.items.map((item) => item.photo_id)}
+				albumId={inAlbum ? query.album_id : undefined}
+				onexport={() => (exporting = true)}
+			/>
 		{/snippet}
 	</SelectionBar>
 {/if}
@@ -140,6 +155,16 @@
 		{tags}
 		onclose={() => (dialog = null)}
 		oncloseautofocus={afterClose}
+	/>
+{/if}
+
+{#if exporting}
+	<ExportDialog
+		photoIds={selection.items.map((item) => item.photo_id)}
+		albumId={inAlbum ? query.album_id : undefined}
+		{albumName}
+		{isAdmin}
+		onclose={() => (exporting = false)}
 	/>
 {/if}
 

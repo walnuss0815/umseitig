@@ -24,6 +24,13 @@ export function errorText(error: unknown, response: Response): string {
 	return message({ seconds: response.headers.get('Retry-After') ?? '' });
 }
 
+// The text of a stored error code (a failed export item, the reason a run waits, a failed
+// connection test); a code nobody translated is shown as it is.
+export function codeText(code: string): string {
+	const message = (m as unknown as Record<string, Message | undefined>)[`error_${code}`];
+	return message ? message({ seconds: '' }) : code;
+}
+
 function isUsernameError(item: unknown): boolean {
 	return (item as { loc?: unknown[] } | null)?.loc?.includes('username') === true;
 }

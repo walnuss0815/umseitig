@@ -22,6 +22,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { errorText } from '#lib/errors.js';
+	import { downloadJpeg } from '#lib/export/download.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
 		changedFields,
@@ -70,6 +71,14 @@
 	let dateRejected = $state(false);
 	let conflict = $state<{ current: PhotoOut; rows: Field[] } | null>(null);
 	let trashing = $state(false);
+	let exporting = $state(false);
+
+	async function exportJpeg() {
+		exporting = true;
+		const error = await downloadJpeg(photo.id);
+		exporting = false;
+		if (error) toast.error(error);
+	}
 	let leaving = false;
 	// open crops with changes, by side
 	const cropsDirty = $state({ front: false, back: false });
@@ -305,6 +314,17 @@
 				<DownloadIcon aria-hidden="true" />
 				{m.photopage_download()}
 			</Button>
+			{#if !photo.deleted_at}
+				<Button
+					variant="outline"
+					disabled={exporting}
+					onclick={exportJpeg}
+					data-testid="download-jpeg"
+				>
+					<DownloadIcon aria-hidden="true" />
+					{m.photopage_download_jpeg()}
+				</Button>
+			{/if}
 			{#if canEdit}
 				<Button variant="destructive" onclick={() => (trashing = true)}>
 					<Trash2Icon aria-hidden="true" />

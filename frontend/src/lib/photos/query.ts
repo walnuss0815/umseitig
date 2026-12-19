@@ -5,6 +5,8 @@ export type PhotoQuery = {
 	tag_id?: string;
 	undated?: boolean;
 	crop_check?: boolean;
+	// sent to any target or to none; absent shows both
+	exported?: boolean;
 };
 
 const FLAGS = ['undated', 'crop_check'] as const;
@@ -19,6 +21,8 @@ export function parseQuery(params: URLSearchParams): PhotoQuery {
 	for (const key of FLAGS) {
 		if (params.get(key) === '1') query[key] = true;
 	}
+	const exported = params.get('exported');
+	if (exported === '1' || exported === '0') query.exported = exported === '1';
 	return query;
 }
 
@@ -31,6 +35,7 @@ export function queryParams(query: PhotoQuery): URLSearchParams {
 	for (const key of FLAGS) {
 		if (query[key]) params.set(key, '1');
 	}
+	if (query.exported !== undefined) params.set('exported', query.exported ? '1' : '0');
 	return params;
 }
 

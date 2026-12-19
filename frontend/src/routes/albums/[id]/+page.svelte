@@ -153,6 +153,8 @@
 			albums={data.albums}
 			tags={data.tags}
 			{canEdit}
+			isAdmin={data.user?.role === 'admin'}
+			albumName={album.name}
 			inAlbum
 			onsaved={refresh}
 			oncover={(side: string) => void editor?.setCover(side)}

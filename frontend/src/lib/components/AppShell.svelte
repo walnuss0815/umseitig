@@ -10,6 +10,7 @@
 	import MonitorIcon from '@lucide/svelte/icons/monitor';
 	import MoonIcon from '@lucide/svelte/icons/moon';
 	import ScanIcon from '@lucide/svelte/icons/scan-line';
+	import SendIcon from '@lucide/svelte/icons/send';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import SunIcon from '@lucide/svelte/icons/sun';
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
@@ -31,6 +32,12 @@
 						href: resolve('/import'),
 						label: () => m.nav_import(),
 						icon: ScanIcon
+					},
+					{
+						route: '/exports',
+						href: resolve('/exports'),
+						label: () => m.nav_exports(),
+						icon: SendIcon
 					},
 					{ route: '/trash', href: resolve('/trash'), label: () => m.nav_trash(), icon: TrashIcon }
 				]

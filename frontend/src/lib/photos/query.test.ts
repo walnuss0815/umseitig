@@ -8,6 +8,15 @@ test('the URL query round-trips through the filters', () => {
 	expect(parseQuery(new URLSearchParams(text))).toEqual(query);
 });
 
+test('exported and not exported both survive the URL, anything else is no filter', () => {
+	expect(queryString({ exported: true })).toBe('?exported=1');
+	expect(queryString({ exported: false })).toBe('?exported=0');
+	expect(hasFilter({ exported: false })).toBe(true);
+	expect(parseQuery(new URLSearchParams('exported=0'))).toEqual({ exported: false });
+	expect(parseQuery(new URLSearchParams('exported=1'))).toEqual({ exported: true });
+	expect(parseQuery(new URLSearchParams('exported=yes'))).toEqual({});
+});
+
 test('no filters give an empty query string', () => {
 	expect(queryString({})).toBe('');
 	expect(queryString({ undated: false })).toBe('');

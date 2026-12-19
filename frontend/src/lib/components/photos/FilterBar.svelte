@@ -28,11 +28,16 @@
 		...tags.map((tag) => ({ value: tag.id, label: tag.name }))
 	]);
 	const pick = (value: string) => (value === ALL ? undefined : value);
+	const exportedOptions = $derived([
+		{ value: ALL, label: m.filter_exported_all() },
+		{ value: 'yes', label: m.filter_exported_yes() },
+		{ value: 'no', label: m.filter_exported_no() }
+	]);
 </script>
 
 <form
 	aria-label={m.filter_label()}
-	class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto_auto] lg:items-end"
+	class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_auto_auto] lg:items-end"
 	onsubmit={(event) => event.preventDefault()}
 >
 	<OptionSelect
@@ -46,6 +51,13 @@
 		options={tagOptions}
 		value={query.tag_id ?? ALL}
 		onchange={(value: string) => onchange({ ...query, tag_id: pick(value) })}
+	/>
+	<OptionSelect
+		label={m.filter_exported()}
+		options={exportedOptions}
+		value={query.exported === undefined ? ALL : query.exported ? 'yes' : 'no'}
+		onchange={(value: string) =>
+			onchange({ ...query, exported: value === ALL ? undefined : value === 'yes' })}
 	/>
 	<label class="flex min-h-11 items-center gap-2 text-sm">
 		<input

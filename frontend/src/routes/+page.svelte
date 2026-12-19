@@ -62,6 +62,7 @@
 		albums={data.albums}
 		tags={data.tags}
 		{canEdit}
+		isAdmin={data.user?.role === 'admin'}
 		onsaved={() => void invalidate('app:photo-filters')}
 	/>
 </div>
