@@ -21,12 +21,12 @@ QUALITY_SIZE = 1024
 HASH_SIZE = 256
 
 
-def fingerprint(image: Image.Image) -> dict[str, Any]:
+def fingerprint(image: Image.Image, dpi: int | None = None) -> dict[str, Any]:
     """Hashes and quality of a front that is cropped and unrotated already."""
-    pixels = image.width * image.height
+    short_edge = min(image.size)
     image = image.copy()
     image.thumbnail((QUALITY_SIZE, QUALITY_SIZE), Image.Resampling.LANCZOS)
-    quality = rate(image, pixels)
+    quality = rate(image, dpi, short_edge)
     image.thumbnail((HASH_SIZE, HASH_SIZE), Image.Resampling.LANCZOS)
     return {
         "hashes": hashes(image),
@@ -38,11 +38,16 @@ def fingerprint(image: Image.Image) -> dict[str, Any]:
 
 
 def _analyse(
-    path: Path, media_type: str, page_index: int, max_pixels: int, crop: list[list[float]] | None
+    path: Path,
+    media_type: str,
+    page_index: int,
+    max_pixels: int,
+    crop: list[list[float]] | None,
+    dpi: int | None,
 ) -> dict[str, Any]:
     """Decodes the front with its crop applied and rotation 0. Runs in the child process."""
     upright = to_srgb(open_side_image(path, media_type, page_index, max_pixels=max_pixels))
-    return fingerprint(apply_edits(upright, 0, crop))
+    return fingerprint(apply_edits(upright, 0, crop), dpi)
 
 
 @register("analysis.front")
@@ -57,6 +62,7 @@ def analysis_job(payload: dict[str, Any]) -> None:
                     PhotoSide.kind,
                     PhotoSide.edit_version,
                     PhotoSide.crop,
+                    PhotoSide.dpi,
                     PhotoSide.page_index,
                     SourceFile.stored_relpath,
                     SourceFile.media_type,
@@ -73,6 +79,7 @@ def analysis_job(payload: dict[str, Any]) -> None:
             found.page_index,
             settings.max_megapixels * 1_000_000,
             found.crop,
+            found.dpi,
             timeout=settings.decode_timeout_seconds,
         )
         first, second, third, fourth = result["hashes"]

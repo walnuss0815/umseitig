@@ -7,18 +7,19 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageFilter
+from PIL import Image, ImageEnhance, ImageFilter
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from tests.photos.generate import generate
 from tests.test_import_models import make_side, make_source
 from tests.test_queue import run_until
-from tests.test_trash import trashed
+from tests.test_trash import discarded, trashed
 from umseitig.analysis import front, pairs
 from umseitig.analysis.front import fingerprint
 from umseitig.analysis.hash import THRESHOLD, distance
 from umseitig.analysis.pairs import Candidate, delete_pairs, find_pairs, suggested_keep
+from umseitig.analysis.quality import RESCAN_BELOW
 from umseitig.analysis.schedule import schedule_search
 from umseitig.config import Settings
 from umseitig.imports.sessions import delete_photos
@@ -76,7 +77,12 @@ VARIANTS: dict[str, tuple[Callable[[Image.Image], Image.Image], int]] = {
 
 
 def overexposed(image: Image.Image) -> Image.Image:
-    return image.point(lambda v: min(255, v * 4 + 40))
+    return image.point(lambda v: min(255, int(v * 2.5)))
+
+
+def print_of(image: Image.Image, size: tuple[int, int] = (1200, 1800)) -> Image.Image:
+    """The picture scanned as a print: 4 x 6 inches at 300 dpi by default."""
+    return image.resize(size, Image.Resampling.LANCZOS)
 
 
 def hashes_of(image: Image.Image) -> list[str]:
@@ -102,15 +108,47 @@ def test_unrelated_photos_are_far_apart(fronts: list[Image.Image]) -> None:
                 assert distance(mine, copies[j])[0] > THRESHOLD
 
 
-def test_blurred_and_overexposed_rank_below_the_original(fronts: list[Image.Image]) -> None:
-    for original in fronts[1:3]:
-        blurred = original.filter(ImageFilter.GaussianBlur(4))
-        bright = overexposed(original)
-        good = fingerprint(original)["total"]
-        assert fingerprint(blurred)["total"] < good
-        assert fingerprint(bright)["total"] < good
-        assert fingerprint(blurred)["sharpness"] < fingerprint(original)["sharpness"]
-        assert fingerprint(bright)["exposure"] < fingerprint(original)["exposure"]
+def test_good_prints_are_not_flagged_for_rescan(fronts: list[Image.Image]) -> None:
+    for original in fronts:
+        for size in ((1200, 1800), (750, 1050)):  # 4 x 6 and 2.5 x 3.5 inches at 300 dpi
+            assert fingerprint(print_of(original, size), 300)["total"] >= RESCAN_BELOW
+
+
+def test_a_faded_scan_is_not_flagged_for_rescan(fronts: list[Image.Image]) -> None:
+    for original in fronts:
+        faded = ImageEnhance.Contrast(print_of(original)).enhance(0.4)
+        assert fingerprint(faded, 300)["total"] >= RESCAN_BELOW
+
+
+@pytest.mark.parametrize("weak", ["blur 2", "blur 4", "gain 2.5"])
+def test_weak_scans_rank_below_the_good_one_and_are_flagged(
+    weak: str, fronts: list[Image.Image]
+) -> None:
+    changes: dict[str, Callable[[Image.Image], Image.Image]] = {
+        "blur 2": lambda image: image.filter(ImageFilter.GaussianBlur(2)),
+        "blur 4": lambda image: image.filter(ImageFilter.GaussianBlur(4)),
+        "gain 2.5": overexposed,
+    }
+    for original in fronts:
+        good = fingerprint(print_of(original), 300)["total"]
+        bad = fingerprint(changes[weak](print_of(original)), 300)["total"]
+        assert bad < good
+        assert bad < RESCAN_BELOW
+
+
+def test_resolution_follows_the_dpi_else_the_short_edge(fronts: list[Image.Image]) -> None:
+    image = print_of(fronts[1], (600, 900))
+    assert fingerprint(image, 300)["resolution"] == 100
+    assert fingerprint(image, 200)["resolution"] == 50
+    assert fingerprint(image, 100)["resolution"] == 0
+    assert fingerprint(image)["resolution"] == pytest.approx(25)  # 600 px short edge
+
+
+def test_the_total_is_capped_by_the_weakest_of_sharpness_and_exposure(
+    fronts: list[Image.Image],
+) -> None:
+    result = fingerprint(print_of(fronts[1]).filter(ImageFilter.GaussianBlur(6)), 300)
+    assert result["total"] <= 10 + min(result["sharpness"], result["exposure"])
 
 
 # --- with the database -----------------------------------------------------------------------
@@ -132,6 +170,7 @@ def add_photo(
     visible: bool = True,
     deleted: bool = False,
     minutes: int = 0,
+    dpi: int | None = None,
 ) -> Photo:
     stored = store_original(settings.data_dir, path, max_bytes=MAX)
     source = SourceFile(
@@ -152,7 +191,7 @@ def add_photo(
     )
     db.add(photo)
     db.flush()
-    db.add(make_side(source, 0, kind="front", photo_id=photo.id))
+    db.add(make_side(source, 0, kind="front", photo_id=photo.id, dpi=dpi))
     if back:
         db.add(make_side(make_source(db), 0, kind="back", photo_id=photo.id))
     db.commit()
@@ -599,7 +638,7 @@ def test_the_rescan_filter_lists_fronts_below_40(
     assert unknown.id
 
 
-def test_blurred_and_overexposed_scans_are_listed_for_rescan(
+def test_weak_scans_are_listed_for_rescan_and_good_ones_are_not(
     db: Session,
     settings: Settings,
     fronts: list[Image.Image],
@@ -607,16 +646,217 @@ def test_blurred_and_overexposed_scans_are_listed_for_rescan(
     login_as: Callable[[str], TestClient],
 ) -> None:
     api = login_as("editor")
-    good = add_photo(db, settings, save(fronts[1], tmp_path, "good.png"), minutes=0)
-    blurred = add_photo(
-        db,
-        settings,
-        save(fronts[1].filter(ImageFilter.GaussianBlur(4)), tmp_path, "b.png"),
-        minutes=1,
-    )
-    bright = add_photo(db, settings, save(overexposed(fronts[1]), tmp_path, "o.png"), minutes=2)
-    analyse(db, good, blurred, bright)
+    base = print_of(fronts[1])
+    images = {
+        "good": base,
+        "small": print_of(fronts[2], (750, 1050)),
+        "faded": ImageEnhance.Contrast(base).enhance(0.4),
+        "blurred": base.filter(ImageFilter.GaussianBlur(2)),
+        "bright": overexposed(base),
+    }
+    photos = {
+        name: add_photo(db, settings, save(image, tmp_path, f"{name}.png"), minutes=n, dpi=300)
+        for n, (name, image) in enumerate(images.items())
+    }
+    analyse(db, *photos.values())
 
-    totals = {p.id: front_of(db, p).quality_total for p in (good, blurred, bright)}
-    assert totals[blurred.id] < totals[good.id] and totals[bright.id] < totals[good.id]  # type: ignore[operator]
-    assert listed(api, rescan=True) == [str(blurred.id), str(bright.id)]
+    assert listed(api, rescan=True) == [str(photos[n].id) for n in ("blurred", "bright")]
+
+
+def test_the_analysis_reads_the_dpi_of_the_side(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    at_300 = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"), dpi=300)
+    unknown = add_photo(db, settings, save(fronts[2], tmp_path, "b.png"))
+    analyse(db, at_300, unknown)
+
+    assert front_of(db, at_300).quality_resolution == 100
+    assert front_of(db, unknown).quality_resolution == pytest.approx(23.75)  # 590 px short edge
+
+
+# --- search in steps -------------------------------------------------------------------------
+
+
+def test_the_comparison_runs_with_no_transaction_open(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = save(fronts[1], tmp_path, "original.png")
+    add_photo(db, settings, path), add_photo(db, settings, path)
+    seen: list[bool] = []
+    real = pairs.compare
+
+    def watch(found: list[Candidate]) -> object:
+        seen.append(db.in_transaction())
+        return real(found)
+
+    monkeypatch.setattr(pairs, "compare", watch)
+
+    assert find_pairs(db) == 1
+
+    assert seen == [False]
+
+
+def test_a_pair_that_appears_during_the_comparison_is_kept_as_it_is(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = save(fronts[1], tmp_path, "original.png")
+    one, two = add_photo(db, settings, path), add_photo(db, settings, path)
+    low, high = sorted((one.id, two.id))
+    real = pairs.compare
+
+    def meanwhile(found: list[Candidate]) -> object:
+        with Session(db.get_bind()) as other:
+            other.add(DuplicatePair(photo_a=low, photo_b=high, kind="similar", distance=7))
+            other.commit()
+        return real(found)
+
+    monkeypatch.setattr(pairs, "compare", meanwhile)
+
+    assert find_pairs(db) == 0
+
+    (pair,) = all_pairs(db)
+    assert (pair.kind, pair.distance) == ("similar", 7)
+
+
+def test_a_failed_analysis_is_not_queued_again(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    photo = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    side = front_of(db, photo)
+    db.add(
+        Job(
+            type="analysis.front",
+            payload={"side_id": str(side.id)},
+            dedupe_key=f"analysis:{side.id}:{side.edit_version}",
+            state="failed",
+            priority=Priority.ANALYSIS,
+        )
+    )
+    db.commit()
+
+    pairs.search_job({})
+
+    assert [j.state for j in db.scalars(select(Job).where(Job.type == "analysis.front"))] == [
+        "failed"
+    ]
+
+
+def test_a_new_edit_version_is_analysed_even_after_a_failure(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    photo = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    side = front_of(db, photo)
+    db.add(
+        Job(
+            type="analysis.front",
+            payload={"side_id": str(side.id)},
+            dedupe_key=f"analysis:{side.id}:{side.edit_version}",
+            state="failed",
+            priority=Priority.ANALYSIS,
+        )
+    )
+    side.edit_version += 1
+    db.commit()
+
+    pairs.search_job({})
+
+    assert sorted(j.state for j in db.scalars(select(Job).where(Job.type == "analysis.front"))) == [
+        "failed",
+        "queued",
+    ]
+
+
+# --- trims -----------------------------------------------------------------------------------
+
+
+def trims(*values: str) -> list[str]:
+    return ["".join(values)] * 4
+
+
+FULL, FIVE, TEN = "0123456789abcdef", "fedcba9876543210", "13579bdf02468ace"
+NOISE = ("5555555555555555", "aaaaaaaaaaaaaaaa", "0f0f0f0f0f0f0f0f")
+
+
+def test_the_threshold_is_10() -> None:
+    assert THRESHOLD == 10
+
+
+def test_neighbouring_trims_are_compared() -> None:
+    mine = trims(FULL, FIVE, TEN)
+    assert distance(mine, trims(NOISE[0], FULL, NOISE[1]))[0] == 0  # 0 % against 5 %
+    assert distance(mine, trims(NOISE[0], NOISE[1], FIVE))[0] == 0  # 5 % against 10 %
+    assert distance(mine, trims(FULL, NOISE[0], NOISE[1]))[0] == 0  # the same trim
+
+
+def test_trims_two_steps_apart_are_not_compared() -> None:
+    mine = trims(FULL, FIVE, TEN)
+    assert distance(mine, trims(NOISE[0], NOISE[1], FULL))[0] > THRESHOLD
+    assert distance(mine, trims(TEN, NOISE[0], NOISE[1]))[0] > THRESHOLD
+
+
+# --- purge -----------------------------------------------------------------------------------
+
+
+def test_purge_clears_the_side_references_of_a_pair_that_stays(
+    db: Session, settings: Settings, tmp_path: Path
+) -> None:
+    one = add_photo(db, settings, save(Image.new("RGB", (40, 40), "red"), tmp_path, "r.png"))
+    two = add_photo(db, settings, save(Image.new("RGB", (40, 40), "blue"), tmp_path, "b.png"))
+    gone = discarded(db, settings.data_dir, OLD)
+    low, high = sorted((one.id, two.id))
+    db.add(
+        DuplicatePair(
+            photo_a=low,
+            photo_b=high,
+            kind="similar",
+            distance=3,
+            state="merged",
+            merged_back_side_id=gone.id,
+            merged_displaced_back_side_id=gone.id,
+        )
+    )
+    db.commit()
+    gone_id = gone.id
+
+    trash.purge_expired(db, settings.data_dir, CLOCK)
+
+    db.expire_all()
+    assert db.get(PhotoSide, gone_id) is None
+    (pair,) = all_pairs(db)
+    assert (pair.state, pair.merged_back_side_id, pair.merged_displaced_back_side_id) == (
+        "merged",
+        None,
+        None,
+    )
+
+
+# --- renders ---------------------------------------------------------------------------------
+
+
+def test_a_render_of_a_side_that_is_not_a_front_queues_no_analysis(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    photo = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    side = front_of(db, photo)
+    file = db.get_one(SourceFile, side.source_file_id)
+    side.kind, side.photo_id = "pending", None
+    db.commit()
+
+    previews.render_job(
+        {
+            "relpath": file.stored_relpath,
+            "side_id": str(side.id),
+            "edit_version": 0,
+            "media_type": file.media_type,
+        }
+    )
+
+    assert db.scalars(select(Job).where(Job.type == "analysis.front")).all() == []

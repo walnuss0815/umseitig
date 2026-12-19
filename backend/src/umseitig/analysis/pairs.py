@@ -8,7 +8,8 @@ from typing import Any
 from uuid import UUID
 
 import numpy as np
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, aliased
 
 from umseitig.analysis.hash import THRESHOLD, distances, pack
@@ -17,8 +18,11 @@ from umseitig.config import get_settings
 from umseitig.db import make_engine
 from umseitig.jobs.registry import register
 from umseitig.models import DuplicatePair, Photo, PhotoSide, SourceFile
+from umseitig.models import now as utcnow
 
 log = logging.getLogger(__name__)
+
+BATCH = 500
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,17 @@ def delete_pairs(db: Session, photo_ids: Collection[UUID]) -> None:
             or_(DuplicatePair.photo_a.in_(ids), DuplicatePair.photo_b.in_(ids))
         )
     )
+
+
+def clear_side_references(db: Session, side_ids: Collection[UUID]) -> None:
+    """Forgets merged back sides that are about to be deleted; the pair itself stays."""
+    ids = list(side_ids)
+    for column in ("merged_back_side_id", "merged_displaced_back_side_id"):
+        db.execute(
+            update(DuplicatePair)
+            .where(getattr(DuplicatePair, column).in_(ids))
+            .values({column: None})
+        )
 
 
 def _candidates(db: Session) -> list[Candidate]:
@@ -82,20 +97,23 @@ def suggested_keep(a: Candidate, b: Candidate) -> UUID:
     return (b if rank(b) > rank(a) else a).photo_id
 
 
-def find_pairs(db: Session) -> int:
-    """Adds the pairs not yet known and returns how many; never touches an existing pair."""
-    found = _candidates(db)
-    by_id = {c.photo_id: c for c in found}
-    known = {(p.photo_a, p.photo_b): p for p in db.scalars(select(DuplicatePair))}
-    new: dict[tuple[UUID, UUID], tuple[str, int, int]] = {}  # kind, distance, rotation
+Found = dict[tuple[UUID, UUID], tuple[str, int, int]]  # (photo_a, photo_b): kind, distance, turn
 
+
+def compare(found: list[Candidate]) -> Found:
+    """All pairs among the candidates that look alike; reads no database.
+
+    In every pair photo_a has the lower id and `rotation` is how far photo_a is turned clockwise
+    to look like photo_b.
+    """
+    result: Found = {}
     by_file: dict[tuple[str, int], list[Candidate]] = defaultdict(list)
     for c in found:
         if c.sha256 is not None:
             by_file[c.sha256, c.page_index].append(c)
     for same in by_file.values():
         for first, second in itertools.combinations(same, 2):  # in id order
-            new[first.photo_id, second.photo_id] = ("identical", 0, 0)
+            result[first.photo_id, second.photo_id] = ("identical", 0, 0)
 
     analysed = [c for c in found if c.hashes is not None]
     if len(analysed) > 1:
@@ -106,32 +124,60 @@ def find_pairs(db: Session) -> int:
             for offset in np.flatnonzero(nearest <= THRESHOLD):
                 other = analysed[i + 1 + int(offset)]
                 found_at = ("similar", int(nearest[offset]), int(turn[offset]))
-                new.setdefault((mine.photo_id, other.photo_id), found_at)
+                result.setdefault((mine.photo_id, other.photo_id), found_at)
+    return result
 
-    for (a, b), (kind, distance, rotation) in new.items():
-        if (a, b) not in known:
-            db.add(
-                DuplicatePair(
-                    photo_a=a,
-                    photo_b=b,
-                    kind=kind,
-                    distance=distance,
-                    rotation=rotation,
-                    suggested_keep=suggested_keep(by_id[a], by_id[b]),
-                )
-            )
-    for (a, b), pair in known.items():
-        if pair.state == "open" and a in by_id and b in by_id:  # new analysis may change the pick
-            pair.suggested_keep = suggested_keep(by_id[a], by_id[b])
-    db.flush()
-    return len(new.keys() - known.keys())
+
+def store(db: Session, found: list[Candidate], pairs: Found) -> int:
+    """Inserts the pairs that are not there yet and returns how many were new.
+
+    A pair that exists in any state, or appears meanwhile, stays as it is.
+    """
+    by_id = {c.photo_id: c for c in found}
+    rows = [
+        {
+            "photo_a": a,
+            "photo_b": b,
+            "kind": kind,
+            "distance": distance,
+            "rotation": rotation,
+            "suggested_keep": suggested_keep(by_id[a], by_id[b]),
+            "state": "open",
+            "created_at": utcnow(),
+        }
+        for (a, b), (kind, distance, rotation) in pairs.items()
+    ]
+    insert = postgresql.insert if db.get_bind().dialect.name == "postgresql" else sqlite.insert
+    added = 0
+    for start in range(0, len(rows), BATCH):
+        statement = insert(DuplicatePair).values(rows[start : start + BATCH])
+        done = db.execute(statement.on_conflict_do_nothing().returning(DuplicatePair.photo_a))
+        added += len(done.all())
+    for pair in db.scalars(select(DuplicatePair).where(DuplicatePair.state == "open")):
+        if pair.photo_a in by_id and pair.photo_b in by_id:  # new analysis may change the pick
+            pair.suggested_keep = suggested_keep(by_id[pair.photo_a], by_id[pair.photo_b])
+    db.commit()
+    return added
+
+
+def find_pairs(db: Session) -> int:
+    """Adds the pairs not yet known and returns how many; never touches an existing pair.
+
+    Three steps, so no transaction stays open during the comparison: read the candidates and queue
+    their missing analyses, compare, insert.
+    """
+    found = _candidates(db)
+    known = {tuple(row) for row in db.execute(select(DuplicatePair.photo_a, DuplicatePair.photo_b))}
+    db.commit()
+    pairs = {key: value for key, value in compare(found).items() if key not in known}
+    return store(db, found, pairs)
 
 
 @register("duplicates.search")
 def search_job(_: dict[str, Any]) -> None:
     engine = make_engine(get_settings().database_url)
     try:
-        with Session(engine) as db, db.begin():
+        with Session(engine) as db:
             log.info("duplicate search found %d new pairs", find_pairs(db))
     finally:
         engine.dispose()

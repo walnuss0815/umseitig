@@ -8,7 +8,7 @@ from typing import Any, BinaryIO
 from uuid import UUID
 
 from PIL import Image
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from umseitig.analysis.schedule import enqueue_analysis
@@ -256,7 +256,9 @@ def render_job(payload: dict[str, Any]) -> None:
                 raise
         with Session(engine) as db:  # a purge during the render must not leave its output behind
             delete_unreferenced_files(db, settings.data_dir, set(), {side_id})
-        with Session(engine) as db, db.begin():  # runs for a front only; a pairing queues the rest
-            enqueue_analysis(db, side_id, payload["edit_version"])
+        with Session(engine) as db, db.begin():
+            # a side that is not a front yet is queued by the search, once its photo is visible
+            if db.scalar(select(PhotoSide.kind).where(PhotoSide.id == side_id)) == "front":
+                enqueue_analysis(db, side_id, payload["edit_version"])
     finally:
         engine.dispose()

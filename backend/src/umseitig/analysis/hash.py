@@ -13,8 +13,9 @@ from PIL import Image
 
 ROTATIONS = (0, 90, 180, 270)
 TRIMS = (0.0, 0.05, 0.10)
-THRESHOLD = 12  # measured: copies cropped by 8 % per side and recompressed stay at 10 or below,
-# unrelated photos stay at 16 or above
+# Measured on synthetic fronts: copies cropped by 8 % per side and recompressed stay at 8 or below,
+# unrelated photos stay at 12 or above (none of 79 800 pairs at 10 or below).
+THRESHOLD = 10
 
 _SIZE = 32
 _KEPT = 8
@@ -25,6 +26,9 @@ _TURN = {
 }
 
 Packed = NDArray[np.uint64]
+# Only the same or a neighbouring trim are compared: a 0 % against a 10 % trim matches too many
+# unrelated photos by chance.
+_MINE, _THEIRS = np.nonzero(np.abs(np.arange(3)[:, None] - np.arange(3)[None, :]) <= 1)
 
 
 def _dct_matrix(n: int) -> NDArray[np.float64]:
@@ -69,14 +73,16 @@ def distances(mine: Packed, others: Packed) -> tuple[NDArray[np.intp], NDArray[n
     """Smallest Hamming distance and its rotation of `mine` against each row of `others`.
 
     `mine` is rotations x trims, `others` the unrotated hashes: photos x trims. The rotation is
-    how far `mine` is turned clockwise to look like the other photo.
+    how far `mine` is turned clockwise to look like the other photo: the photo of `mine`, turned
+    clockwise by it, looks like the other one.
     """
-    bits = np.bitwise_count(mine[:, None, :, None] ^ others[None, :, None, :])
-    per_rotation = bits.min(axis=(2, 3))
+    bits = np.bitwise_count(mine[:, None, _MINE] ^ others[None, :, _THEIRS])
+    per_rotation = bits.min(axis=2)
     return per_rotation.min(axis=0).astype(np.intp), per_rotation.argmin(axis=0) * 90
 
 
 def distance(a: Sequence[str], b: Sequence[str]) -> tuple[int, int]:
-    """Smallest distance between two photos' stored hashes and the clockwise turn of `a` for it."""
+    """Smallest distance between two photos' stored hashes and the rotation for it: `a`, turned
+    clockwise by the rotation, looks like `b`."""
     nearest, rotation = distances(pack(a), pack(b[:1]))
     return int(nearest[0]), int(rotation[0])

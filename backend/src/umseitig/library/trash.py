@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.orm import Session
 
-from umseitig.analysis.pairs import delete_pairs
+from umseitig.analysis.pairs import clear_side_references, delete_pairs
 from umseitig.analysis.schedule import schedule_search
 from umseitig.config import get_settings
 from umseitig.db import lock_rows, make_engine
@@ -219,6 +219,7 @@ def purge(
     )
     drop_queued_renders(db, sides)
     delete_pairs(db, photos)  # pairs point at the photo's sides, which go first
+    clear_side_references(db, sides)  # also those of pairs that stay
     db.execute(delete(PhotoSide).where(PhotoSide.id.in_(sides)))
     # the export records stay for their counts, without what could identify the photo
     db.execute(

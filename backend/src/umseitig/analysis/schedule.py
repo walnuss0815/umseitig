@@ -8,13 +8,19 @@ from umseitig.models import Job
 
 
 def enqueue_analysis(db: Session, side_id: UUID, edit_version: int) -> None:
-    """Queues the analysis of a side, once per edit version; it only runs for a front."""
+    """Queues the analysis of a side, once per edit version; it only runs for a front.
+
+    A version whose analysis failed for good is not queued again: it would fail on every search.
+    """
+    key = f"analysis:{side_id}:{edit_version}"
+    if db.scalar(select(Job.id).where(Job.dedupe_key == key, Job.state == "failed").limit(1)):
+        return
     enqueue(
         db,
         "analysis.front",
         {"side_id": str(side_id)},
         priority=Priority.ANALYSIS,
-        dedupe_key=f"analysis:{side_id}:{edit_version}",
+        dedupe_key=key,
     )
 
 
