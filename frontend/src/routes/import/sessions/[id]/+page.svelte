@@ -241,10 +241,7 @@
 			>
 				<TriangleAlertIcon class="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
 				<p class="break-words">
-					{failureText(
-						(session as { folder_error_code?: string | null }).folder_error_code,
-						session.folder_error
-					)}
+					{failureText(session.folder_error_code, session.folder_error)}
 				</p>
 			</div>
 		{/if}
@@ -290,7 +287,7 @@
 				<h2 id="failed-title" class="text-lg font-semibold">{m.session_failed_files()}</h2>
 				<ul class="list-inside list-disc text-sm break-words">
 					{#each session.failed_files as file (file.id)}
-						{@const reason = failureText((file as { code?: string | null }).code, file.error)}
+						{@const reason = failureText(file.code, file.error)}
 						<li>{file.name}{reason ? `: ${reason}` : ''}</li>
 					{/each}
 				</ul>
