@@ -644,7 +644,7 @@ def test_error_while_importing_a_back_fails_that_back(
     full_disk_on_call(monkeypatch, 1)
     response = add_back(editor_client, photo_id, test_photos["back"][0].read_bytes())
     assert (response.status_code, response.json()) == (
-        422,
+        500,
         {"detail": "internal_error"},
     )
     db.expire_all()

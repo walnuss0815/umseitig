@@ -5,7 +5,8 @@ import { errorText } from '#lib/errors.js';
 import { failureText } from '#lib/import/labels.js';
 import { m } from '#lib/paraglide/messages.js';
 
-// A 422 carries a failure code as its detail (a list when the request itself was malformed).
+// A 422 carries a failure code as its detail (a list when the request itself was malformed), and
+// so does the 500 for a failure to store the file.
 function refusedText(error: unknown): string {
 	const detail = (error as { detail?: unknown } | undefined)?.detail;
 	return failureText(
@@ -24,7 +25,10 @@ export async function addBack(photoId: string, version: number, file: File): Pro
 			bodySerializer: toFormData
 		});
 		if (error) {
-			toast.error(response.status === 422 ? refusedText(error) : errorText(error, response));
+			const failed =
+				response.status === 422 ||
+				(response.status === 500 && (error as { detail?: unknown }).detail === 'internal_error');
+			toast.error(failed ? refusedText(error) : errorText(error, response));
 		} else {
 			toast.success(m.back_added());
 		}

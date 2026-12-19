@@ -219,7 +219,9 @@ def add_back(
         path.unlink(missing_ok=True)
     db.refresh(row)  # the importer changed it on another connection
     if row.state == "failed":
-        raise HTTPException(status_code=422, detail=row.error_code or "unreadable")
+        code = row.error_code or "unreadable"
+        # a storage failure is the server's, the rest is about the file
+        raise HTTPException(status_code=500 if code == "internal_error" else 422, detail=code)
     sides = list(db.scalars(select(PhotoSide).where(PhotoSide.source_file_id == row.id)))
     if len(sides) != 1:
         _reject(db, sides, user, 422, "one_page_only", row.session_id)

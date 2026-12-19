@@ -22,6 +22,18 @@ test('a refused back says why, in the app language', async () => {
 	expect(toast.error).toHaveBeenCalledWith(m.failure_heic_unsupported());
 });
 
+test('a failure to store the back says so, not "unknown"', async () => {
+	post.mockResolvedValueOnce({
+		error: { detail: 'internal_error' },
+		response: new Response(null, { status: 500 })
+	});
+	post.mockResolvedValueOnce({ error: {}, response: new Response(null, { status: 500 }) });
+	await addBack('p', 1, file);
+	await addBack('p', 1, file);
+	expect(toast.error).toHaveBeenNthCalledWith(1, m.failure_internal_error());
+	expect(toast.error).toHaveBeenNthCalledWith(2, m.error_unknown());
+});
+
 test('a 422 without a known code keeps the old text', async () => {
 	post.mockResolvedValueOnce(refused([{ loc: ['body', 'file'], msg: 'x', type: 'x' }]));
 	post.mockResolvedValueOnce(refused('from_the_future'));
