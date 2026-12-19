@@ -4,7 +4,6 @@ from uuid import UUID, uuid4
 from umseitig.imports.pairing import (
     Pair,
     ScanImage,
-    Warning,
     assign_loads,
     natural_key,
     pair_load,
@@ -16,7 +15,6 @@ T0 = datetime(2026, 1, 1, tzinfo=UTC)
 def img(
     name: str,
     page: int = 0,
-    count: int = 1,
     *,
     seen: int = 0,
     blank: bool = False,
@@ -29,7 +27,6 @@ def img(
         file_name=name,
         first_seen_at=T0 + timedelta(seconds=seen),
         page_index=page,
-        page_count=count,
         is_blank=blank,
         looks_like_photo=photo,
     )
@@ -37,7 +34,7 @@ def img(
 
 def pdf(name: str, pages: int, **kw: bool) -> list[ScanImage]:
     fid = uuid4()
-    return [img(name, i, pages, file_id=fid, **kw) for i in range(pages)]
+    return [img(name, i, file_id=fid, **kw) for i in range(pages)]
 
 
 def test_natural_key_orders_numbers_and_ignores_case() -> None:
@@ -64,7 +61,6 @@ def test_same_name_and_time_files_do_not_interleave_pages() -> None:
     assert sorted((p.front, p.back) for p in r.pairs) == sorted(
         [(a[0].side_id, a[1].side_id), (b[0].side_id, b[1].side_id)]
     )
-    assert r.warnings == []
 
 
 def test_assign_loads_gap_equal_to_pause_stays_in_load() -> None:
@@ -96,7 +92,6 @@ def test_scan_order_alternates_front_back() -> None:
     assert r.pairs == [Pair(ids[0], ids[1]), Pair(ids[2], ids[3])]
     assert r.waiting_backs == []
     assert r.order == ids
-    assert r.warnings == []
 
 
 def test_scan_order_missing_back_leaves_last_waiting() -> None:
@@ -106,7 +101,6 @@ def test_scan_order_missing_back_leaves_last_waiting() -> None:
     assert r.pairs == [Pair(ids[0], ids[1]), Pair(ids[2], ids[3])]
     assert r.waiting_backs == [ids[4]]
     assert ids[4] not in {p.front for p in r.pairs}
-    assert r.warnings == [Warning("odd_count", side_id=ids[4])]
     assert r.order == ids
 
 
@@ -125,7 +119,6 @@ def test_two_page_pairs_pages_per_file() -> None:
         Pair(a[2].side_id, a[3].side_id),
         Pair(b[0].side_id, b[1].side_id),
     ]
-    assert r.warnings == []
 
 
 def test_two_page_single_page_file_is_front_without_back() -> None:
@@ -133,22 +126,13 @@ def test_two_page_single_page_file_is_front_without_back() -> None:
     r = pair_load([one], "two_page")
     assert r.pairs == [Pair(one.side_id, None)]
     assert r.waiting_backs == []
-    assert r.warnings == [Warning("odd_pages", side_id=one.side_id)]
-
-
-def test_two_page_single_page_ok_has_no_warning() -> None:
-    one = img("a.jpg")
-    r = pair_load([one], "two_page", single_page_ok=True)
-    assert r.pairs == [Pair(one.side_id, None)]
-    assert r.warnings == []
 
 
 def test_two_page_odd_count_leaves_last_page_waiting() -> None:
     f = pdf("a.pdf", 3)
-    r = pair_load(f, "two_page", single_page_ok=True)
+    r = pair_load(f, "two_page")
     assert r.pairs == [Pair(f[0].side_id, f[1].side_id)]
     assert r.waiting_backs == [f[2].side_id]
-    assert r.warnings == [Warning("odd_pages", side_id=f[2].side_id)]
 
 
 def test_fronts_only_every_image_is_front() -> None:
@@ -156,7 +140,6 @@ def test_fronts_only_every_image_is_front() -> None:
     r = pair_load(images, "fronts_only")
     assert r.pairs == [Pair(i.side_id, None) for i in images]
     assert r.waiting_backs == []
-    assert r.warnings == []
 
 
 def test_envelope_two_page_file_does_not_shift_pairs() -> None:
@@ -169,7 +152,6 @@ def test_envelope_two_page_file_does_not_shift_pairs() -> None:
         Pair(rest[2].side_id, rest[3].side_id),
     ]
     assert r.order == [i.side_id for i in rest]
-    assert r.warnings == []
 
 
 def test_sorts_naturally_then_by_first_seen_then_page() -> None:
@@ -180,24 +162,3 @@ def test_sorts_naturally_then_by_first_seen_then_page() -> None:
     late, early = img("x", seen=5), img("x", seen=1)
     r = pair_load([late, early], "scan_order")
     assert r.pairs == [Pair(early.side_id, late.side_id)]
-
-
-def test_blank_front_and_photo_like_back_warn() -> None:
-    front = img("a", blank=True)
-    back = img("b", photo=True)
-    r = pair_load([front, back], "scan_order")
-    assert r.warnings == [
-        Warning("blank_front", side_id=front.side_id),
-        Warning("photo_like_back", side_id=back.side_id),
-    ]
-
-
-def test_blank_back_and_photo_like_front_do_not_warn() -> None:
-    r = pair_load([img("a", photo=True), img("b", blank=True)], "scan_order")
-    assert r.warnings == []
-
-
-def test_failed_files_warn() -> None:
-    bad = uuid4()
-    r = pair_load([], "scan_order", failed_files=[bad])
-    assert r.warnings == [Warning("failed_file", file_id=bad)]

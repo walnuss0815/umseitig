@@ -611,6 +611,8 @@ export interface components {
         };
         /** FailedFileOut */
         FailedFileOut: {
+            /** Code */
+            code: ("unsupported_type" | "heic_unsupported" | "too_large" | "too_many_pixels" | "password_protected" | "unreadable" | "no_pages" | "disappeared" | "empty_file" | "never_readable" | "import_failed_repeatedly" | "decode_timeout" | "read_error") | null;
             /** Error */
             error: string | null;
             /**
@@ -628,6 +630,10 @@ export interface components {
         };
         /** ImportStatus */
         ImportStatus: {
+            /** Folder Error Codes */
+            folder_error_codes?: {
+                [key: string]: "not_writable";
+            };
             /** Folder Errors */
             folder_errors?: {
                 [key: string]: string;
@@ -746,6 +752,8 @@ export interface components {
             failed_files: components["schemas"]["FailedFileOut"][];
             /** Folder Error */
             folder_error: string | null;
+            /** Folder Error Code */
+            folder_error_code: "not_writable" | null;
             /**
              * Id
              * Format: uuid

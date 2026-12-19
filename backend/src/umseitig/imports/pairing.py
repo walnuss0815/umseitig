@@ -1,5 +1,4 @@
 import re
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import groupby
@@ -18,7 +17,6 @@ class ScanImage:
     file_name: str
     first_seen_at: datetime
     page_index: int
-    page_count: int
     is_blank: bool
     looks_like_photo: bool
 
@@ -42,7 +40,6 @@ class LoadResult:
     pairs: list[Pair]
     waiting_backs: list[UUID]
     order: list[UUID]
-    warnings: list[Warning]
 
 
 def assign_loads(files: list[tuple[UUID, datetime]], pause: timedelta) -> dict[UUID, int]:
@@ -62,8 +59,6 @@ def pair_load(
     mode: str,
     *,
     envelope_file: UUID | None = None,
-    failed_files: Sequence[UUID] = (),
-    single_page_ok: bool = False,
 ) -> LoadResult:
     ordered = sorted(
         images,
@@ -72,11 +67,9 @@ def pair_load(
     envelope = [i.side_id for i in ordered if i.file_id == envelope_file]
     rest = [i for i in ordered if i.file_id != envelope_file]
 
-    by_side = {i.side_id: i for i in rest}
     pairs: list[Pair] = []
     waiting: list[UUID] = []
     order: list[UUID] = []
-    warnings: list[Warning] = []
 
     def add_pairs(sides: list[UUID]) -> None:
         for n in range(0, len(sides) - 1, 2):
@@ -89,19 +82,15 @@ def pair_load(
             if len(sides) == 1:
                 pairs.append(Pair(sides[0], None))
                 order.append(sides[0])
-                if not single_page_ok:
-                    warnings.append(Warning("odd_pages", side_id=sides[0]))
                 continue
             add_pairs(sides)
             if len(sides) % 2:
                 waiting.append(sides[-1])
-                warnings.append(Warning("odd_pages", side_id=sides[-1]))
     elif mode == "scan_order":
         sides = [i.side_id for i in rest]
         add_pairs(sides)
         if len(sides) % 2:
             waiting.append(sides[-1])
-            warnings.append(Warning("odd_count", side_id=sides[-1]))
     elif mode == "fronts_only":
         for i in rest:
             pairs.append(Pair(i.side_id, None))
@@ -109,12 +98,4 @@ def pair_load(
     else:
         raise ValueError(f"unknown pairing mode: {mode}")
 
-    backs = [p.back for p in pairs if p.back is not None] + waiting
-    warnings += [
-        Warning("blank_front", side_id=p.front) for p in pairs if by_side[p.front].is_blank
-    ]
-    warnings += [
-        Warning("photo_like_back", side_id=b) for b in backs if by_side[b].looks_like_photo
-    ]
-    warnings += [Warning("failed_file", file_id=f) for f in failed_files]
-    return LoadResult(envelope, pairs, waiting, order, warnings)
+    return LoadResult(envelope, pairs, waiting, order)

@@ -234,3 +234,60 @@ def test_added_back_is_backfilled(
     assert "added_back" not in {c["name"] for c in inspect(engine).get_columns("source_file")}
     migrate(settings.database_url)
     assert marked() == expected
+
+
+def test_error_code_is_backfilled(
+    settings: Settings, engine: Engine, make_user: Callable[..., User]
+) -> None:
+    make_user("editor")
+    config = _config(settings.database_url)
+    command.downgrade(config, "0003")
+    assert "error_code" not in {c["name"] for c in inspect(engine).get_columns("source_file")}
+    errors = {
+        "heic": "HEIC is not supported yet",
+        "gone": "file disappeared",
+        "late": "import failed repeatedly",
+        "odd": "ValueError: something raw",
+        "fine": None,
+    }
+    when = sa.DateTime(timezone=True)
+    file = sa.table(
+        "source_file",
+        sa.column("id", sa.Uuid()),
+        sa.column("stable_passes", sa.Integer()),
+        sa.column("added_back", sa.Boolean()),
+        *(sa.column(n) for n in ("channel", "original_name", "state", "error")),
+        *(sa.column(n, when) for n in ("first_seen_at", "last_change_at", "created_at")),
+        sa.column("updated_at", when),
+    )
+    now = dt.datetime(2026, 1, 1, 12, tzinfo=dt.UTC)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.insert(file),
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "stable_passes": 0,
+                    "added_back": False,
+                    "channel": "folder",
+                    "original_name": name,
+                    "state": "failed",
+                    "error": error,
+                    "first_seen_at": now,
+                    "last_change_at": now,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                for name, error in errors.items()
+            ],
+        )
+    migrate(settings.database_url)
+    with engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT original_name, error_code FROM source_file")).all()
+    assert dict(rows) == {
+        "heic": "heic_unsupported",
+        "gone": "disappeared",
+        "late": "import_failed_repeatedly",
+        "odd": "unreadable",
+        "fine": None,
+    }

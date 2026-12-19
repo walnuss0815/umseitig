@@ -6,6 +6,22 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 PairingMode = Literal["two_page", "scan_order", "fronts_only"]
 SessionState = Literal["active", "stopping", "checking", "closed"]
+ErrorCode = Literal[
+    "unsupported_type",
+    "heic_unsupported",
+    "too_large",
+    "too_many_pixels",
+    "password_protected",
+    "unreadable",
+    "no_pages",
+    "disappeared",
+    "empty_file",
+    "never_readable",
+    "import_failed_repeatedly",
+    "decode_timeout",
+    "read_error",
+]
+FolderErrorCode = Literal["not_writable"]
 AlbumName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
@@ -55,6 +71,7 @@ class FailedFileOut(BaseModel):
     id: uuid.UUID
     name: str
     error: str | None
+    code: ErrorCode | None
 
 
 class SessionOut(BaseModel):
@@ -73,6 +90,7 @@ class SessionOut(BaseModel):
     envelope: list[SideOut]
     loads: list[LoadOut]
     folder_error: str | None
+    folder_error_code: FolderErrorCode | None
     mode_hint: Literal["single_page_files"] | None
 
 
@@ -106,6 +124,7 @@ class SessionIn(BaseModel):
 
 class ImportStatus(BaseModel):
     folder_errors: dict[str, str] = Field(default_factory=dict)
+    folder_error_codes: dict[str, FolderErrorCode] = Field(default_factory=dict)
 
 
 class PhotoAction(BaseModel):

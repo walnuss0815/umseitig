@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
+from umseitig.imports.folders import FOLDER_ERROR_CODE
 from umseitig.imports.schemas import (
     AlbumRef,
     ImportStatus,
@@ -118,4 +119,7 @@ def list_albums(_: Editor, db: DbSession) -> list[AlbumRef]:
 
 @router.get("/import/status")
 def import_status(_: Editor, db: DbSession) -> ImportStatus:
-    return ImportStatus(folder_errors=folder_errors(db))
+    errors = folder_errors(db)
+    return ImportStatus(
+        folder_errors=errors, folder_error_codes=dict.fromkeys(errors, FOLDER_ERROR_CODE)
+    )

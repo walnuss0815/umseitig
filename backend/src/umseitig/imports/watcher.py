@@ -13,8 +13,17 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.db import make_engine
-from umseitig.imports.folders import FOLDER_ERRORS_KEY, GONE, MAIN_LABEL, user_label
-from umseitig.imports.importer import ERROR_DIR, _enqueue_pairing, move_to_error
+from umseitig.imports.folders import (
+    EMPTY,
+    FOLDER_ERRORS_KEY,
+    GONE,
+    MAIN_LABEL,
+    NEVER_READABLE,
+    REPEATED,
+    error_code,
+    user_label,
+)
+from umseitig.imports.importer import ERROR_DIR, _enqueue_pairing, mark_removed, move_to_error
 from umseitig.jobs.locks import acquire_lock, release_lock
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.models import AppSetting, ImportSession, Job, SourceFile, User
@@ -53,8 +62,9 @@ def _list_folder(folder: Path, label: str, errors: dict[str, str]) -> Listing | 
                     files[entry.path] = entry.stat()
                 except FileNotFoundError:
                     continue
-    except OSError as error:
-        errors[label] = f"folder cannot be read: {error.strerror}"
+    except OSError:
+        log.exception("cannot read folder %s", folder)
+        errors[label] = "folder cannot be read"
         return None
     return files
 
@@ -68,21 +78,11 @@ def _readable(path: str) -> bool:
     return True
 
 
-def _mark_removed(db: Session, row_id: UUID) -> None:
-    """The source is gone: a file that shows up under this name later is a new one."""
-    db.execute(
-        update(SourceFile)
-        .where(SourceFile.id == row_id)
-        .values(source_removed_at=datetime.now(UTC))
-    )
-    db.commit()
-
-
 def _move_aside(db: Session, settings: Settings, row_id: UUID, path: Path, reason: str) -> None:
     try:
         if path.exists():
             move_to_error(settings.import_dir, path, reason)
-        _mark_removed(db, row_id)
+        mark_removed(db, row_id)
     except OSError:
         log.exception("could not move %s to %s", path, ERROR_DIR)
 
@@ -112,7 +112,7 @@ def _is_leftover(db: Session, settings: Settings, path: str, stat: os.stat_resul
             if row.sha256 and sha256_file(Path(path)) == row.sha256:
                 log.info("%s is a leftover of an imported file, removing it", path)
                 Path(path).unlink(missing_ok=True)
-                _mark_removed(db, row.id)
+                mark_removed(db, row.id)
                 return True
         except OSError:
             log.exception("could not clean up %s", path)
@@ -219,8 +219,9 @@ def _follow(
                 dedupe_key=f"import:{row.id}",
             )
     elif not complete and now - row.last_change_at >= NEVER_READY:
-        reason = "file did not become readable" if not readable else "file is empty"
-        if _update_if(db, row, {"state": "failed", "error": reason}, same_file=True):
+        reason = NEVER_READABLE if not readable else EMPTY
+        failure = {"state": "failed", "error": reason, "error_code": error_code(reason)}
+        if _update_if(db, row, failure, same_file=True):
             if row.session_id:
                 _enqueue_pairing(db, row)
             db.commit()
@@ -232,7 +233,7 @@ def _follow(
 
 
 def _fail_open_row(db: Session, row: SourceFile, reason: str, *, removed: bool = False) -> bool:
-    values: dict[str, Any] = {"state": "failed", "error": reason}
+    values: dict[str, Any] = {"state": "failed", "error": reason, "error_code": error_code(reason)}
     if removed:
         values["source_removed_at"] = datetime.now(UTC)
     failed = _update_if(db, row, values)
@@ -252,7 +253,7 @@ def _sweep_stuck(db: Session, settings: Settings, row: SourceFile) -> None:
     )
     if job_state != "failed":
         return
-    reason = "import failed repeatedly"
+    reason = REPEATED
     if not _fail_open_row(db, row, reason):
         return
     _move_aside(db, settings, row.id, Path(str(row.source_path)), reason)

@@ -1,3 +1,4 @@
+import errno
 import os
 import shutil
 from collections.abc import Callable
@@ -258,7 +259,7 @@ def test_empty_file_is_never_ready(
     watch.scan(3)
     scan_once(watch.engine, watch.settings, T0 + 13 * PASS + NEVER_READY)
     row = watch.rows()[-1]
-    assert (row.state, row.error) == ("failed", "file is empty")
+    assert (row.state, row.error, row.error_code) == ("failed", "file is empty", "empty_file")
     assert (watch.folder("_error") / "never.jpg").exists()
 
 
@@ -353,7 +354,7 @@ def test_file_returning_after_it_disappeared_is_imported(
     source.unlink()
     watch.scan()
     (row,) = watch.rows()
-    assert (row.state, row.error) == ("failed", "file disappeared")
+    assert (row.state, row.error, row.error_code) == ("failed", "file disappeared", "disappeared")
     assert row.source_removed_at is not None
     drop_stamped(watch.folder("alice"), photo, "scan.jpg")  # e.g. a share that hiccuped
     watch.scan(3)
@@ -429,7 +430,11 @@ def test_never_ready_file_goes_to_error(
     assert watch.rows()[0].state == "seen"
     scan_once(watch.engine, watch.settings, T0 + 3 * PASS + NEVER_READY)
     (row,) = watch.rows()
-    assert (row.state, row.error) == ("failed", "file did not become readable")
+    assert (row.state, row.error, row.error_code) == (
+        "failed",
+        "file did not become readable",
+        "never_readable",
+    )
     assert not source.exists()
     moved = watch.folder("_error") / photo.name
     assert moved.exists()
@@ -491,7 +496,7 @@ def test_disappeared_file_fails(
     source.unlink()
     watch.scan()
     (row,) = watch.rows()
-    assert (row.state, row.error) == ("failed", "file disappeared")
+    assert (row.state, row.error, row.error_code) == ("failed", "file disappeared", "disappeared")
     assert row.session_id == session.id
     db.expire_all()
     pairing = [j for j in db.scalars(select(Job)) if j.type == "pairing.update"]
@@ -553,7 +558,11 @@ def test_ready_row_whose_import_job_gave_up_fails(
     watch.scan(jobs=False)
 
     (row,) = watch.rows()
-    assert (row.state, row.error) == ("failed", "import failed repeatedly")
+    assert (row.state, row.error, row.error_code) == (
+        "failed",
+        "import failed repeatedly",
+        "import_failed_repeatedly",
+    )
     assert not source.exists()
     moved = watch.folder("_error") / photo.name
     assert moved.with_name(moved.name + ".txt").read_text().strip() == row.error
@@ -714,3 +723,15 @@ def test_pass_cost_does_not_grow_with_the_library(
     assert len(watch.rows()) == 2050
     assert first < 50 * 8
     assert second < 50 * 8
+
+
+def test_folder_that_cannot_be_read_reports_no_os_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_: Path) -> Any:
+        raise OSError(errno.EIO, "disk exploded at /secret")
+
+    monkeypatch.setattr(os, "scandir", broken)
+    errors: dict[str, str] = {}
+    assert watcher._list_folder(tmp_path, "import", errors) is None
+    assert errors == {"import": "folder cannot be read"}

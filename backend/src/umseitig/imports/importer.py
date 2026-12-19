@@ -11,7 +11,16 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
-from umseitig.imports.folders import GONE_BEFORE_IMPORT
+from umseitig.imports.folders import (
+    GONE_BEFORE_IMPORT,
+    NO_PAGES,
+    NOT_SUPPORTED,
+    READ_ERROR,
+    TIMED_OUT,
+    TOO_LARGE,
+    UNREADABLE,
+    error_code,
+)
 from umseitig.imports.sessions import enqueue_session_pairing
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
@@ -59,7 +68,7 @@ def _read(settings: Settings, path: Path) -> tuple[StoredOriginal, list[PageInfo
         with path.open("rb") as file:
             head = file.read(16)
     except PermissionError as error:
-        raise UnreadableFile("file could not be read") from error
+        raise UnreadableFile(READ_ERROR) from error
     if detect_media_type(head) == "image/heic":
         raise UnreadableFile("HEIC is not supported yet")
     stored = store_original(settings.data_dir, path, max_bytes=settings.max_file_mb * 1024 * 1024)
@@ -71,7 +80,10 @@ def _read(settings: Settings, path: Path) -> tuple[StoredOriginal, list[PageInfo
             timeout=settings.decode_timeout_seconds,
         )
     except RuntimeError as error:  # the decoder child crashed or ran out of time
-        raise UnreadableFile("damaged or unreadable file") from error
+        # storage/child.py words the timeout "decoding timed out"
+        raise UnreadableFile(TIMED_OUT if "timed out" in str(error) else UNREADABLE) from error
+    if not pages:
+        raise UnreadableFile(NO_PAGES)
     return stored, pages, path.stat()
 
 
@@ -88,14 +100,32 @@ def _enqueue_pairing(db: Session, row: SourceFile) -> None:
     )
 
 
-def _mark_removed(engine: Engine, source_file_id: UUID) -> None:
+def mark_removed(db: Session, source_file_id: UUID) -> None:
     """Records that the source is gone, so a file that shows up later is a new one."""
-    with engine.begin() as conn:
-        conn.execute(
-            update(SourceFile)
-            .where(SourceFile.id == source_file_id)
-            .values(source_removed_at=datetime.now(UTC))
-        )
+    db.execute(
+        update(SourceFile)
+        .where(SourceFile.id == source_file_id)
+        .values(source_removed_at=datetime.now(UTC))
+    )
+    db.commit()
+
+
+def _look_again(row: SourceFile, stat: os.stat_result) -> None:
+    """A file that changed since the watcher looked is still being written: wait for it."""
+    row.state = "seen"
+    row.source_size = stat.st_size
+    row.source_mtime = stat.st_mtime
+    row.stable_passes = 0
+    row.last_change_at = datetime.now(UTC)
+
+
+def _changed(row: SourceFile, path: Path) -> os.stat_result | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    same = (stat.st_size, stat.st_mtime) == (row.source_size, row.source_mtime)
+    return None if same else stat
 
 
 def _fail(
@@ -111,8 +141,12 @@ def _fail(
     # committed before the file moves, so a crash in between still leaves the reason on record
     with Session(engine) as db, db.begin():
         row = db.get_one(SourceFile, source_file_id)
+        if row.channel == "folder" and row.state == "ready" and (stat := _changed(row, path)):
+            _look_again(row, stat)  # a file that is still being written is not damaged
+            return
         row.state = "failed"
         row.error = reason
+        row.error_code = error_code(reason)
         channel = row.channel
         if enqueue_pairing and row.session_id:
             _enqueue_pairing(db, row)
@@ -127,7 +161,8 @@ def _fail(
             except OSError:
                 log.exception("could not move %s to %s", path, ERROR_DIR)
                 return
-    _mark_removed(engine, source_file_id)
+    with Session(engine) as db:
+        mark_removed(db, source_file_id)
 
 
 def import_path(
@@ -148,9 +183,9 @@ def import_path(
     except UnreadableFile as error:
         reason = str(error)
     except FileTooLarge:
-        reason = "file is larger than the size limit"
+        reason = TOO_LARGE
     except UnsupportedFile:
-        reason = "file type not supported"
+        reason = NOT_SUPPORTED
     else:
         # one transaction: the row, its sides and the follow-up jobs, so a crash after the
         # commit cannot lose them; the source is deleted only after it
@@ -162,14 +197,10 @@ def import_path(
                 stat.st_size == stored.size == row.source_size and stat.st_mtime == row.source_mtime
             ):
                 # still being written: the stored copy may be short, so look again later
-                row.state = "seen"
-                row.source_size = stat.st_size
-                row.source_mtime = stat.st_mtime
-                row.stable_passes = 0
-                row.last_change_at = datetime.now(UTC)
+                _look_again(row, stat)
                 return
             row.state = "imported"
-            row.error = None
+            row.error = row.error_code = None
             row.sha256 = stored.sha256
             row.stored_relpath = stored.relpath
             row.media_type = stored.media_type
@@ -207,7 +238,8 @@ def import_path(
             if enqueue_pairing:
                 _enqueue_pairing(db, row)
         if delete_source and _unlink_if_same(path, stored.sha256):
-            _mark_removed(engine, source_file_id)
+            with Session(engine) as db:
+                mark_removed(db, source_file_id)
         return
     _fail(
         engine,
@@ -268,10 +300,12 @@ def run_import_job(engine: Engine, settings: Settings, payload: dict[str, Any]) 
         # a crash between the commit and the delete or move: finish it, never import again
         if row.state == "imported":
             if _unlink_if_same(path, row.sha256 or ""):
-                _mark_removed(engine, row.id)
+                with Session(engine) as db:
+                    mark_removed(db, row.id)
         else:
             move_to_error(settings.import_dir, path, row.error or "import failed")
-            _mark_removed(engine, row.id)
+            with Session(engine) as db:
+                mark_removed(db, row.id)
 
 
 @register("import.file")

@@ -3,7 +3,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID
 
 import pytest
@@ -13,9 +13,11 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.imports import sessions
+from umseitig.imports.folders import ERROR_CODES, error_code
 from umseitig.imports.importer import import_path
+from umseitig.imports.pairing import Warning
+from umseitig.imports.schemas import ErrorCode
 from umseitig.imports.sessions import (
-    load_warnings,
     run_pairing_job,
     session_out,
     update_session,
@@ -107,6 +109,9 @@ class Scene:
             )
         elif state == "failed":
             path.write_text("not an image")
+            stat = path.stat()  # what the watcher would have seen of the finished file
+            row.source_size, row.source_mtime = stat.st_size, stat.st_mtime
+            self.db.commit()
             import_path(
                 self.engine, self.settings, row.id, path, delete_source=True, enqueue_pairing=False
             )
@@ -159,6 +164,11 @@ def editor(make_user: Callable[..., User]) -> User:
     return make_user("editor", username="anna")
 
 
+def load_warnings(db: Session, session_id: UUID, number: int) -> list[Warning]:
+    session = db.get_one(ImportSession, session_id)
+    return sessions._warnings(session.pairing_mode, sessions.load_rows(db, session_id), number)
+
+
 def codes(db: Session, session: ImportSession, number: int = 1) -> list[str]:
     return sorted(w.code for w in load_warnings(db, session.id, number))
 
@@ -175,6 +185,7 @@ def test_start_and_stop(
     assert body["album"]["name"] == "Holiday"
     assert body["owner"]["display_name"] == "Editor"
     assert body["loads"] == [] and body["pending_files"] == 0 and body["folder_error"] is None
+    assert body["folder_error_code"] is None
 
     assert client.post("/api/v1/sessions", json=START).json() == {"detail": "session_open"}
     assert client.get(f"/api/v1/sessions/{body['id']}").json()["id"] == body["id"]
@@ -246,10 +257,14 @@ def test_albums_sorted_and_import_status(
     db.commit()
     assert [a["name"] for a in client.get("/api/v1/albums").json()] == ["a", "b"]
     assert client.get("/api/v1/import/status").json() == {
-        "folder_errors": {"import/editor": "not writable"}
+        "folder_errors": {"import/editor": "not writable"},
+        "folder_error_codes": {"import/editor": "not_writable"},
     }
     session = client.post("/api/v1/sessions", json=START).json()
-    assert session["folder_error"] == "not writable"
+    assert (session["folder_error"], session["folder_error_code"]) == (
+        "not writable",
+        "not_writable",
+    )
 
 
 def test_only_owner_or_admin_stops(
@@ -471,7 +486,9 @@ def test_failed_file_warns(scene: Scene, editor: User) -> None:
     (warning,) = load_warnings(scene.db, session.id, 1)
     assert (warning.code, warning.file_id) == ("failed_file", bad.id)
     out = session_out(scene.db, session, scene.settings.data_dir)
-    assert [(f.id, f.error) for f in out.failed_files] == [(bad.id, bad.error)]
+    assert [(f.id, f.error, f.code) for f in out.failed_files] == [
+        (bad.id, bad.error, "unsupported_type")
+    ]
 
 
 def test_file_seen_while_the_session_closes_is_not_left_on_a_closed_session(
@@ -687,3 +704,61 @@ def test_preview_urls_once_rendered(scene: Scene, editor: User) -> None:
     assert shown.preview_400 == f"/api/v1/sides/{side.id}/preview/400"
     assert shown.preview_2048 is None
     assert shown.file_name == "a.jpg"
+
+
+def test_a_later_load_waits_for_an_earlier_one_to_close(scene: Scene, editor: User) -> None:
+    session = scene.session(editor, "scan_order", envelope=True, state="stopping")
+    env = scene.file(session, scene.photos["back"][2], "a-envelope.jpg", T0, user=editor)
+    late = scene.file(session, scene.photos["front"][0], "b1.jpg", SOON, user=editor, state="ready")
+    far = scene.file(
+        session, scene.photos["front"][1], "c1.jpg", T0 + timedelta(seconds=300), user=editor
+    )
+    scene.update(session, LATER)
+    closed = {n.number: n.closed_at is not None for n in scene.db.scalars(select(ImportLoad))}
+    assert closed == {1: False, 2: False}  # load 2 may not close ahead of load 1
+
+    import_path(
+        scene.engine,
+        scene.settings,
+        late.id,
+        Path(late.source_path or ""),
+        delete_source=True,
+        enqueue_pairing=False,
+    )
+    scene.update(session, LATER)
+    assert [f.load_number for f in (env, late, far)] == [1, 1, 2]
+    assert scene.side(env).kind == "envelope"
+    assert scene.db.get_one(Album, session.album_id).envelope_side_id == scene.side(env).id
+    closed = {n.number: n.closed_at is not None for n in scene.db.scalars(select(ImportLoad))}
+    assert closed == {1: True, 2: True}
+
+
+def test_poll_skips_a_pair_whose_photo_is_being_rebuilt(
+    scene: Scene, editor: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = scene.session(editor, "fronts_only")
+    file = scene.file(session, scene.photos["front"][0], "a.jpg", T0, user=editor)
+    scene.update(session, SOON)
+    real = sessions.load_rows
+
+    def stale(*args: Any, **kwargs: Any) -> Any:
+        rows = real(*args, **kwargs)
+        # the sides were read, then the pairing job replaced the photos before they were
+        ghost = PhotoSide(
+            id=UUID(int=7),
+            source_file_id=file.id,
+            page_index=1,
+            kind="front",
+            photo_id=UUID(int=8),
+            edit_version=0,
+        )
+        return sessions.Rows(rows.files, [*rows.sides, ghost], rows.loads)
+
+    monkeypatch.setattr(sessions, "load_rows", stale)
+    out = session_out(scene.db, session, scene.settings.data_dir)
+    assert [p.front.id for p in out.loads[0].pairs] == [scene.side(file).id]
+
+
+def test_every_error_code_is_known_to_the_api() -> None:
+    assert set(ERROR_CODES.values()) == set(get_args(ErrorCode))
+    assert error_code("something raw: /secret") == "unreadable"

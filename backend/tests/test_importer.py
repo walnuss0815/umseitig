@@ -150,12 +150,12 @@ def test_no_pairing_job_when_asked(
 
 
 @pytest.mark.parametrize(
-    ("kind", "reason"),
+    ("kind", "reason", "code"),
     [
-        ("jpeg_truncated", "damaged or unreadable file"),
-        ("pdf_password", "password-protected PDF"),
-        ("heic_header", "HEIC is not supported yet"),
-        ("not_an_image", "file type not supported"),
+        ("jpeg_truncated", "damaged or unreadable file", "unreadable"),
+        ("pdf_password", "password-protected PDF", "password_protected"),
+        ("heic_header", "HEIC is not supported yet", "heic_unsupported"),
+        ("not_an_image", "file type not supported", "unsupported_type"),
     ],
 )
 def test_failures_move_to_error(
@@ -166,6 +166,7 @@ def test_failures_move_to_error(
     files: dict[str, Path],
     kind: str,
     reason: str,
+    code: str,
 ) -> None:
     session_id = make_session(db, make_user("editor"))
     source = drop(settings, files[kind])
@@ -176,7 +177,7 @@ def test_failures_move_to_error(
     assert moved.with_name(moved.name + ".txt").read_text().strip() == reason
     assert not source.exists()
     db.refresh(row)
-    assert (row.state, row.error) == ("failed", reason)
+    assert (row.state, row.error, row.error_code) == ("failed", reason, code)
     assert row.source_removed_at is not None
     assert not list(db.scalars(select(PhotoSide)))
     assert [j.type for j in jobs(db)] == ["pairing.update"]
@@ -190,7 +191,11 @@ def test_too_large(
     row = add_row(db, source)
     import_path(engine, settings, row.id, source, delete_source=True)
     db.refresh(row)
-    assert (row.state, row.error) == ("failed", "file is larger than the size limit")
+    assert (row.state, row.error, row.error_code) == (
+        "failed",
+        "file is larger than the size limit",
+        "too_large",
+    )
     assert (settings.import_dir / "_error" / source.name).exists()
 
 
@@ -209,10 +214,14 @@ def test_crashed_decoder_is_unreadable(
     row = add_row(db, source)
     import_path(engine, settings, row.id, source, delete_source=True)
     db.refresh(row)
-    assert (row.state, row.error) == ("failed", "damaged or unreadable file")
+    assert (row.state, row.error, row.error_code) == (
+        "failed",
+        "damaged or unreadable file",
+        "unreadable",
+    )
 
 
-def test_decoder_that_takes_too_long_is_unreadable(
+def test_decoder_that_takes_too_long_has_its_own_code(
     settings: Settings, engine: Engine, db: Session, test_photos: dict[str, list[Path]]
 ) -> None:
     settings.decode_timeout_seconds = 0  # no time at all
@@ -220,7 +229,28 @@ def test_decoder_that_takes_too_long_is_unreadable(
     row = add_row(db, source)
     import_path(engine, settings, row.id, source, delete_source=True)
     db.refresh(row)
-    assert (row.state, row.error) == ("failed", "damaged or unreadable file")
+    assert (row.state, row.error, row.error_code) == (
+        "failed",
+        "decoding took too long",
+        "decode_timeout",
+    )
+
+
+def test_file_without_pages_fails(
+    settings: Settings,
+    engine: Engine,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    monkeypatch.setattr(importer, "inspect_file", lambda *_, **__: [])
+    source = drop(settings, test_photos["front"][0])
+    row = add_row(db, source)
+    import_path(engine, settings, row.id, source, delete_source=True)
+    db.refresh(row)
+    assert (row.state, row.error, row.error_code) == ("failed", "file has no pages", "no_pages")
+    assert (settings.import_dir / "_error" / source.name).exists() and not source.exists()
+    assert not list(db.scalars(select(PhotoSide)))
 
 
 def test_upload_failure_deletes_temp_file(
@@ -365,7 +395,11 @@ def test_vanished_source_fails_the_row(
     source.unlink()
     run_import_job(engine, settings, {"source_file_id": str(row.id)})
     db.refresh(row)
-    assert (row.state, row.error) == ("failed", "file disappeared before import")
+    assert (row.state, row.error, row.error_code) == (
+        "failed",
+        "file disappeared before import",
+        "disappeared",
+    )
     assert row.source_removed_at is not None
     assert not (settings.import_dir / "_error").exists()
     assert [j.type for j in jobs(db)] == ["pairing.update"]
@@ -381,7 +415,11 @@ def test_unreadable_source_fails_the_row(
     source.chmod(0)
     run_import_job(engine, settings, {"source_file_id": str(row.id)})
     db.refresh(row)
-    assert (row.state, row.error) == ("failed", "file could not be read")
+    assert (row.state, row.error, row.error_code) == (
+        "failed",
+        "file could not be read",
+        "read_error",
+    )
     assert (settings.import_dir / "_error" / source.name).exists()
 
 
@@ -396,3 +434,19 @@ def test_row_the_watcher_gave_up_on_is_not_imported(
     db.refresh(row)
     assert row.state == "failed"
     assert source.exists()
+
+
+def test_unreadable_source_that_is_still_growing_is_looked_at_again(
+    settings: Settings, engine: Engine, db: Session, files: dict[str, Path]
+) -> None:
+    source = drop(settings, files["jpeg_truncated"])
+    row = add_row(db, source)  # records the stat the watcher saw
+    with source.open("ab") as file:
+        file.write(b"the writer is not done")
+    import_path(engine, settings, row.id, source, delete_source=True)
+    db.refresh(row)
+    assert (row.state, row.error, row.stable_passes) == ("seen", None, 0)
+    assert (row.source_size, row.source_mtime) == (source.stat().st_size, source.stat().st_mtime)
+    assert source.exists() and row.source_removed_at is None
+    assert not (settings.import_dir / "_error").exists()
+    assert jobs(db) == []

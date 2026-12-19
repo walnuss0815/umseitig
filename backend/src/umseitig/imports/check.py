@@ -7,7 +7,6 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from umseitig.imports import pairing
 from umseitig.imports.schemas import (
     BulkIn,
     BulkOut,
@@ -21,7 +20,16 @@ from umseitig.imports.schemas import (
     UnsessionedOut,
     WarningOut,
 )
-from umseitig.imports.sessions import _lock_session, _settle, _side_out, load_rows, session_out
+from umseitig.imports.sessions import (
+    _lock_session,
+    _loose_sides,
+    _loose_warnings,
+    _settle,
+    _show_clean,
+    _side_out,
+    load_rows,
+    session_out,
+)
 from umseitig.models import (
     AlbumPhoto,
     ImportLoad,
@@ -122,45 +130,6 @@ def _open_side(db: Session, body: SideAction) -> PhotoSide:
     return side
 
 
-def _loose_warnings(sides: Sequence[PhotoSide]) -> list[tuple[PhotoSide, pairing.Warning]]:
-    found = []
-    for s in sides:
-        if s.kind == "front" and s.is_blank:
-            found.append((s, pairing.Warning("blank_front", side_id=s.id)))
-        if s.kind == "back" and s.photo_id is None:
-            found.append((s, pairing.Warning("odd_pages", side_id=s.id)))
-        if s.kind == "back" and s.looks_like_photo:
-            found.append((s, pairing.Warning("photo_like_back", side_id=s.id)))
-    return found
-
-
-def _loose_sides(db: Session, file_ids: Sequence[UUID] | None = None) -> list[PhotoSide]:
-    query = (
-        select(PhotoSide)
-        .join(SourceFile, PhotoSide.source_file_id == SourceFile.id)
-        .where(
-            SourceFile.session_id.is_(None),
-            SourceFile.state == "imported",
-            PhotoSide.discarded_at.is_(None),
-            PhotoSide.kind.in_(("front", "back")),
-        )
-        .order_by(SourceFile.first_seen_at, SourceFile.original_name, PhotoSide.page_index)
-        .execution_options(populate_existing=True)
-    )
-    if file_ids is not None:
-        query = query.where(PhotoSide.source_file_id.in_(file_ids))
-    return list(db.scalars(query))
-
-
-def _show_clean(db: Session, file_ids: list[UUID]) -> None:
-    """A file without a session shows its photos exactly while it has no warning."""
-    sides = _loose_sides(db, file_ids)
-    warned = {s.source_file_id for s, _ in _loose_warnings(sides)}
-    for file_id in file_ids:
-        ids = [s.photo_id for s in sides if s.source_file_id == file_id and s.photo_id]
-        db.execute(update(Photo).where(Photo.id.in_(ids)).values(visible=file_id not in warned))
-
-
 def check_out(db: Session, data_dir: Path) -> CheckOut:
     sessions = db.scalars(
         select(ImportSession)
@@ -249,7 +218,7 @@ def attach(
     here = db.get_one(SourceFile, found["front"].source_file_id)
     there = db.get_one(SourceFile, back.source_file_id)
     same = (
-        here.id == there.id
+        here.id == there.id or (there.added_back and there.session_id is None)
         if here.session_id is None
         else (here.session_id, here.load_number) == (there.session_id, there.load_number)
     )
@@ -431,15 +400,13 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
         raise _refuse(409, "not_applicable")
     rows = load_rows(db, session.id)
     in_load = {f.id for f in rows.files.values() if f.load_number == file.load_number}
-    sides = [
-        s
-        for s in rows.sides
-        if s.source_file_id in in_load and s.kind != "envelope" and s.position is not None
-    ]
-    moving = [s for s in sides if (s.position or 0) >= side.position]
+    sides = [s for s in rows.sides if s.source_file_id in in_load and s.kind != "envelope"]
+    placed = [s for s in sides if s.position is not None]
+    moving = [s for s in placed if (s.position or 0) >= side.position]
     for s in moving:
         s.position = (s.position or 0) + 1
     doomed = {s.photo_id for s in moving if s.photo_id is not None}
+    # a back added by hand has no position, but it hangs on a photo that goes
     affected = [s for s in sides if s in moving or s.photo_id in doomed]
     # what stays behind keeps its kind: a back never turns into a photo on its own
     was = {s.id: s.kind for s in affected if s not in moving}
@@ -462,8 +429,8 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
             select(func.max(AlbumPhoto.position)).where(AlbumPhoto.album_id == session.album_id)
         )
         end = 0 if top is None else top + 1
-    by_position = {s.position or 0: s for s in affected}
-    last = max(s.position or 0 for s in sides)
+    by_position = {s.position: s for s in affected if s.position is not None}
+    last = max(s.position or 0 for s in placed)
     for position in sorted(by_position):
         s = by_position[position]
         if s.kind != "pending":
@@ -491,6 +458,9 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
                 )
         else:
             s.kind = "back"  # a back without its front waits
+    for s in affected:
+        if s.position is None:
+            s.kind = "back"  # an added back stays a waiting back
     return _finish(db, affected, data_dir)
 
 

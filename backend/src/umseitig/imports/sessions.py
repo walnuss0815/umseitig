@@ -14,6 +14,7 @@ from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
 from umseitig.imports import pairing
 from umseitig.imports.folders import (
+    FOLDER_ERROR_CODE,
     FOLDER_ERRORS_KEY,
     GONE,
     GONE_BEFORE_IMPORT,
@@ -102,11 +103,12 @@ def _warnings(mode: str, rows: Rows, number: int) -> list[pairing.Warning]:
                 found.append(pairing.Warning(code, side_id=side.id))
             if side.looks_like_photo:
                 found.append(pairing.Warning("photo_like_back", side_id=side.id))
-    # a file that vanished was renamed or taken away by its writer, which is no failure to check
+    # A file that vanished was renamed or taken away by its writer, which is no failure to check;
+    # a refused back never shifted any pair.
     found += [
         pairing.Warning("failed_file", file_id=f.id)
         for f in files.values()
-        if f.state == "failed" and f.error not in (GONE, GONE_BEFORE_IMPORT)
+        if f.state == "failed" and f.error not in (GONE, GONE_BEFORE_IMPORT) and not f.added_back
     ]
     return found
 
@@ -116,9 +118,43 @@ def _open_warnings(session: ImportSession, rows: Rows, number: int) -> list[pair
     return [] if session.state == "closed" else _warnings(session.pairing_mode, rows, number)
 
 
-def load_warnings(db: Session, session_id: UUID, number: int) -> list[pairing.Warning]:
-    session = db.get_one(ImportSession, session_id)
-    return _warnings(session.pairing_mode, load_rows(db, session_id), number)
+def _loose_warnings(sides: Sequence[PhotoSide]) -> list[tuple[PhotoSide, pairing.Warning]]:
+    found = []
+    for s in sides:
+        if s.kind == "front" and s.is_blank:
+            found.append((s, pairing.Warning("blank_front", side_id=s.id)))
+        if s.kind == "back" and s.photo_id is None:
+            found.append((s, pairing.Warning("odd_pages", side_id=s.id)))
+        if s.kind == "back" and s.looks_like_photo:
+            found.append((s, pairing.Warning("photo_like_back", side_id=s.id)))
+    return found
+
+
+def _loose_sides(db: Session, file_ids: Sequence[UUID] | None = None) -> list[PhotoSide]:
+    query = (
+        select(PhotoSide)
+        .join(SourceFile, PhotoSide.source_file_id == SourceFile.id)
+        .where(
+            SourceFile.session_id.is_(None),
+            SourceFile.state == "imported",
+            PhotoSide.discarded_at.is_(None),
+            PhotoSide.kind.in_(("front", "back")),
+        )
+        .order_by(SourceFile.first_seen_at, SourceFile.original_name, PhotoSide.page_index)
+        .execution_options(populate_existing=True)
+    )
+    if file_ids is not None:
+        query = query.where(PhotoSide.source_file_id.in_(file_ids))
+    return list(db.scalars(query))
+
+
+def _show_clean(db: Session, file_ids: list[UUID]) -> None:
+    """A file without a session shows its photos exactly while it has no warning."""
+    sides = _loose_sides(db, file_ids)
+    warned = {s.source_file_id for s, _ in _loose_warnings(sides)}
+    for file_id in file_ids:
+        ids = [s.photo_id for s in sides if s.source_file_id == file_id and s.photo_id]
+        db.execute(update(Photo).where(Photo.id.in_(ids)).values(visible=file_id not in warned))
 
 
 def _scan_images(sides: Sequence[PhotoSide], files: dict[UUID, SourceFile]) -> list[ScanImage]:
@@ -129,7 +165,6 @@ def _scan_images(sides: Sequence[PhotoSide], files: dict[UUID, SourceFile]) -> l
             file_name=files[s.source_file_id].original_name,
             first_seen_at=files[s.source_file_id].first_seen_at,
             page_index=s.page_index,
-            page_count=files[s.source_file_id].page_count or 1,
             is_blank=bool(s.is_blank),
             looks_like_photo=bool(s.looks_like_photo),
         )
@@ -237,7 +272,6 @@ def _pair_load_rows(
         _scan_images(list(sides.values()), by_id),
         session.pairing_mode,
         envelope_file=envelope_file,
-        failed_files=[f.id for f in in_load if f.state == "failed"],
     )
     _write(db, result, sides, by_id, session.album_id, visible=False)
     if result.envelope and session.album_id is not None:
@@ -308,16 +342,11 @@ def switch_mode(db: Session, session_id: UUID, mode: str, user: User) -> None:
 def update_session(
     db: Session, session_id: UUID, now: datetime, pause: timedelta
 ) -> datetime | None:
-    # A no-op write first: it takes the SQLite write lock or the PostgreSQL row lock, so the
-    # watcher's conditional attach either waits and finds the session closed, or lands before
-    # the files below are read. Released by the caller's commit; nothing slow runs in between.
-    db.execute(
-        update(ImportSession)
-        .where(ImportSession.id == session_id)
-        .values(state=ImportSession.state)
-    )
-    session = db.get_one(ImportSession, session_id)
-    if session.state in ("checking", "closed"):
+    # The lock comes first, so the watcher's conditional attach either waits and finds the
+    # session closed, or lands before the files below are read. Released by the caller's commit;
+    # nothing slow runs in between.
+    session = _lock_session(db, session_id)
+    if session is None or session.state in ("checking", "closed"):
         return None
     files = list(
         db.scalars(
@@ -355,16 +384,20 @@ def update_session(
     _reset(db, imported)
     no_pending = not any(f.state in PENDING for f in files)
     rerun: list[datetime] = []
+    blocked = False  # loads close in order: the closed ones are a prefix, which the numbering needs
     for number in open_numbers:
         in_load = [f for f in free if f.load_number == number]
         _pair_load_rows(db, session, number, in_load)
 
         last = max(f.first_seen_at for f in in_load)
         waiting = any(f.state in PENDING for f in in_load)
-        if not waiting and (now - last > pause or (session.state == "stopping" and no_pending)):
+        due = not waiting and (now - last > pause or (session.state == "stopping" and no_pending))
+        if due and not blocked:
             loads[number].closed_at = now
         else:
-            rerun.append(now + RECHECK if waiting else last + pause + timedelta(seconds=1))
+            blocked = True
+            if not due:  # a load held back only by an earlier one is looked at when that one is
+                rerun.append(now + RECHECK if waiting else last + pause + timedelta(seconds=1))
     db.flush()
     _settle(db, session)
     return min(rerun, default=None)
@@ -404,10 +437,9 @@ def update_unsessioned(db: Session, source_file_id: UUID, now: datetime) -> None
     }
     if not sides or any(s.kind != "pending" for s in sides.values()):
         return  # already paired, a person may have changed it since
-    result = pair_load(
-        _scan_images(list(sides.values()), {row.id: row}), "two_page", single_page_ok=True
-    )
-    _write(db, result, sides, {row.id: row}, None, visible=not result.warnings)
+    result = pair_load(_scan_images(list(sides.values()), {row.id: row}), "two_page")
+    _write(db, result, sides, {row.id: row}, None, visible=False)
+    _show_clean(db, [row.id])
 
 
 def enqueue_session_pairing(db: Session, session_id: UUID) -> None:
@@ -536,7 +568,8 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
                         back=side(backs[s.photo_id]) if s.photo_id in backs else None,
                     )
                     for s in sides
-                    if s.kind == "front" and s.photo_id is not None
+                    # a pair whose photo the pairing job just replaced shows up on the next poll
+                    if s.kind == "front" and s.photo_id in photos
                 ],
                 waiting_backs=[side(s) for s in sides if s.kind == "back" and s.photo_id is None],
             )
@@ -552,7 +585,7 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
         and len(scanned) >= 2  # one single-page file proves nothing
         and all(f.page_count == 1 for f in scanned)
     )
-    errors = folder_errors(db)
+    folder_error = folder_errors(db).get(user_label(owner.username))
     return SessionOut(
         id=session.id,
         kind=session.kind,
@@ -566,13 +599,14 @@ def session_out(db: Session, session: ImportSession, data_dir: Path) -> SessionO
         last_file_at=session.last_file_at,
         pending_files=sum(f.state in PENDING for f in rows.files.values()),
         failed_files=[
-            FailedFileOut(id=f.id, name=f.original_name, error=f.error)
+            FailedFileOut(id=f.id, name=f.original_name, error=f.error, code=f.error_code)
             for f in rows.files.values()
             if f.state == "failed"
         ],
         envelope=[side(s) for s in rows.sides if s.kind == "envelope"],
         loads=loads,
-        folder_error=errors.get(user_label(owner.username)),
+        folder_error=folder_error,
+        folder_error_code=FOLDER_ERROR_CODE if folder_error else None,
         mode_hint="single_page_files" if single_pages else None,
     )
 
