@@ -77,3 +77,9 @@ def test_missing_static_dir_is_not_mounted(
     app.state.engine.dispose()
     assert "nope" in caplog.text
     assert TestClient(app).get("/settings/users").status_code == 404
+
+
+def test_nul_byte_in_path_gets_index(spa: TestClient) -> None:
+    response = spa.get("/foo%00bar")
+    assert response.status_code == 200
+    assert response.text == INDEX

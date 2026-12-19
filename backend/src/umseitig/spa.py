@@ -26,6 +26,8 @@ def mount_spa(app: FastAPI, static_dir: Path) -> None:
         path = request.path_params["path"]
         if path.startswith(API_PREFIXES):
             return JSONResponse({"detail": "Not Found"}, status_code=404)
+        if "\x00" in path:
+            return FileResponse(root / "index.html")
         candidate = (root / path).resolve()
         if candidate.is_file() and candidate.is_relative_to(root):
             return FileResponse(candidate)
