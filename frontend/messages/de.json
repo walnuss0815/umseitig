@@ -665,7 +665,7 @@
 	"duplicates_merge_other": "{side}: {value}",
 	"duplicates_merge_note_trash": "Das andere Foto kommt für 30 Tage in den Papierkorb. Durch Wiederherstellen dort wird die Zusammenführung rückgängig gemacht.",
 	"duplicates_merge_note_back": "Die Rückseite, die nicht gewählt wird, bleibt beim Foto im Papierkorb und wird mit ihm nach 30 Tagen gelöscht.",
-	"duplicates_merge_note_exported": "Kopien, die schon nach Immich exportiert wurden, bleiben dort.",
+	"duplicates_merge_note_exported": "Bereits exportierte Kopien bleiben an ihrem Exportziel. Das behaltene Foto gilt dadurch nicht als exportiert.",
 	"duplicates_merge": "Zusammenführen",
 	"duplicates_field_back": "Rückseite",
 	"trash_merged_into": "In ein anderes Foto zusammengeführt",

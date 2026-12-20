@@ -665,7 +665,7 @@
 	"duplicates_merge_other": "{side}: {value}",
 	"duplicates_merge_note_trash": "The other photo goes to the trash for 30 days. Restoring it there undoes the merge.",
 	"duplicates_merge_note_back": "The back you do not choose stays with the photo in the trash and is deleted with it after 30 days.",
-	"duplicates_merge_note_exported": "Copies that were already exported to Immich stay there.",
+	"duplicates_merge_note_exported": "Copies already exported stay at their export target. The kept photo is not marked as exported.",
 	"duplicates_merge": "Merge",
 	"duplicates_field_back": "Back",
 	"trash_merged_into": "Merged into another photo",
