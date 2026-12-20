@@ -29,7 +29,7 @@ Editor = Annotated[User, Depends(require_role(Role.editor))]
 
 @router.get("/photos")
 def list_photos(
-    _: Viewer,
+    user: Viewer,
     db: DbSession,
     album_id: uuid.UUID | None = None,
     tag_id: uuid.UUID | None = None,
@@ -47,7 +47,7 @@ def list_photos(
         undated=undated,
         crop_check=crop_check,
         exported=exported,
-        rescan=rescan,
+        rescan=rescan and at_least(Role(user.role), Role.editor),  # the quality is for editors
         cursor=cursor,
         limit=limit,
     )

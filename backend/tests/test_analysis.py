@@ -969,3 +969,21 @@ def test_a_photo_purged_during_the_comparison_gets_no_pair(
 
     (pair,) = all_pairs(db)
     assert {pair.photo_a, pair.photo_b} == {one.id, three.id}
+
+
+def test_a_viewer_cannot_use_the_rescan_filter(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    login_as: Callable[[str], TestClient],
+) -> None:
+    weak, fine = (
+        add_photo(db, settings, save(fronts[n], tmp_path, f"{n}.png"), minutes=n) for n in range(2)
+    )
+    for photo, total in ((weak, 10.0), (fine, 90.0)):
+        front_of(db, photo).quality_total = total
+        db.commit()
+
+    assert listed(login_as("editor"), rescan=True) == [str(weak.id)]
+    assert sorted(listed(login_as("viewer"), rescan=True)) == sorted([str(weak.id), str(fine.id)])
