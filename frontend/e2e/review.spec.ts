@@ -1,0 +1,324 @@
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { HEADERS, PHONE, adminContext, messagesOf, userContext, type Messages } from './library';
+import { serverDir } from './paths';
+
+// The backend cannot reach a model here: backend/scripts/seed_review.py inserts the readings and
+// suggestions a model would have made. The photos have no originals, only previews.
+const COUNT = 30;
+const DESKTOP = { width: 1280, height: 800 };
+
+test.describe.configure({ mode: 'serial' });
+test.setTimeout(240_000);
+
+let m: Messages;
+let admin: BrowserContext;
+let editor: BrowserContext;
+let viewer: BrowserContext;
+let ids: Record<string, string>;
+
+const fill = (template: string, values: Record<string, string | number>) =>
+	Object.entries(values).reduce(
+		(text, [key, value]) => text.replace(`{${key}}`, String(value)),
+		template
+	);
+const progress = (p: Page, done: number, total: number) =>
+	expect(p.getByTestId('review-progress')).toHaveText(fill(m.review_progress, { done, total }));
+// a key pressed while a decision is still being saved is dropped on purpose
+const idle = (p: Page) => expect(p.getByTestId('review')).toHaveAttribute('aria-busy', 'false');
+const progressText = async (p: Page) => {
+	const text = (await p.getByTestId('review-progress').textContent()) ?? '';
+	return Number(/\d+/.exec(text)?.[0]);
+};
+const overflows = (p: Page) =>
+	p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+
+type Suggestion = { id: string; field: string; state: string; origin: string };
+async function suggestions(album: string, state = 'open') {
+	const response = await editor.request.get(
+		`/api/v1/suggestions?album_id=${ids[album]}&state=${state}&limit=1000`
+	);
+	return (await response.json()) as Suggestion[];
+}
+
+test.beforeAll(async ({ browser }, testInfo) => {
+	m = messagesOf(testInfo);
+	admin = await adminContext(browser, testInfo);
+	const port = new URL(testInfo.project.use.baseURL ?? '').port;
+	execFileSync(
+		'uv',
+		[
+			'run',
+			'--locked',
+			'--project',
+			'../backend',
+			'python',
+			'../backend/scripts/seed_review.py',
+			join(serverDir(port), 'data'),
+			String(COUNT)
+		],
+		{ stdio: 'inherit' }
+	);
+	editor = await userContext(browser, testInfo, admin, 'revieweditor', 'editor');
+	viewer = await userContext(browser, testInfo, admin, 'reviewviewer', 'viewer');
+	const albums = (await (await admin.request.get('/api/v1/albums')).json()) as {
+		id: string;
+		name: string;
+	}[];
+	ids = Object.fromEntries(albums.map((album) => [album.name, album.id]));
+});
+
+test.afterAll(async () => {
+	await Promise.all([admin, editor, viewer].map((context) => context.close()));
+});
+
+test('the open suggestions filter lists the photos and starts the review', async () => {
+	const page = await editor.newPage();
+	await page.goto('/');
+	await page.getByLabel(m.filter_open_suggestions).check();
+	await expect(page).toHaveURL(/open_suggestions=1/);
+	await expect(page.getByTestId('photo-tile')).toHaveCount(COUNT + 4);
+	await expect(page.getByTestId('start-review')).toHaveAttribute('href', '/review');
+	await page.close();
+
+	// viewers see accepted values only: no review
+	const other = await viewer.newPage();
+	await other.goto(`/review?album=${ids['Review album']}`);
+	await expect(other.getByTestId('review')).toHaveCount(0);
+	await expect(other.getByRole('heading', { name: m.photos_title })).toBeVisible();
+	await other.close();
+});
+
+test('an album of 30 photos is reviewed with the keyboard only', async () => {
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/albums/${ids['Review album']}`);
+	await expect(
+		page.getByText(fill(m.album_counts, { photos: COUNT, dated: 1, reviewed: 0 }), { exact: false })
+	).toBeVisible();
+	await page.goto(`/review?album=${ids['Review album']}`);
+
+	// the envelope's notes for the album come first, then the photos
+	const total = COUNT + 1;
+	await expect(page.getByTestId('review')).toBeVisible();
+	await progress(page, 0, total);
+	await expect(page.getByTestId('review-position')).toHaveText(m.review_album_entry);
+	await expect(page.getByTestId('suggestion-value')).toHaveText('From the envelope: for Oma');
+
+	// the help lists the keys
+	await page.keyboard.press('Shift+?');
+	await expect(page.getByTestId('key-help')).toContainText('J');
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('key-help')).toHaveCount(0);
+
+	await page.keyboard.press('a');
+	await progress(page, 1, total);
+
+	// Accept all leaves a suggestion over a value a person set open: the photo whose date was
+	// set by hand. Number 1 (its date) takes that one on purpose.
+	let confirmed = 0;
+	for (let done = 1; done < total; done++) {
+		await idle(page);
+		await expect(page.getByTestId('review-front')).toBeVisible();
+		await page.keyboard.press('a');
+		const over = page.getByTestId('over-confirmed');
+		await expect
+			.poll(async () => (await over.count()) > 0 || (await progressText(page)) === done + 1)
+			.toBe(true);
+		if ((await over.count()) > 0) {
+			confirmed++;
+			await expect(over).toContainText('1950');
+			await expect(page.getByTestId('suggestion')).toHaveCount(1);
+			await progress(page, done, total);
+			await idle(page);
+			await page.keyboard.press('1');
+		}
+		await progress(page, done + 1, total);
+	}
+	expect(confirmed).toBe(1);
+	await expect(page.getByTestId('review-finished')).toBeVisible();
+	expect(await suggestions('Review album')).toEqual([]);
+
+	// the saved values: dates, back text and names are the suggested ones; nothing was typed
+	const response = await editor.request.get(
+		`/api/v1/photos?album_id=${ids['Review album']}&limit=100`
+	);
+	const items = ((await response.json()) as { items: { date_value: string | null }[] }).items;
+	expect(items).toHaveLength(COUNT);
+	expect(items.every((item) => item.date_value !== null)).toBe(true);
+	await page.close();
+});
+
+test('the album shows its progress after the review', async () => {
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/albums/${ids['Review album']}`);
+	await expect(
+		page.getByText(fill(m.album_counts, { photos: COUNT, dated: COUNT, reviewed: COUNT }), {
+			exact: false
+		})
+	).toBeVisible();
+	await page.goto(`/?open_suggestions=1&album_id=${ids['Review album']}`);
+	await expect(page.getByText(m.photos_none_match)).toBeVisible();
+	await page.close();
+});
+
+test('on a phone the buttons decide and a swipe only moves', async () => {
+	const page = await editor.newPage();
+	await page.setViewportSize(PHONE);
+	await page.goto(`/review?album=${ids['Phone album']}`);
+	const total = 5; // the envelope's notes and four photos
+	await progress(page, 0, total);
+	const before = (await suggestions('Phone album')).length;
+
+	// accept the album's notes with the button, then look at a photo
+	await page.getByTestId('accept').first().click();
+	await progress(page, 1, total);
+	await expect(page.getByTestId('review-front')).toBeVisible();
+	await expect(page.getByTestId('review-back')).toBeVisible();
+
+	// front above back, no sideways scrolling, targets of 44 px
+	const front = (await page.getByTestId('review-front').boundingBox())!;
+	const back = (await page.getByTestId('review-back').boundingBox())!;
+	expect(back.y).toBeGreaterThan(front.y + front.height - 1);
+	expect(await overflows(page)).toBe(false);
+	for (const button of await page.getByTestId('accept').all()) {
+		expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	}
+	for (const name of ['accept-all', 'ignore-all', 'review-next']) {
+		expect((await page.getByTestId(name).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	}
+
+	// a swipe left goes to the next photo, a swipe right comes back; nothing is saved
+	const open = (await suggestions('Phone album')).length;
+	const images = page.getByTestId('review-images');
+	const swipe = async (from: number, to: number) => {
+		const init = { pointerType: 'touch', pointerId: 7, bubbles: true, isPrimary: true };
+		await images.dispatchEvent('pointerdown', { ...init, clientX: from, clientY: 300 });
+		await images.dispatchEvent('pointerup', { ...init, clientX: to, clientY: 305 });
+	};
+	const position = (at: number) => fill(m.review_position, { at, total: total });
+	await expect(page.getByTestId('review-position')).toHaveText(position(2));
+	await swipe(300, 100);
+	await expect(page.getByTestId('review-position')).toHaveText(position(3));
+	await swipe(100, 300);
+	await expect(page.getByTestId('review-position')).toHaveText(position(2));
+	// a short move and a vertical one do nothing
+	await swipe(200, 170);
+	await expect(page.getByTestId('review-position')).toHaveText(position(2));
+	expect((await suggestions('Phone album')).length).toBe(open);
+	expect(open).toBe(before - 1);
+
+	// the buttons: ignore one field, accept another, then accept all
+	const first = (await page.getByTestId('suggestion').first().getAttribute('data-field'))!;
+	await page.getByTestId('ignore').first().click();
+	await expect(page.getByTestId('review-notice')).toContainText(':');
+	await expect(page.getByTestId('suggestion').first()).not.toHaveAttribute('data-field', first);
+	await page.getByTestId('accept').first().click();
+	await page.getByTestId('accept-all').click();
+	await progress(page, 2, total);
+	expect((await suggestions('Phone album', 'ignored')).map((s) => s.field)).toContain(first);
+
+	// the last photo was done, so the review went on to the next one
+	await expect(page.getByTestId('review-position')).toHaveText(position(3));
+	await page.close();
+});
+
+test('the album period is applied to the undated photos in one step', async () => {
+	// the four photos are undated (the phone test ignored the date of one): the dates the
+	// readings gave are ignored, the period dates them
+	const album = (await (
+		await editor.request.get(`/api/v1/albums/${ids['Phone album']}`)
+	).json()) as {
+		version: number;
+	};
+	const patched = await editor.request.patch(`/api/v1/albums/${ids['Phone album']}`, {
+		headers: HEADERS,
+		data: { version: album.version, period_text: 'Sommer 1974' }
+	});
+	expect(patched.ok()).toBe(true);
+	// the new period makes the server read the dates again: each photo gets a date suggestion
+	// of its reading anew. Once they are all there they are ignored, as a person would.
+	const readings = async () =>
+		(await suggestions('Phone album')).filter((s) => s.field === 'date' && s.origin === 'model');
+	// (a job may still replace one while it is ignored: then it is tried again)
+	await expect
+		.poll(
+			async () => {
+				const found = await readings();
+				if (found.length !== 4) return false;
+				const answers = await Promise.all(
+					found.map((s) =>
+						editor.request.post(`/api/v1/suggestions/${s.id}/ignore`, { headers: HEADERS })
+					)
+				);
+				if (!answers.every((answer) => answer.ok())) return false;
+				await new Promise((resolve) => setTimeout(resolve, 1000));
+				return (await readings()).length === 0;
+			},
+			{ timeout: 60_000 }
+		)
+		.toBe(true);
+
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/albums/${ids['Phone album']}`);
+	await page.getByTestId('apply-period').click();
+	await page.getByRole('dialog').getByRole('button', { name: m.review_period_confirm }).click();
+	await expect(page.getByText(fill(m.review_period_applied, { count: 4 }))).toBeVisible();
+	const response = await editor.request.get(
+		`/api/v1/photos?album_id=${ids['Phone album']}&limit=100`
+	);
+	const items = (
+		(await response.json()) as {
+			items: { date_value: string | null; date_approximate: boolean }[];
+		}
+	).items;
+	expect(items.every((item) => item.date_value !== null)).toBe(true);
+	expect(items.filter((item) => item.date_approximate)).toHaveLength(4);
+	await page.close();
+});
+
+test('automatic dates are marked, filterable and undone one by one', async () => {
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto('/');
+	await page.getByLabel(m.filter_auto_dates).check();
+	await expect(page).toHaveURL(/auto_dates=1/);
+	const tiles = page.getByTestId('photo-tile');
+	await expect(tiles).toHaveCount(3);
+
+	await tiles.first().getByRole('link').click();
+	await expect(page.getByTestId('auto-mark')).toBeVisible();
+	await page.getByTestId('auto-undo').click();
+	await expect(page.getByTestId('auto-mark')).toHaveCount(0);
+	// the undone date is a suggestion again, not saved
+	await expect(page.getByTestId('field-suggestion').filter({ hasText: '1975' })).toBeVisible();
+	await page.goto('/?auto_dates=1');
+	await expect(page.getByTestId('photo-tile')).toHaveCount(2);
+
+	// the whole album at once
+	await page.goto(`/albums/${ids['Auto album']}`);
+	await page.getByTestId('undo-auto').click();
+	await page.getByRole('dialog').getByRole('button', { name: m.ai_undo_auto }).click();
+	await expect(page.getByText(fill(m.ai_undo_done, { count: 2 }))).toBeVisible();
+	await page.goto('/?auto_dates=1');
+	await expect(page.getByText(m.photos_none_match)).toBeVisible();
+	await page.close();
+});
+
+test('suggestions of a photo are decided on the photo page', async () => {
+	const open = (await (
+		await editor.request.get(`/api/v1/suggestions?album_id=${ids['Auto album']}&limit=10`)
+	).json()) as { photo_id: string }[];
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/photos/${open[0].photo_id}`);
+	const badge = page.getByTestId('field-suggestion').first();
+	await expect(badge).toBeVisible();
+	await badge.getByTestId('field-accept').click();
+	await expect(page.getByTestId('field-suggestion')).toHaveCount(0);
+	await expect(page.getByLabel(m.photopage_field_date, { exact: true })).not.toHaveValue('');
+	await page.close();
+});
