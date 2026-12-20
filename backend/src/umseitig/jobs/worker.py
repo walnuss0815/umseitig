@@ -10,6 +10,7 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from umseitig.ai import orientation as _orientation  # noqa: F401  (registers orientation.detect)
 from umseitig.ai import read as _read  # noqa: F401  (registers ai.read_*)
 from umseitig.ai.readers import all_waiting, waiting_slots
 from umseitig.ai.readers_config import sync_config_reader

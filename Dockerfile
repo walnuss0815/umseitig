@@ -21,7 +21,7 @@ FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9c
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libimage-exiftool-perl \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir /data /import /export \
+    && mkdir /data /import /export /app /app/models \
     && chown 1000:1000 /data /import /export
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -29,6 +29,11 @@ ENV PATH=/app/.venv/bin:$PATH \
     TMPDIR=/data/tmp \
     UMSEITIG_STATIC_DIR=/app/static
 WORKDIR /app
+# tinylens/image-orientation-small (Apache-2.0), int8; keep revision and sha256 in step with
+# MODEL_URL and MODEL_SHA256 in backend/src/umseitig/ai/orientation.py (a test checks it)
+ADD --checksum=sha256:df53b42101d5b9eaf9acbfb88b82aed9ea491118c2f81b981571f971ceb0ee3c --chmod=0444 \
+    https://huggingface.co/tinylens/image-orientation-small/resolve/dfe36fa8bc66cd6242cde1fc85baba2053c60763/onnx/model_quantized.onnx \
+    /app/models/orientation.onnx
 COPY --from=py /app/.venv /app/.venv
 COPY --from=web /web/build /app/static
 USER 1000:1000

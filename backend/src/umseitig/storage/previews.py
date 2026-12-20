@@ -11,7 +11,7 @@ from PIL import Image
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from umseitig.ai.schedule import enqueue_readings
+from umseitig.ai.schedule import enqueue_orientation, enqueue_readings
 from umseitig.analysis.schedule import enqueue_analysis
 from umseitig.config import get_settings
 from umseitig.db import make_engine
@@ -271,6 +271,9 @@ def render_job(payload: dict[str, Any]) -> None:
             ).one_or_none() or (None, None)
             if kind == "front" and analysed != payload["edit_version"]:
                 enqueue_analysis(db, side_id, payload["edit_version"])
+            # likewise for the rotation check of a side that is not shown yet
+            if (side := db.get(PhotoSide, side_id)) is not None:
+                enqueue_orientation(db, side, settings.orientation_model)
             enqueue_readings(db, [side_id])
     finally:
         engine.dispose()

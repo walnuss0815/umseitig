@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     # the bundled model server: both together make the default reader_1, see ai/readers_config.py
     model_url: str | None = None
     model_name: str | None = None
+    # the image has it; without the file no rotation is suggested
+    orientation_model: Path = Path("/app/models/orientation.onnx")
 
     @classmethod
     def settings_customise_sources(

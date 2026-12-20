@@ -15,7 +15,7 @@ Rules:
 import uuid
 from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -97,6 +97,16 @@ def set_origin(
         .values(photo_id=photo_id, field=field, **values)
         .on_conflict_do_update(index_elements=["photo_id", "field"], set_=values)
     )
+
+
+def is_confirmed(db: Session, photo_id: uuid.UUID, field: str) -> bool:
+    """Whether the field holds a value that no analysis may change (anything but `auto`)."""
+    origin = db.scalar(
+        select(FieldOrigin.origin).where(
+            FieldOrigin.photo_id == photo_id, FieldOrigin.field == field
+        )
+    )
+    return origin is not None and origin != "auto"
 
 
 def clear_origin(db: Session, photo_id: uuid.UUID, field: str) -> None:

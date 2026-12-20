@@ -1,4 +1,5 @@
 from collections.abc import Collection, Iterable
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -6,10 +7,12 @@ from sqlalchemy import ColumnElement, and_, exists, or_, select
 from sqlalchemy.orm import Session
 
 from umseitig.ai import prompts
+from umseitig.ai.origin import is_confirmed, origin_field
 from umseitig.jobs.queue import READER_KEY, Priority, enqueue
 from umseitig.models import AiReader, Album, Job, Photo, PhotoSide, Reading
 
 CHUNK = 500
+SIDE_KINDS = ("front", "back")
 
 
 def readable() -> ColumnElement[bool]:
@@ -122,3 +125,63 @@ def enqueue_photo_readings(db: Session, photo_ids: Collection[UUID]) -> int:
         chunk = wanted[start : start + CHUNK]
         ids += db.scalars(select(PhotoSide.id).where(PhotoSide.photo_id.in_(chunk)))
     return enqueue_readings(db, ids)
+
+
+def enqueue_orientation(db: Session, side: PhotoSide, model: Path) -> None:
+    """Queues the rotation check of a side, once per edit version.
+
+    Only front and back of a visible photo whose rotation nobody confirmed, and only when the
+    model file exists and the version has no orientation reading yet. A version whose job failed
+    for good is not queued again: it would fail on every search.
+    """
+    if side.kind not in SIDE_KINDS or side.photo_id is None or not model.is_file():
+        return
+    shown = db.scalar(
+        select(Photo.id).where(
+            Photo.id == side.photo_id, Photo.visible.is_(True), Photo.deleted_at.is_(None)
+        )
+    )
+    if shown is None or is_confirmed(db, side.photo_id, origin_field("rotation", side.kind) or ""):
+        return
+    done = db.scalar(
+        select(Reading.id)
+        .where(
+            Reading.side_id == side.id,
+            Reading.task == "orientation",
+            Reading.edit_version == side.edit_version,
+        )
+        .limit(1)
+    )
+    key = f"orientation:{side.id}:{side.edit_version}"
+    failed = db.scalar(select(Job.id).where(Job.dedupe_key == key, Job.state == "failed").limit(1))
+    if done is None and failed is None:
+        enqueue(
+            db,
+            "orientation.detect",
+            {"side_id": str(side.id), "edit_version": side.edit_version},
+            priority=Priority.ANALYSIS,
+            dedupe_key=key,
+        )
+
+
+def enqueue_missing_orientations(db: Session, model: Path) -> None:
+    """Queues the rotation check of every shown side that has none for its current version."""
+    if not model.is_file():
+        return
+    done = exists().where(
+        Reading.side_id == PhotoSide.id,
+        Reading.task == "orientation",
+        Reading.edit_version == PhotoSide.edit_version,
+    )
+    sides = db.scalars(
+        select(PhotoSide)
+        .join(Photo, Photo.id == PhotoSide.photo_id)
+        .where(
+            Photo.visible.is_(True),
+            Photo.deleted_at.is_(None),
+            PhotoSide.kind.in_(SIDE_KINDS),
+            ~done,
+        )
+    ).all()
+    for side in sides:
+        enqueue_orientation(db, side, model)

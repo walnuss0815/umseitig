@@ -12,6 +12,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, aliased
 
+from umseitig.ai.schedule import enqueue_missing_orientations
 from umseitig.analysis.hash import THRESHOLD, distances, pack
 from umseitig.analysis.schedule import enqueue_analysis
 from umseitig.config import get_settings
@@ -205,9 +206,14 @@ def find_pairs(db: Session) -> int:
 
 @register("duplicates.search")
 def search_job(_: dict[str, Any]) -> None:
-    engine = make_engine(get_settings().database_url)
+    settings = get_settings()
+    engine = make_engine(settings.database_url)
     try:
         with Session(engine) as db:
             log.info("duplicate search found %d new pairs", find_pairs(db))
+            # every change that shows a photo schedules this search, so it also catches the
+            # sides whose render finished before they were shown
+            enqueue_missing_orientations(db, settings.orientation_model)
+            db.commit()
     finally:
         engine.dispose()
