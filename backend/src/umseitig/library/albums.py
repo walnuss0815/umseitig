@@ -344,7 +344,7 @@ def delete_album(album_id: uuid.UUID, user: Editor, db: DbSession, request: Requ
     photos = lock_rows(db, Photo, members)
     _record(db, user, photos, _memberships(db, photos), album.id, adding=False)
     envelope = db.get(PhotoSide, album.envelope_side_id) if album.envelope_side_id else None
-    delete_ai_rows(db, album_ids=[album.id], side_ids=[envelope.id] if envelope else [])
+    delete_ai_rows(db, album_ids=[album.id])
     for clear in (
         update(Photo).where(Photo.origin_album_id == album.id).values(origin_album_id=None),
         update(ImportSession).where(ImportSession.album_id == album.id).values(album_id=None),
@@ -358,6 +358,7 @@ def delete_album(album_id: uuid.UUID, user: Editor, db: DbSession, request: Requ
     if envelope is not None:
         side_ids.add(envelope.id)
         drop_queued_renders(db, side_ids)
+        delete_ai_rows(db, side_ids=[envelope.id])
         db.delete(envelope)
         db.flush()
         sha256s = delete_unused_source_files(db, [envelope.source_file_id])

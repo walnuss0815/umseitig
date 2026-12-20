@@ -26,12 +26,22 @@ def uvicorn_kwargs(settings: Settings, host: str, port: int) -> dict[str, Any]:
     return kwargs
 
 
+def _ai_main(config: Settings, stop: threading.Event) -> None:
+    try:
+        run_ai_worker(config, stop=stop)
+    except Exception:
+        log.exception("the AI loop failed")
+    finally:
+        # however it ended, the process ends too and the supervisor starts a new one
+        stop.set()
+
+
 def _worker_main(settings: dict[str, Any]) -> None:
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     config = Settings(**settings)
     # a daemon: a model call may run for minutes, and the lease frees its job when the process ends
-    ai = threading.Thread(target=run_ai_worker, args=(config,), kwargs={"stop": stop}, daemon=True)
+    ai = threading.Thread(target=_ai_main, args=(config, stop), daemon=True)
     ai.start()
     try:
         run_worker(config, stop=stop, watch_folders=True)

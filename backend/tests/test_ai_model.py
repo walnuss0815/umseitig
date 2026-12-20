@@ -12,13 +12,20 @@ from sqlalchemy.orm import Session
 
 from tests.test_import_models import make_side, make_source
 from tests.test_photos_api import bulk, day, history, patch, seed
-from umseitig.ai.origin import ORIGIN_FIELDS, is_empty, set_origin
+from umseitig.ai.origin import (
+    ORIGIN_FIELDS,
+    ORIGIN_OF_SUGGESTION,
+    is_empty,
+    origin_field,
+    set_origin,
+)
 from umseitig.ai.rows import delete_ai_rows
 from umseitig.ai.settings import AUTO_SAVE_DATES_KEY, auto_save_dates
 from umseitig.config import Settings
 from umseitig.db import _config, migrate
 from umseitig.library import trash
 from umseitig.models import (
+    SUGGESTION_FIELDS,
     AiReader,
     Album,
     AppSetting,
@@ -499,3 +506,64 @@ def test_a_side_that_goes_keeps_the_origin_of_a_photo_that_stays(db: Session) ->
     assert db.scalars(select(Reading)).all() == []
     assert db.scalars(select(Suggestion)).all() == []
     assert origins(db, photo)["caption"].suggestion_id is None
+
+
+# --- suggestion fields and origin fields -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("field", "kind", "expected"),
+    [
+        ("date", None, "date"),
+        ("back_text", None, "back_text"),
+        ("names", None, "back_names"),
+        ("caption", None, "caption"),
+        ("place", None, "place"),
+        ("rotation", "front", "front.rotation"),
+        ("rotation", "back", "back.rotation"),
+        ("period", None, None),
+        ("notes", None, None),
+    ],
+)
+def test_a_suggestion_field_maps_to_its_origin_field(
+    field: str, kind: str | None, expected: str | None
+) -> None:
+    assert origin_field(field, kind) == expected
+    assert expected is None or expected in ORIGIN_FIELDS
+
+
+def test_every_suggestion_field_maps_and_a_rotation_needs_its_side() -> None:
+    mapped = {f for f in SUGGESTION_FIELDS if f not in ("rotation", "period", "notes")}
+    assert mapped == set(ORIGIN_OF_SUGGESTION)
+    assert {f for f in ORIGIN_FIELDS if not f.endswith(".rotation")} == set(
+        ORIGIN_OF_SUGGESTION.values()
+    )
+    with pytest.raises(ValueError, match="side"):
+        origin_field("rotation", None)
+    with pytest.raises(ValueError, match="unknown"):
+        origin_field("tags", None)
+
+
+def test_deleting_an_album_keeps_the_readings_of_other_sides(api: TestClient, db: Session) -> None:
+    source = make_source(db)
+    mine, theirs = (make_side(source, n, kind="envelope") for n in (0, 1))
+    db.add_all([mine, theirs])
+    db.flush()
+    album = Album(name="A", envelope_side_id=mine.id)
+    other = Album(name="B", envelope_side_id=theirs.id)
+    photo = seed(db)
+    db.add_all([album, other])
+    db.flush()
+    db.add_all(
+        [
+            reading(mine, task="envelope"),
+            reading(theirs, task="envelope"),
+            reading(front_of(db, photo)),
+            suggestion(album_id=album.id, field="notes"),
+            suggestion(album_id=other.id, field="notes"),
+        ]
+    )
+    db.commit()
+    assert api.delete(f"/api/v1/albums/{album.id}").status_code == 204
+    assert {r.side_id for r in db.scalars(select(Reading))} == {theirs.id, front_of(db, photo).id}
+    assert [s.album_id for s in db.scalars(select(Suggestion))] == [other.id]

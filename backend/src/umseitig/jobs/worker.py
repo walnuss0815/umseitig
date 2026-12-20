@@ -107,7 +107,10 @@ def _work(
         if job is None:
             stop.wait(idle_sleep)
         else:
-            _run(engine, name, job)
+            try:
+                _run(engine, name, job)
+            except Exception:  # a loop must not end silently: the job is left to its lease
+                log.exception("job %s (%s) could not be run", job.id, job.type)
 
 
 def run_worker(

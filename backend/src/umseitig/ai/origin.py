@@ -33,6 +33,29 @@ ORIGIN_FIELDS = (
     "back.rotation",
 )
 TEXT_FIELDS = ("back_text", "back_names", "caption")
+# a suggestion field and the origin field of the value it would write; a rotation belongs to a
+# side, so `origin_field` names it by the kind of side, and an album's `period` and `notes` have
+# no photo field
+ORIGIN_OF_SUGGESTION = {
+    "date": "date",
+    "back_text": "back_text",
+    "names": "back_names",
+    "caption": "caption",
+    "place": "place",
+}
+
+
+def origin_field(field: str, side_kind: str | None) -> str | None:
+    """The origin field for a suggestion field, None for the album fields."""
+    if field in ORIGIN_OF_SUGGESTION:
+        return ORIGIN_OF_SUGGESTION[field]
+    if field == "rotation":
+        if side_kind not in ("front", "back"):
+            raise ValueError("a rotation needs its side kind")
+        return f"{side_kind}.rotation"
+    if field in ("period", "notes"):
+        return None
+    raise ValueError(f"unknown suggestion field {field!r}")
 
 
 def is_empty(field: str, value: Any) -> bool:

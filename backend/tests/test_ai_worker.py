@@ -451,3 +451,46 @@ def test_the_worker_process_runs_both_loops(
         signal.signal(signal.SIGTERM, previous)
     assert seen["ai"] is seen["main"]
     assert (seen["watch"], seen["ai_stopped"]) == (True, True)
+
+
+@pytest.mark.parametrize("loop", [worker.run_worker, worker.run_ai_worker])
+def test_a_loop_survives_an_error_outside_the_job(
+    settings: Settings, db: Session, monkeypatch: pytest.MonkeyPatch, loop: Callable[..., None]
+) -> None:
+    kind = "ai.test_echo" if loop is worker.run_ai_worker else "test.echo"
+    first = add(db, kind, {"n": 1}, priority=Priority.IMPORT)
+    second = add(db, kind, {"n": 2})
+    real: Any = worker._run
+    failed: list[UUID] = []
+
+    def flaky(engine: Engine, name: str, job: queue.ClaimedJob) -> None:
+        if not failed:
+            failed.append(job.id)
+            raise RuntimeError("not a job error")
+        real(engine, name, job)
+
+    monkeypatch.setattr(worker, "_run", flaky)
+    with running(settings, loop):
+        wait_for("the second job", lambda: load(db, second).state == "done")
+    assert failed == [first]
+
+
+def test_the_worker_process_ends_when_the_ai_loop_ends(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def main_loop(config: Settings, *, stop: threading.Event, watch_folders: bool) -> None:
+        seen["stopped"] = stop.wait(5)
+
+    def ai_loop(config: Settings, *, stop: threading.Event) -> None:
+        raise RuntimeError("the AI loop broke")
+
+    monkeypatch.setattr(serve, "run_worker", main_loop)
+    monkeypatch.setattr(serve, "run_ai_worker", ai_loop)
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        serve._worker_main(settings.model_dump())
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert seen["stopped"] is True
