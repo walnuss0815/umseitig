@@ -1,6 +1,9 @@
 import base64
 import json
+import time
+from collections.abc import Iterator
 
+import httpx2
 import pytest
 
 from tests.modelhelpers import BACK_ANSWER, MODEL, URL, FakeModel
@@ -131,3 +134,51 @@ def test_models_of_a_server_that_is_no_openai_server(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(client, "TRANSPORT", fake.transport)
     with pytest.raises(client.Unreachable):
         client.models(URL, None)
+
+
+def test_a_huge_model_list_is_refused(fake: FakeModel) -> None:
+    fake.models[0]["description"] = "x" * (client.MAX_MODELS_BYTES + 1)
+    with pytest.raises(client.Unreachable, match="too large"):
+        client.models(URL, None)
+
+
+def test_a_huge_answer_is_an_error_reading(fake: FakeModel) -> None:
+    fake.answers = ["x" * (client.MAX_ANSWER_BYTES + 1)]
+    answer = ask()
+    assert (answer.result, answer.error, answer.raw) == (None, "response_too_large", None)
+    assert len(fake.chats) == 1
+
+
+class Endless(httpx2.SyncByteStream):
+    def __init__(self, pause: float, line: bytes) -> None:
+        self.pause, self.line = pause, line
+
+    def __iter__(self) -> Iterator[bytes]:
+        while True:
+            time.sleep(self.pause)
+            yield self.line
+
+
+def sse(transport_stream: httpx2.SyncByteStream) -> httpx2.MockTransport:
+    return httpx2.MockTransport(lambda request: httpx2.Response(200, stream=transport_stream))
+
+
+def test_events_stop_at_the_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client, "TRANSPORT", sse(Endless(0.05, b"data: x\n")))
+    started = time.monotonic()
+    text = client.first_event(URL, None, timeout=0.4)
+    assert time.monotonic() - started < 2
+    assert text.count("\n") < 40
+
+
+def test_events_stop_at_the_line_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client, "TRANSPORT", sse(Endless(0, b"data: x\n" * 100)))
+    started = time.monotonic()
+    text = client.first_event(URL, None, timeout=30)
+    assert time.monotonic() - started < 5
+    assert text.count("\n") + 1 <= client.MAX_EVENT_LINES
+
+
+@pytest.mark.parametrize("task", list(prompts.TASKS.values()), ids=lambda t: t.name)
+def test_schemas_allow_nothing_else(task: prompts.Task) -> None:
+    assert task.schema["additionalProperties"] is False

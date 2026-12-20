@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import datetime
 from typing import Any
 
@@ -11,6 +12,10 @@ from umseitig.config import Settings
 from umseitig.models import AiReader, Job
 
 READY = {"loaded", "sleeping"}
+# how long what a server answered is believed: many people may have the page open
+CACHE_SECONDS = 5.0
+CACHE: dict[str, tuple[float, tuple[str, float | None]]] = {}
+clock = time.monotonic
 
 
 def parse_event(text: str) -> tuple[str, float | None]:
@@ -45,7 +50,17 @@ def parse_event(text: str) -> tuple[str, float | None]:
 
 
 def server_state(reader: AiReader, key: str | None) -> tuple[str, float | None]:
-    """What the server is doing now: `unreachable`, or a state of `parse_event`."""
+    """What the server is doing, as it was a few seconds ago at most: `unreachable`, or a state
+    of `parse_event`."""
+    cached = CACHE.get(reader.url)
+    if cached is not None and clock() - cached[0] < CACHE_SECONDS:
+        return cached[1]
+    state = _ask_server(reader, key)
+    CACHE[reader.url] = (clock(), state)
+    return state
+
+
+def _ask_server(reader: AiReader, key: str | None) -> tuple[str, float | None]:
     health = client.probe(reader.url, key, "health")
     if health is None:
         return "unreachable", None

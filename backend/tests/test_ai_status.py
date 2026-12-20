@@ -24,6 +24,11 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
     return fake
 
 
+@pytest.fixture(autouse=True)
+def _fresh_status() -> None:
+    status.CACHE.clear()
+
+
 @pytest.fixture
 def editor(login_as: Callable[[str], TestClient]) -> TestClient:
     return login_as("editor")
@@ -140,3 +145,20 @@ def test_status_is_for_editors(login_as: Callable[[str], TestClient], fake: Fake
 )
 def test_parse_event(text: str, expected: tuple[str, float | None]) -> None:
     assert status.parse_event(text) == expected
+
+
+def test_the_state_of_a_server_is_remembered_for_a_few_seconds(
+    editor: TestClient, db: Session, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_reader(db)
+    now = [1000.0]
+    monkeypatch.setattr(status, "clock", lambda: now[0])
+    assert reader_state(editor)["state"] == "ready"
+    asked = fake.attempts
+    fake.online = False
+    now[0] += status.CACHE_SECONDS - 1
+    assert reader_state(editor)["state"] == "ready"
+    assert fake.attempts == asked
+    now[0] += 2
+    assert reader_state(editor)["state"] == "unreachable"
+    assert fake.attempts > asked

@@ -1,5 +1,9 @@
-"""The jobs `ai.read_back`, `ai.read_front` and `ai.read_envelope`: one reading per side, reader
-and edit version."""
+"""The jobs `ai.read_back`, `ai.read_front` and `ai.read_envelope`: one reading per side, reader,
+model and edit version.
+
+What a model returns is text from a photograph: data. It is stored as it came and may only be
+shown escaped, never as markup or as an instruction to anything.
+"""
 
 import io
 import logging
@@ -43,11 +47,12 @@ def render_input(
 ) -> bytes:
     """The side as the model sees it: upright by EXIF, cropped, rotated, at most `long_edge`
     pixels on its long side, as JPEG. Runs in the child process."""
-    image = apply_edits(
-        to_srgb(open_side_image(path, media_type, page_index, max_pixels=max_pixels)),
-        rotation,
-        crop,
-    )
+    upright = to_srgb(open_side_image(path, media_type, page_index, max_pixels=max_pixels))
+    # a crop warps the whole picture, which is slow and large for a big scan; twice the long edge
+    # is enough for a crop down to half the picture
+    if (factor := max(upright.size) // (2 * long_edge)) > 1:
+        upright = upright.reduce(factor)
+    image = apply_edits(upright, rotation, crop)
     image.thumbnail((long_edge, long_edge), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     image.convert("RGB").save(out, format="JPEG", quality=JPEG_QUALITY)

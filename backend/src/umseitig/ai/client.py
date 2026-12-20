@@ -20,6 +20,12 @@ READ_TIMEOUT = 900.0
 MAX_TOKENS = 4096
 # the vision check shows a tiny image, so it should answer far sooner than a reading
 VISION_TIMEOUT = 150.0
+# what a server may send: a bigger answer is a server gone wrong, or not a model server
+MAX_MODELS_BYTES = 1 << 20
+MAX_ANSWER_BYTES = 4 << 20
+# an event is a few lines; more is not llama.cpp
+MAX_EVENT_LINES = 50
+MAX_EVENT_BYTES = 64 << 10
 # the server is off, still loading its model, or refuses us: a reason to wait, not to give up
 WAIT_STATUS = {401, 403, 404, 502, 503, 504}
 TRIES = 2
@@ -27,6 +33,10 @@ TRIES = 2
 
 class Unreachable(Exception):
     """The server cannot answer now. The message is for the admin."""
+
+
+class TooLarge(Exception):
+    """The server sent more than it may."""
 
 
 @dataclass(frozen=True)
@@ -59,17 +69,31 @@ def root(url: str) -> str:
     return url.removesuffix("/v1")
 
 
+def _body(response: httpx2.Response, cap: int) -> bytes:
+    """The body of a streamed response, read up to `cap` bytes."""
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        body += chunk
+        if len(body) > cap:
+            raise TooLarge
+    return bytes(body)
+
+
 def models(url: str, key: str | None, *, timeout: float = 10.0) -> list[dict[str, Any]]:
     """The models the server offers, as the server lists them."""
     with _http(url, key, timeout) as http:
         try:
-            response = http.get("models")
+            with http.stream("GET", "models") as response:
+                status_code = response.status_code
+                body = _body(response, MAX_MODELS_BYTES) if status_code == 200 else b""
         except httpx2.RequestError as error:
             raise _unreachable(error) from error
-    if response.status_code != 200:
-        raise Unreachable(f"HTTP {response.status_code}")
+        except TooLarge:
+            raise Unreachable("the list of models is too large") from None
+    if status_code != 200:
+        raise Unreachable(f"HTTP {status_code}")
     try:
-        data = response.json()["data"]
+        data = json.loads(body)["data"]
     except ValueError, KeyError, TypeError:
         data = None
     if not isinstance(data, list) or not all(
@@ -94,7 +118,8 @@ def probe(url: str, key: str | None, path: str, *, timeout: float = 3.0) -> int 
     """The HTTP status of `GET <root>/<path>`, or None when the server does not answer."""
     with _http(root(url), key, timeout) as http:
         try:
-            return http.get(path.lstrip("/")).status_code
+            with http.stream("GET", path.lstrip("/")) as response:  # the body is not read
+                return response.status_code
         except httpx2.RequestError:
             return None
 
@@ -102,24 +127,34 @@ def probe(url: str, key: str | None, path: str, *, timeout: float = 3.0) -> int 
 def first_event(url: str, key: str | None, *, timeout: float = 2.0) -> str:
     """The first server-sent event of llama.cpp's `/models/sse`, or "" if none comes in time.
 
-    A new subscriber first gets the last event sent, so one event is the current state.
+    A new subscriber first gets the last event sent, so one event is the current state. The whole
+    read is limited in time, lines and bytes, whatever the server does.
     """
     lines: list[str] = []
-    with _http(root(url), key, timeout) as http:
+    size = 0
+    deadline = time.monotonic() + timeout
+    with _http(root(url), key, min(timeout, 2.0)) as http:
         try:
             with http.stream("GET", "models/sse") as response:
                 if response.status_code != 200:
                     return ""
                 for line in response.iter_lines():
+                    size += len(line)
                     if line == "" and lines:
                         break
                     lines.append(line)
+                    if (
+                        len(lines) >= MAX_EVENT_LINES
+                        or size > MAX_EVENT_BYTES
+                        or time.monotonic() > deadline
+                    ):
+                        break
         except httpx2.RequestError:
             pass
     return "\n".join(lines)
 
 
-def _body(model: str, content: list[dict[str, Any]], task: Task | None) -> dict[str, Any]:
+def _request(model: str, content: list[dict[str, Any]], task: Task | None) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model,
         "messages": [{"role": "user", "content": content}],
@@ -140,21 +175,22 @@ def _image(data: bytes, media_type: str) -> dict[str, Any]:
     return {"type": "image_url", "image_url": {"url": url}}
 
 
-def _complete(http: httpx2.Client, body: dict[str, Any]) -> httpx2.Response:
+def _complete(http: httpx2.Client, body: dict[str, Any]) -> tuple[int, bytes]:
+    """The status and body of the answer. Raises `Unreachable`, `TooLarge`, or `ReadTimeout`."""
     try:
-        response = http.post("chat/completions", json=body)
+        with http.stream("POST", "chat/completions", json=body) as response:
+            if response.status_code in WAIT_STATUS:
+                raise Unreachable(f"HTTP {response.status_code}")
+            return response.status_code, _body(response, MAX_ANSWER_BYTES)
     except httpx2.ReadTimeout:
         raise  # the caller decides: a reading is an error, a vision check is not reachable
     except httpx2.RequestError as error:
         raise _unreachable(error) from error
-    if response.status_code in WAIT_STATUS:
-        raise Unreachable(f"HTTP {response.status_code}")
-    return response
 
 
-def _content(response: httpx2.Response) -> str | None:
+def _content(body: bytes) -> str | None:
     try:
-        content = response.json()["choices"][0]["message"]["content"]
+        content = json.loads(body)["choices"][0]["message"]["content"]
     except ValueError, KeyError, IndexError, TypeError:
         return None
     return content if isinstance(content, str) else None
@@ -173,7 +209,7 @@ def ask(url: str, key: str | None, model: str, task: Task, language: str, image:
     Raises `Unreachable` when the server cannot be reached or refuses us.
     """
     content = [_image(image, "image/jpeg"), {"type": "text", "text": task.prompt(language)}]
-    body = _body(model, content, task)
+    body = _request(model, content, task)
     started = time.monotonic()
 
     def took() -> int:
@@ -183,14 +219,18 @@ def ask(url: str, key: str | None, model: str, task: Task, language: str, image:
     with _http(url, key, READ_TIMEOUT) as http:
         for _ in range(TRIES):
             try:
-                response = _complete(http, body)
+                status_code, reply = _complete(http, body)
             except httpx2.ReadTimeout:
                 return Answer(raw, None, "timeout", took())
-            if response.status_code != 200:
-                return Answer(response.text[:2000], None, f"http_{response.status_code}", took())
-            raw = _content(response)
+            except TooLarge:
+                return Answer(None, None, "response_too_large", took())
+            if status_code != 200:
+                return Answer(
+                    reply.decode(errors="replace")[:2000], None, f"http_{status_code}", took()
+                )
+            raw = _content(reply)
             if raw is None:
-                raw = response.text[:2000]
+                raw = reply.decode(errors="replace")[:2000]
             elif (result := _valid(task, raw)) is not None:
                 return Answer(raw, result, None, took())
     return Answer(raw, None, "schema_mismatch", took())
@@ -201,7 +241,9 @@ def say(url: str, key: str | None, model: str, image: bytes, question: str) -> s
     content = [_image(image, "image/png"), {"type": "text", "text": question}]
     with _http(url, key, VISION_TIMEOUT) as http:
         try:
-            response = _complete(http, _body(model, content, None))
+            _, reply = _complete(http, _request(model, content, None))
         except httpx2.ReadTimeout as error:
             raise _unreachable(error) from error
-    return _content(response) or ""
+        except TooLarge:
+            raise Unreachable("the answer is too large") from None
+    return _content(reply) or ""

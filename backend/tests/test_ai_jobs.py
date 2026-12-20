@@ -30,6 +30,7 @@ from umseitig.models import (
 )
 from umseitig.storage import previews
 from umseitig.storage.originals import store_original
+from umseitig.storage.previews import apply_edits
 
 
 @pytest.fixture
@@ -565,3 +566,23 @@ def finished(side: PhotoSide, error: str | None) -> Reading:
         edit_version=side.edit_version,
         error=error,
     )
+
+
+def test_a_huge_scan_is_shrunk_before_it_is_cropped(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    side = add_side(db, settings, "back", None, size=(6000, 4500))
+    path = settings.data_dir / str(db.get_one(SourceFile, side.source_file_id).stored_relpath)
+    seen: list[tuple[int, int]] = []
+    real = apply_edits
+
+    def spy(image: Image.Image, rotation: int, crop: Any) -> Image.Image:
+        seen.append(image.size)
+        return real(image, rotation, crop)
+
+    monkeypatch.setattr(read, "apply_edits", spy)
+    assert jpeg_size(read.render_input(path, "image/jpeg", 0, 10**9, 0, None, 1000)) == (1000, 750)
+    assert seen == [(2000, 1500)]  # twice the long edge is left for a crop
+    seen.clear()
+    read.render_input(path, "image/jpeg", 0, 10**9, 0, None, 4000)
+    assert seen == [(6000, 4500)]
