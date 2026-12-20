@@ -12,7 +12,6 @@ suggestion: a person confirms it.
 
 import logging
 import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 from uuid import UUID
@@ -198,14 +197,3 @@ def orientation_job(payload: dict[str, Any]) -> None:
             suggest_rotation(db, side, Detection(**result), reading)
     finally:
         engine.dispose()
-
-
-# The reading jobs of a side (set by the module that queues them): after an accepted rotation they
-# must run again on the turned image. The rotation bumps the edit version, so their own dedupe
-# keys do not hold them back.
-requeue_readings: Callable[[Session, PhotoSide], None] | None = None
-
-
-def on_rotation_changed(db: Session, side: PhotoSide) -> None:
-    if requeue_readings is not None:
-        requeue_readings(db, side)

@@ -568,21 +568,6 @@ def test_a_low_confidence_is_still_stored_as_a_reading(
     assert rotation_suggestions(db) == []
 
 
-# --- rotation change -------------------------------------------------------------------------
-
-
-def test_a_changed_rotation_requeues_the_readings_through_the_hook(
-    db: Session, side: PhotoSide, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    orientation.on_rotation_changed(db, side)  # nothing wired yet: no error
-    seen: list[tuple[Session, PhotoSide]] = []
-    monkeypatch.setattr(orientation, "requeue_readings", lambda db, side: seen.append((db, side)))
-
-    orientation.on_rotation_changed(db, side)
-
-    assert seen == [(db, side)]
-
-
 # --- packaging -------------------------------------------------------------------------------
 
 
