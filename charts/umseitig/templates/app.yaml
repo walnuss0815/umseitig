@@ -85,6 +85,7 @@ metadata:
   name: {{ include "umseitig.fullname" . }}
   labels:
     {{- include "umseitig.labels" . | nindent 4 }}
+    app.kubernetes.io/component: app
 spec:
   type: {{ .Values.service.type }}
   selector:

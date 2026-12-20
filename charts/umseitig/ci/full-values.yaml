@@ -23,6 +23,9 @@ import:
   hostPath: /srv/umseitig/import
 export:
   existingClaim: umseitig-export
+metrics:
+  serviceMonitor:
+    enabled: true
 extraEnv:
   - name: UMSEITIG_POLL_SECONDS
     value: "10"

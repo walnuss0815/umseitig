@@ -214,9 +214,10 @@ jobs:
       - run: helm lint charts/umseitig -f charts/umseitig/ci/full-values.yaml
       - name: Render and validate
         run: |
+          # the ServiceMonitor CRD has no schema in kubeconform's default catalog
           for values in values full-values; do
             helm template umseitig charts/umseitig -f "charts/umseitig/ci/$values.yaml" \
-              | kubeconform -strict -summary -kubernetes-version 1.35.0
+              | kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.35.0
           done
       - name: The schema rejects a missing or SQLite database
         run: |

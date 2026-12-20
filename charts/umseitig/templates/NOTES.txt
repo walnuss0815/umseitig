@@ -19,9 +19,11 @@ baseUrl is empty: set it to the public address, it is required for OIDC and for 
 
 /data is ReadWriteOnce: the worker is scheduled on the node of the app pod.
 {{- end }}
-{{- if and (not .Values.secret.metricsToken) (not .Values.secret.existingSecret) }}
+{{- if not .Values.secret.existingSecret }}
 
-secret.metricsToken is empty: /metrics is open to everything that can reach the pod.
+/metrics needs a bearer token. Read it with:
+
+  kubectl --namespace {{ .Release.Namespace }} get secret {{ include "umseitig.secretName" . }} -o jsonpath='{.data.metrics-token}' | base64 -d
 {{- end }}
 {{- if .Values.models.enabled }}
 

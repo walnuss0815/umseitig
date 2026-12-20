@@ -4,8 +4,8 @@ Installs Umseitig with the app and the worker as separate Deployments, a migrati
 
 | Part | Kind | Command |
 |---|---|---|
-| `app` | Deployment, `Recreate`, one replica (more only with `ReadWriteMany`) | `umseitig serve --no-worker`, probes `/health/live` and `/health/ready` |
-| `worker` | Deployment, 1 replica, `Recreate` | `umseitig worker`, exec probe `umseitig worker --check-heartbeat` |
+| `app` | Deployment, `Recreate`, one replica (more only with `ReadWriteMany`) | `umseitig serve --no-worker`, startup and liveness probe `/health/live` (the startup probe allows 10 minutes for a migration lock wait), readiness probe `/health/ready` |
+| `worker` | Deployment, 1 replica, `Recreate` | `umseitig worker`, exec liveness probe `umseitig worker --check-heartbeat` (every 30 s, 10 s timeout), `worker.terminationGracePeriodSeconds` 120 |
 | `migrate` | Job, `pre-upgrade` hook | `umseitig migrate` |
 | `models` | Deployment, Service, PVC (optional) | llama.cpp server with the model cache on a volume |
 
@@ -50,7 +50,7 @@ Switched on by default like in Compose (`models.enabled=false` turns it off). Th
 
 ## Authentication and metrics
 
-Set `baseUrl`, `oidc.issuer` and `oidc.clientId`, and `secret.oidcClientSecret` (the client secret is only accepted through the Secret, `oidc.*` rejects it), to enable OIDC; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. Set `secret.metricsToken` to protect `/metrics` with a bearer token; without it, the endpoint is open to everything that can reach the pod.
+Set `baseUrl`, `oidc.issuer` and `oidc.clientId`, and `secret.oidcClientSecret` (the client secret is only accepted through the Secret, `oidc.*` rejects it), to enable OIDC; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. `/metrics` is served only with a bearer token: set `secret.metricsToken`, or leave it empty and the chart generates a random one into its Secret and keeps it on upgrades (it needs `lookup`, so with `helm template` based tools such as Argo CD set `secret.metricsToken` or use `secret.existingSecret`, otherwise the token changes on every render). With `secret.existingSecret` the Secret needs the key `metrics-token`, otherwise `/metrics` answers 404. `metrics.serviceMonitor.enabled=true` adds a Prometheus Operator ServiceMonitor that reads the token from that Secret.
 
 Behind an ingress, set `trustedProxies` to the proxy's address range. With `ingress.className: nginx` the chart sets `nginx.ingress.kubernetes.io/proxy-body-size` to `ingress.proxyBodySize` (default `1g`); for other controllers raise the upload limit through `ingress.annotations`.
 

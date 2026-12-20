@@ -23,7 +23,7 @@ secret:
   # external PostgreSQL, e.g. postgresql+psycopg://user:password@host:5432/dbname
   databaseUrl: ""
   oidcClientSecret: ""
-  # bearer token for /metrics; without it /metrics is open to everything that can reach the pod
+  # bearer token for /metrics; generated into the Secret when empty (and kept on upgrades)
   metricsToken: ""
 
 # OIDC provider (UMSEITIG_OIDC_<NAME>); empty values are not set. Group lists are comma-separated.
@@ -78,6 +78,16 @@ worker:
   # exec probe `umseitig worker --check-heartbeat`; switch off for images without it
   livenessProbe:
     enabled: true
+  # time to finish the current job after SIGTERM before the pod is killed
+  terminationGracePeriodSeconds: 120
+
+# Prometheus Operator ServiceMonitor for /metrics; it reads the token from the chart's Secret
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    # extra labels, e.g. the release label your Prometheus selects on
+    labels: {}
 
 # the migration job that runs before each upgrade
 migrate:
