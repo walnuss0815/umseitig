@@ -4,6 +4,84 @@
  */
 
 export interface paths {
+    "/ai/analyse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyse
+         * @description Queues the readings again, also of what was read before.
+         */
+        post: operations["analyse_api_v1_ai_analyse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/readers/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Reader */
+        get: operations["read_reader_api_v1_ai_readers__slot__get"];
+        /** Save Reader */
+        put: operations["save_reader_api_v1_ai_readers__slot__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/readers/{slot}/vision-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vision Check
+         * @description Shows the reader a typed word. Only a reader that reads it is allowed to be enabled.
+         *
+         *     The connection goes back to the pool while the model thinks, and the result is kept only if
+         *     the reader still has the address, model and key it was checked with.
+         */
+        post: operations["vision_check_api_v1_ai_readers__slot__vision_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Status */
+        get: operations["read_status_api_v1_ai_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/albums": {
         parameters: {
             query?: never;
@@ -1278,6 +1356,18 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** AnalyseIn */
+        AnalyseIn: {
+            /** Album Id */
+            album_id?: string | null;
+            /**
+             * All
+             * @default false
+             */
+            all: boolean;
+            /** Photo Ids */
+            photo_ids?: string[] | null;
+        };
         /** AttachIn */
         AttachIn: {
             /**
@@ -1928,6 +2018,49 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ReaderIn */
+        ReaderIn: {
+            /** Api Key */
+            api_key?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** External Confirmed */
+            external_confirmed?: boolean | null;
+            /** Model */
+            model?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** ReaderOut */
+        ReaderOut: {
+            /** Cloud Models */
+            cloud_models: string[];
+            /** Configured */
+            configured: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** External */
+            external: boolean;
+            /** External Confirmed */
+            external_confirmed: boolean;
+            /** From Config */
+            from_config: boolean;
+            /** Has Key */
+            has_key: boolean;
+            /** Model */
+            model: string;
+            /** Models */
+            models: string[] | null;
+            /**
+             * Slot
+             * @enum {string}
+             */
+            slot: "reader_1" | "reader_2";
+            /** Url */
+            url: string;
+            /** Vision Ok */
+            vision_ok: boolean;
+        };
         /** RetryIn */
         RetryIn: {
             /** Photo Ids */
@@ -2465,6 +2598,162 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    analyse_api_v1_ai_analyse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_reader_api_v1_ai_readers__slot__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slot: "reader_1" | "reader_2";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_reader_api_v1_ai_readers__slot__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slot: "reader_1" | "reader_2";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReaderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vision_check_api_v1_ai_readers__slot__vision_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slot: "reader_1" | "reader_2";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_status_api_v1_ai_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     list_albums_api_v1_albums_get: {
         parameters: {
             query?: never;
