@@ -20,18 +20,22 @@ def local_login_enabled(db: Session, settings: Settings) -> bool:
     return row is None or bool(row.value)
 
 
-def set_local_login(db: Session, value: bool, user_id: uuid.UUID | None) -> None:
+def save_setting(db: Session, key: str, value: object, user_id: uuid.UUID | None) -> None:
     # an upsert: two first saves at once must not fail on the primary key
     insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
     stamp = now()
     db.execute(
         insert(AppSetting)
-        .values(key=KEY, value=value, updated_by=user_id, created_at=stamp, updated_at=stamp)
+        .values(key=key, value=value, updated_by=user_id, created_at=stamp, updated_at=stamp)
         .on_conflict_do_update(
             index_elements=["key"],
             set_={"value": value, "updated_by": user_id, "updated_at": stamp},
         )
     )
+
+
+def set_local_login(db: Session, value: bool, user_id: uuid.UUID | None) -> None:
+    save_setting(db, KEY, value, user_id)
 
 
 def is_oidc_user(user: User, settings: Settings) -> bool:

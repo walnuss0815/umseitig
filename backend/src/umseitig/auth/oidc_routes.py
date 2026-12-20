@@ -9,11 +9,11 @@ from starlette.responses import RedirectResponse
 from umseitig.auth.deps import Role, public, require_role
 from umseitig.auth.local_login import is_oidc_user, local_login_enabled, set_local_login
 from umseitig.auth.oidc import STATE_COOKIE, STATE_PATH, STATE_SECONDS, OidcClient, OidcError
-from umseitig.auth.oidc_users import sign_in_user
+from umseitig.auth.oidc_users import KEPT_ADMIN_KEY, sign_in_user
 from umseitig.auth.sessions import create_session, set_cookie
 from umseitig.config import Settings
 from umseitig.db import DbSession
-from umseitig.models import User
+from umseitig.models import AppSetting, User
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +32,9 @@ class AuthConfig(BaseModel):
 class AuthSettings(BaseModel):
     local_login: bool
     oidc_enabled: bool
+    issuer: str
     can_disable: bool
+    warnings: list[str]
 
 
 class AuthSettingsIn(BaseModel):
@@ -127,7 +129,9 @@ def _current(db: DbSession, settings: Settings, user: User) -> AuthSettings:
     return AuthSettings(
         local_login=local_login_enabled(db, settings),
         oidc_enabled=settings.oidc_enabled,
+        issuer=settings.oidc_issuer if settings.oidc_enabled else "",
         can_disable=is_oidc_user(user, settings),
+        warnings=["last_admin_kept"] if db.get(AppSetting, KEPT_ADMIN_KEY) else [],
     )
 
 

@@ -1289,10 +1289,14 @@ export interface components {
         AuthSettings: {
             /** Can Disable */
             can_disable: boolean;
+            /** Issuer */
+            issuer: string;
             /** Local Login */
             local_login: boolean;
             /** Oidc Enabled */
             oidc_enabled: boolean;
+            /** Warnings */
+            warnings: string[];
         };
         /** AuthSettingsIn */
         AuthSettingsIn: {

@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from tests.oidchelpers import FakeProvider
+from tests.oidchelpers import ISSUER, FakeProvider
 from tests.test_oidc import sign_in, users
 from umseitig.app import create_app
 from umseitig.auth.passwords import hash_password
@@ -39,9 +39,22 @@ def test_local_login_is_on_by_default(oidc_admin: TestClient) -> None:
     assert oidc_admin.get(SETTINGS).json() == {
         "local_login": True,
         "oidc_enabled": True,
+        "issuer": ISSUER,
         "can_disable": True,
+        "warnings": [],
     }
     assert oidc_admin.get("/api/v1/auth/config").json()["local_login"] is True
+
+
+def test_keeping_the_last_admin_is_reported_until_the_groups_grant_admin_again(
+    oidc_client: TestClient, provider: FakeProvider
+) -> None:
+    sign_in(oidc_client, provider)
+    assert oidc_client.get(SETTINGS).json()["warnings"] == []
+    sign_in(oidc_client, provider, {"groups": ["viewers"]})
+    assert oidc_client.get(SETTINGS).json()["warnings"] == ["last_admin_kept"]
+    sign_in(oidc_client, provider)
+    assert oidc_client.get(SETTINGS).json()["warnings"] == []
 
 
 def test_an_oidc_admin_switches_local_login_off(oidc_admin: TestClient) -> None:

@@ -5,22 +5,24 @@ import secrets
 import unicodedata
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from umseitig.auth.admins import is_last_admin
 from umseitig.auth.deps import Role
+from umseitig.auth.local_login import save_setting
 from umseitig.auth.oidc import Identity, OidcError
 from umseitig.auth.passwords import normalise_username, valid_username
 from umseitig.auth.sessions import end_user_sessions
 from umseitig.auth.setup import users_exist
 from umseitig.config import Settings
-from umseitig.models import User
+from umseitig.models import AppSetting, User
 
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
+KEPT_ADMIN_KEY = "auth.last_admin_kept"
 
 
 def role_for(groups: list[str], settings: Settings) -> Role | None:
@@ -67,10 +69,11 @@ def _profile(user: User, claims: dict[str, Any]) -> None:
         user.email = email
 
 
-def _keep_admin(user: User) -> None:
+def _keep_admin(db: Session, user: User) -> None:
     log.warning(
         "user %s is the last admin and the groups would take that away; keeping admin", user.id
     )
+    save_setting(db, KEPT_ADMIN_KEY, True, None)
 
 
 def sign_in_user(db: Session, settings: Settings, identity: Identity) -> User:
@@ -87,14 +90,16 @@ def sign_in_user(db: Session, settings: Settings, identity: Identity) -> User:
                 raise OidcError("disabled")
             if role is None:
                 if is_last_admin(db, user, settings):
-                    _keep_admin(user)
+                    _keep_admin(db, user)
                     return user
                 end_user_sessions(db, user.id)
                 raise OidcError("no_group")
             if role != user.role and user.role == Role.admin and is_last_admin(db, user, settings):
-                _keep_admin(user)
+                _keep_admin(db, user)
             else:
                 user.role = role
+                if role == Role.admin:
+                    db.execute(delete(AppSetting).where(AppSetting.key == KEPT_ADMIN_KEY))
             _profile(user, identity.claims)
             return user
         if role is None:
