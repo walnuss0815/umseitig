@@ -101,7 +101,11 @@ def api_key(settings: Settings, reader: AiReader) -> str | None:
 
 
 def config_reader(settings: Settings) -> AiReader | None:
-    """The reader the configuration asks for, not stored."""
+    """The reader the configuration asks for, not stored.
+
+    It is enabled without a vision check: the bundled model is known to read images. Saving it in
+    the app clears `from_config` and from then on it needs a check like any other reader.
+    """
     if not (settings.model_url and settings.model_name):
         return None
     return AiReader(

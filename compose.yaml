@@ -12,6 +12,7 @@ services:
       UMSEITIG_MODEL_URL: "${UMSEITIG_MODEL_URL-http://models:8080/v1}"
       UMSEITIG_MODEL_NAME: "${UMSEITIG_MODEL_NAME-gemma-4-e4b}"
     user: "${UMSEITIG_UID:-1000}:${UMSEITIG_GID:-1000}"
+    networks: [default, ai]
     volumes:
       - ./data:/data
       - ./import:/import
@@ -52,6 +53,11 @@ services:
     user: "${UMSEITIG_UID:-1000}:${UMSEITIG_GID:-1000}"
     volumes:
       - models:/tmp
+    # only the app can reach the model server, and the server cannot reach the WebDAV service
+    networks: [ai]
+    # about 6 GB for the model and its image encoder, plus the context; raise it for a bigger model
+    mem_limit: "${UMSEITIG_MODELS_MEM_LIMIT:-12g}"
+    pids_limit: 512
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 30s
@@ -81,6 +87,9 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+
+networks:
+  ai:
 
 volumes:
   models:
