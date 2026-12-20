@@ -71,7 +71,9 @@ test('the album list shows the envelope as cover, with the counts', async () => 
 	const card = page.getByTestId('album-card').filter({ hasText: ALBUM });
 	await expect(card).toHaveCount(1);
 	await expect(
-		card.getByText(m.album_counts.replace('{photos}', '3').replace('{dated}', '0'))
+		card.getByText(
+			m.album_counts.replace('{photos}', '3').replace('{dated}', '0').replace('{reviewed}', '0')
+		)
 	).toBeVisible();
 	await expect(card.getByText(m.album_no_period)).toBeVisible();
 	await expect(card.locator('img')).toHaveAttribute(
@@ -216,7 +218,9 @@ test('a photo leaves the album and stays in the library', async () => {
 	await page.getByRole('button', { name: m.album_remove_photos }).click();
 	await expect(tiles(page)).toHaveCount(2);
 	await expect(
-		page.getByText(m.album_counts.replace('{photos}', '2').replace('{dated}', '0'))
+		page.getByText(
+			m.album_counts.replace('{photos}', '2').replace('{dated}', '0').replace('{reviewed}', '0')
+		)
 	).toBeVisible();
 	expect((await editor.request.get(`/api/v1/photos/${gone}`)).status()).toBe(200);
 
