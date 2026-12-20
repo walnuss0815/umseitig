@@ -182,3 +182,29 @@ def test_events_stop_at_the_line_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("task", list(prompts.TASKS.values()), ids=lambda t: t.name)
 def test_schemas_allow_nothing_else(task: prompts.Task) -> None:
     assert task.schema["additionalProperties"] is False
+
+
+def test_events_without_a_line_end_stop_at_the_byte_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(client, "TRANSPORT", sse(Endless(0, b"x" * 1000)))
+    started = time.monotonic()
+    text = client.first_event(URL, None, timeout=30)
+    assert time.monotonic() - started < 5
+    assert len(text) <= client.MAX_EVENT_BYTES + 1000
+
+
+def test_events_without_a_line_end_stop_at_the_time_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(client, "TRANSPORT", sse(Endless(0.05, b"x")))
+    started = time.monotonic()
+    client.first_event(URL, None, timeout=0.4)
+    assert time.monotonic() - started < 2
+
+
+def test_an_event_is_read_up_to_its_blank_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = b"event: a\r\ndata: {}\r\n\r\ndata: second\n\n"
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, content=body))
+    monkeypatch.setattr(client, "TRANSPORT", transport)
+    assert client.first_event(URL, None) == "event: a\ndata: {}"

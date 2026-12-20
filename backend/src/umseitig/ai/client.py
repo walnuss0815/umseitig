@@ -131,23 +131,25 @@ def first_event(url: str, key: str | None, *, timeout: float = 2.0) -> str:
     read is limited in time, lines and bytes, whatever the server does.
     """
     lines: list[str] = []
-    size = 0
+    pending = b""
     deadline = time.monotonic() + timeout
     with _http(root(url), key, min(timeout, 2.0)) as http:
         try:
             with http.stream("GET", "models/sse") as response:
                 if response.status_code != 200:
                     return ""
-                for line in response.iter_lines():
-                    size += len(line)
-                    if line == "" and lines:
-                        break
-                    lines.append(line)
-                    if (
-                        len(lines) >= MAX_EVENT_LINES
-                        or size > MAX_EVENT_BYTES
-                        or time.monotonic() > deadline
-                    ):
+                read = 0
+                for chunk in response.iter_bytes():
+                    read += len(chunk)
+                    *complete, pending = (pending + chunk).split(b"\n")
+                    for raw in complete:
+                        line = raw.decode(errors="replace").rstrip("\r")
+                        if line == "" and lines:
+                            return "\n".join(lines)
+                        lines.append(line)
+                        if len(lines) >= MAX_EVENT_LINES:
+                            return "\n".join(lines)
+                    if read > MAX_EVENT_BYTES or time.monotonic() > deadline:
                         break
         except httpx2.RequestError:
             pass
