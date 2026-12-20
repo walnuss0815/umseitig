@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { setMode, userPrefersMode } from 'mode-watcher';
 	import CircleUserIcon from '@lucide/svelte/icons/circle-user';
+	import CopyIcon from '@lucide/svelte/icons/copy';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
@@ -17,6 +18,7 @@
 	import { api, type UserOut } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { duplicates, refreshOpenCount } from '#lib/duplicates/count.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 
 	let { user, children }: { user: UserOut; children: Snippet } = $props();
@@ -39,6 +41,13 @@
 						label: () => m.nav_exports(),
 						icon: SendIcon
 					},
+					{
+						route: '/duplicates',
+						href: resolve('/duplicates'),
+						label: () => m.nav_duplicates(),
+						icon: CopyIcon,
+						badge: () => duplicates.open
+					},
 					{ route: '/trash', href: resolve('/trash'), label: () => m.nav_trash(), icon: TrashIcon }
 				]
 			: []),
@@ -54,6 +63,12 @@
 		{ value: 'dark', label: () => m.theme_dark(), icon: MoonIcon },
 		{ value: 'system', label: () => m.theme_system(), icon: MonitorIcon }
 	];
+
+	// The pairs waiting for a decision change in the background: asked again on every page change.
+	// The duplicates page knows the number itself.
+	$effect(() => {
+		if (editor && !(page.route.id ?? '').startsWith('/duplicates')) void refreshOpenCount();
+	});
 
 	// The route id has no base path, so this holds under a sub-path too.
 	function isActive(route: string) {
@@ -71,6 +86,20 @@
 		}
 	}
 </script>
+
+{#snippet badge(count: number | null | undefined, corner = false)}
+	{#if count}
+		<span
+			data-testid="nav-badge"
+			class="rounded-full bg-primary px-1.5 text-xs leading-5 font-semibold text-primary-foreground {corner
+				? 'absolute -top-1 left-full -ml-2'
+				: 'ml-auto'}"
+		>
+			<span aria-hidden="true">{count}</span>
+			<span class="sr-only">{m.nav_duplicates_open({ count })}</span>
+		</span>
+	{/if}
+{/snippet}
 
 <div class="flex min-h-screen flex-col">
 	<header
@@ -126,6 +155,7 @@
 					>
 						<item.icon class="size-4" aria-hidden="true" />
 						{item.label()}
+						{@render badge(item.badge?.())}
 					</a>
 				{/each}
 			</nav>
@@ -145,7 +175,10 @@
 				aria-current={isActive(item.route) ? 'page' : undefined}
 				class="flex flex-auto flex-col items-center gap-1 px-1 py-2 text-center text-xs font-medium [overflow-wrap:anywhere] hyphens-auto hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
 			>
-				<item.icon class="size-5" aria-hidden="true" />
+				<span class="relative">
+					<item.icon class="size-5" aria-hidden="true" />
+					{@render badge(item.badge?.(), true)}
+				</span>
 				{item.label()}
 			</a>
 		{/each}

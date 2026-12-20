@@ -37,7 +37,7 @@
 
 <form
 	aria-label={m.filter_label()}
-	class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_auto_auto] lg:items-end"
+	class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_auto_auto_auto] lg:items-end"
 	onsubmit={(event) => event.preventDefault()}
 >
 	<OptionSelect
@@ -76,6 +76,15 @@
 			onchange={(event) => onchange({ ...query, crop_check: event.currentTarget.checked })}
 		/>
 		{m.filter_crop_check()}
+	</label>
+	<label class="flex min-h-11 items-center gap-2 text-sm">
+		<input
+			type="checkbox"
+			class="size-5 shrink-0"
+			checked={query.rescan ?? false}
+			onchange={(event) => onchange({ ...query, rescan: event.currentTarget.checked })}
+		/>
+		{m.filter_rescan()}
 	</label>
 	{#if hasFilter(query)}
 		<Button variant="ghost" class="px-3" onclick={() => onchange({})}>{m.filter_reset()}</Button>

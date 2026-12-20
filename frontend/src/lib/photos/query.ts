@@ -7,9 +7,10 @@ export type PhotoQuery = {
 	crop_check?: boolean;
 	// sent to any target or to none; absent shows both
 	exported?: boolean;
+	rescan?: boolean;
 };
 
-const FLAGS = ['undated', 'crop_check'] as const;
+const FLAGS = ['undated', 'crop_check', 'rescan'] as const;
 const IDS = ['album_id', 'tag_id'] as const;
 
 export function parseQuery(params: URLSearchParams): PhotoQuery {

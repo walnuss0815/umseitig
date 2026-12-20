@@ -38,6 +38,7 @@
 	import { placeProblem } from '#lib/photos/fields.js';
 	import DateField from './DateField.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
+	import QualityBars from './QualityBars.svelte';
 	import SideCard from './SideCard.svelte';
 	import TagInput from './TagInput.svelte';
 
@@ -57,6 +58,9 @@
 		// the grid filters, with the leading "?", to keep them on the links to other photos
 		query: string;
 	} = $props();
+
+	// the grid filter "Rescan?" lists the photos below this total
+	const RESCAN_BELOW = 40;
 
 	// The page keys this component by photo, so the start value is all it ever needs.
 	let photo = $state<PhotoOut>(untrack(() => initial));
@@ -501,6 +505,19 @@
 		</form>
 
 		{#if isEditor}
+			<section class="grid gap-2" aria-labelledby="quality-title" data-testid="quality-panel">
+				<h2 id="quality-title" class="text-lg font-semibold">{m.quality_title()}</h2>
+				{#if photo.quality}
+					<div class="max-w-xs">
+						<QualityBars quality={photo.quality} />
+					</div>
+					{#if photo.quality.total < RESCAN_BELOW}
+						<p class="text-sm text-muted-foreground">{m.quality_rescan()}</p>
+					{/if}
+				{:else}
+					<p class="text-sm text-muted-foreground">{m.quality_pending()}</p>
+				{/if}
+			</section>
 			<HistoryPanel
 				photoId={photo.id}
 				version={photo.version}

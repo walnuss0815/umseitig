@@ -15,6 +15,8 @@ const LIBRARY = ['**/albums.spec.ts', '**/trash.spec.ts'];
 const PHOTO = '**/photo.spec.ts';
 // The export spec imports an album of its own and sends it out; it runs after the others for the same reason.
 const EXPORT = '**/export.spec.ts';
+// The duplicates spec merges and restores photos of the whole library and runs after all others.
+const DUPLICATES = '**/duplicates.spec.ts';
 
 export default defineConfig({
 	testDir: 'e2e',
@@ -31,10 +33,11 @@ export default defineConfig({
 	projects: locales.flatMap(({ name, locale, port }) => {
 		const use = { locale, baseURL: `http://localhost:${port}` };
 		return [
-			{ name, use, testIgnore: [...LIBRARY, PHOTO, EXPORT] },
+			{ name, use, testIgnore: [...LIBRARY, PHOTO, EXPORT, DUPLICATES] },
 			{ name: `${name}-library`, use, testMatch: LIBRARY, dependencies: [name] },
 			{ name: `${name}-photo`, use, testMatch: PHOTO, dependencies: [`${name}-library`] },
-			{ name: `${name}-export`, use, testMatch: EXPORT, dependencies: [`${name}-photo`] }
+			{ name: `${name}-export`, use, testMatch: EXPORT, dependencies: [`${name}-photo`] },
+			{ name: `${name}-duplicates`, use, testMatch: DUPLICATES, dependencies: [`${name}-export`] }
 		];
 	}),
 	webServer: locales.map(({ port }) => ({

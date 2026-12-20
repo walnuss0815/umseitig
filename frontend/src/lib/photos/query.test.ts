@@ -2,9 +2,9 @@ import { expect, test } from 'vitest';
 import { hasFilter, parseQuery, queryParams, queryString } from './query.js';
 
 test('the URL query round-trips through the filters', () => {
-	const query = { album_id: 'a1', tag_id: 't1', undated: true, crop_check: true };
+	const query = { album_id: 'a1', tag_id: 't1', undated: true, crop_check: true, rescan: true };
 	const text = queryString(query);
-	expect(text).toBe('?album_id=a1&tag_id=t1&undated=1&crop_check=1');
+	expect(text).toBe('?album_id=a1&tag_id=t1&undated=1&crop_check=1&rescan=1');
 	expect(parseQuery(new URLSearchParams(text))).toEqual(query);
 });
 
