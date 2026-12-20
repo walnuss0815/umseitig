@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from tests.oidchelpers import ISSUER, FakeProvider
+from tests.oidchelpers import FakeProvider
 from tests.test_oidc import sign_in, users
 from umseitig.app import create_app
 from umseitig.auth.passwords import hash_password
@@ -13,7 +13,6 @@ from umseitig.cli import main
 from umseitig.config import Settings, get_settings
 from umseitig.models import AppSetting, User
 from umseitig.users import routes
-from umseitig.users.routes import ProfileIn
 
 SETTINGS = "/api/v1/settings/auth"
 PASSWORD = {"username": "root", "password": "password123"}
@@ -256,29 +255,13 @@ def test_an_admin_of_another_provider_does_not_count_while_local_login_is_off(
 
 
 def test_the_recount_after_a_demotion_filters_the_same_way(
-    oidc_admin: TestClient, local_admin: User, db: Session, monkeypatch: pytest.MonkeyPatch
+    oidc_admin: TestClient, local_admin: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert switch(oidc_admin, False) == 200
     own = oidc_admin.get("/api/v1/users/me").json()["id"]
-    # a second OIDC admin exists when the lock is taken but is gone before the recount
-    second = User(
-        username="late",
-        display_name="Late",
-        role="admin",
-        language="en",
-        oidc_issuer=ISSUER,
-        oidc_subject="sub-8",
-    )
-    db.add(second)
-    db.commit()
-    real = routes._apply
-
-    def apply(user: User, body: ProfileIn) -> None:
-        second.disabled_at = second.created_at
-        db.commit()
-        real(user, body)
-
-    monkeypatch.setattr(routes, "_apply", apply)
+    # as if a concurrent change slipped past the first check: only the recount can refuse now,
+    # and the local admin, who cannot sign in, must not count
+    monkeypatch.setattr(routes, "is_last_admin", lambda *args: False)
     response = oidc_admin.patch(f"/api/v1/users/{own}", json={"role": "editor"})
     assert (response.status_code, response.json()) == (409, {"detail": "last_admin"})
 
