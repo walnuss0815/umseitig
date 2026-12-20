@@ -4,7 +4,7 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
-    { self, nixpkgs }:
+    { nixpkgs, ... }:
     let
       systems = [
         "x86_64-linux"
@@ -42,10 +42,9 @@
             kind
             kubectl
             jq
-            git
           ];
 
-          # uv-installed wheels (numpy, pillow, opencv, onnxruntime, psycopg) need these at runtime
+          # native libs for prebuilt Python wheels
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
             pkgs.stdenv.cc.cc.lib
             pkgs.zlib
@@ -55,7 +54,10 @@
           UV_PYTHON_DOWNLOADS = "never";
           UV_PYTHON_PREFERENCE = "only-system";
 
-          PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers;
+          PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers.override {
+            withFirefox = false;
+            withWebkit = false;
+          };
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
 
           # uv would warn that an outer venv does not match backend/.venv

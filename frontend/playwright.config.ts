@@ -5,6 +5,9 @@ import { quote, serverDir } from './e2e/paths';
 // at first-run setup.
 // E2E_PORT_BASE moves both ports (base and base + 1), so two checkouts can run e2e side by side.
 const portBase = Number(process.env.E2E_PORT_BASE ?? 8765);
+if (!Number.isInteger(portBase) || portBase < 1024) {
+	throw new Error(`E2E_PORT_BASE must be an integer of at least 1024, got ${process.env.E2E_PORT_BASE}`);
+}
 const locales = [
 	{ name: 'en', locale: 'en-US', port: portBase },
 	{ name: 'de', locale: 'de-DE', port: portBase + 1 }
