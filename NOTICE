@@ -21,3 +21,15 @@ Place names come from GeoNames (https://www.geonames.org/), licensed under
 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: reduced to
 places with at least 500 inhabitants and selected name languages, and
 converted to a SQLite database.
+
+llama.cpp
+  The `models` service of the Compose file runs the official image
+  ghcr.io/ggml-org/llama.cpp as a separate container. It is not part of the
+  Umseitig image. Copyright (c) the ggml authors, MIT License.
+  https://github.com/ggml-org/llama.cpp
+
+Gemma 4
+  The default reader model, Gemma 4 E4B (GGUF files by unsloth), is downloaded
+  by that container on first start into the `models` volume and is not part
+  of the Umseitig image. Copyright Google DeepMind, Apache-2.0.
+  https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF
