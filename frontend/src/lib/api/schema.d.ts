@@ -15,9 +15,32 @@ export interface paths {
         put?: never;
         /**
          * Analyse
-         * @description Queues the readings again, also of what was read before.
+         * @description Queues the readings and the rotation checks again, also of what was read before.
+         *
+         *     Only readings are counted. Values a person confirmed do not change: what an analysis finds
+         *     comes as a suggestion.
          */
         post: operations["analyse_api_v1_ai_analyse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/auto/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Auto
+         * @description Takes back the dates that were saved without review: of these photos, or of an album.
+         */
+        post: operations["undo_auto_api_v1_ai_auto_undo_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -59,6 +82,27 @@ export interface paths {
          *     the reader still has the address, model and key it was checked with.
          */
         post: operations["vision_check_api_v1_ai_readers__slot__vision_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Settings */
+        get: operations["read_settings_api_v1_ai_settings_get"];
+        /**
+         * Save Settings
+         * @description Dates are saved without review only while `auto_save_dates` is on, and need two readers.
+         */
+        put: operations["save_settings_api_v1_ai_settings_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -117,6 +161,26 @@ export interface paths {
         head?: never;
         /** Patch Album */
         patch: operations["patch_album_api_v1_albums__album_id__patch"];
+        trace?: never;
+    };
+    "/albums/{album_id}/period/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Period
+         * @description Gives every undated photo of the album the album's period as its date.
+         */
+        post: operations["apply_period_api_v1_albums__album_id__period_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/albums/{album_id}/photos": {
@@ -768,6 +832,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/photos/{photo_id}/suggestions/accept-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept All */
+        post: operations["accept_all_api_v1_photos__photo_id__suggestions_accept_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/photos/{photo_id}/undo": {
         parameters: {
             query?: never;
@@ -987,6 +1068,60 @@ export interface paths {
         get: operations["side_raw_api_v1_sides__side_id__raw_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Suggestions
+         * @description The suggestions of a photo, or of an album and its photos, oldest first.
+         */
+        get: operations["list_suggestions_api_v1_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/suggestions/{suggestion_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept */
+        post: operations["accept_api_v1_suggestions__suggestion_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/suggestions/{suggestion_id}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ignore */
+        post: operations["ignore_api_v1_suggestions__suggestion_id__ignore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1248,6 +1383,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcceptIn */
+        AcceptIn: {
+            /** Value */
+            value?: unknown;
+            /** Version */
+            version: number;
+        };
         /** AlbumConflict */
         AlbumConflict: {
             current: components["schemas"]["AlbumDetail"];
@@ -1301,6 +1443,8 @@ export interface components {
             photo_count: number;
             /** Place Name */
             place_name: string | null;
+            /** Reviewed Count */
+            reviewed_count: number;
             /** Version */
             version: number;
         };
@@ -1341,6 +1485,8 @@ export interface components {
             period_text: string | null;
             /** Photo Count */
             photo_count: number;
+            /** Reviewed Count */
+            reviewed_count: number;
         };
         /** AlbumPatch */
         AlbumPatch: {
@@ -1872,6 +2018,21 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** PeriodIn */
+        PeriodIn: {
+            /** Version */
+            version?: number | null;
+        };
+        /** PeriodOut */
+        PeriodOut: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Changed */
+            changed: number;
+        };
         /** PhotoAction */
         PhotoAction: {
             /**
@@ -2271,6 +2432,20 @@ export interface components {
             /** Warning Count */
             warning_count: number;
         };
+        /** SettingsIn */
+        SettingsIn: {
+            /** Auto Save Dates */
+            auto_save_dates?: boolean | null;
+            /** Image Long Edge */
+            image_long_edge?: number | null;
+        };
+        /** SettingsOut */
+        SettingsOut: {
+            /** Auto Save Dates */
+            auto_save_dates: boolean;
+            /** Image Long Edge */
+            image_long_edge: number;
+        };
         /** SetupIn */
         SetupIn: {
             /** Display Name */
@@ -2357,6 +2532,55 @@ export interface components {
             preview_2048: string | null;
             /** Preview 400 */
             preview_400: string | null;
+        };
+        /** SourceOut */
+        SourceOut: {
+            /** Model */
+            model: string;
+            /** Reader Slot */
+            reader_slot: string | null;
+            /**
+             * Reading Id
+             * Format: uuid
+             */
+            reading_id: string;
+        };
+        /** SuggestionOut */
+        SuggestionOut: {
+            /** Album Id */
+            album_id: string | null;
+            /** Candidates */
+            candidates: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /** Field */
+            field: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Origin */
+            origin: string;
+            /** Photo Id */
+            photo_id: string | null;
+            /** Side Id */
+            side_id: string | null;
+            /** Sources */
+            sources: components["schemas"]["SourceOut"][];
+            /** State */
+            state: string;
+            /** Target Version */
+            target_version: number;
+            /** Value */
+            value: unknown;
         };
         /** TagIn */
         TagIn: {
@@ -2532,6 +2756,13 @@ export interface components {
              */
             side_id: string;
         };
+        /** UndoAutoIn */
+        UndoAutoIn: {
+            /** Album Id */
+            album_id?: string | null;
+            /** Photo Ids */
+            photo_ids?: string[] | null;
+        };
         /** UndoIn */
         UndoIn: {
             /**
@@ -2611,6 +2842,11 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VersionIn */
+        VersionIn: {
+            /** Version */
+            version: number;
+        };
         /** WarningOut */
         WarningOut: {
             /** Code */
@@ -2655,6 +2891,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AnalyseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_auto_api_v1_ai_auto_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoAutoIn"];
             };
         };
         responses: {
@@ -2766,6 +3037,59 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_settings_api_v1_ai_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+        };
+    };
+    save_settings_api_v1_ai_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
                 };
             };
             /** @description Validation Error */
@@ -2945,6 +3269,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlbumConflict"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_period_api_v1_albums__album_id__period_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                album_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeriodOut"];
                 };
             };
             /** @description Validation Error */
@@ -3976,6 +4335,7 @@ export interface operations {
                 crop_check?: boolean;
                 exported?: boolean | null;
                 rescan?: boolean;
+                open_suggestions?: boolean;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -4219,6 +4579,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_all_api_v1_photos__photo_id__suggestions_accept_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoOut"];
                 };
             };
             /** @description Validation Error */
@@ -4725,6 +5120,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_suggestions_api_v1_suggestions_get: {
+        parameters: {
+            query?: {
+                album_id?: string | null;
+                photo_id?: string | null;
+                state?: "open" | "accepted" | "edited" | "ignored" | "auto_saved" | "undone" | "replaced";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_api_v1_suggestions__suggestion_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ignore_api_v1_suggestions__suggestion_id__ignore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionOut"];
                 };
             };
             /** @description Validation Error */

@@ -10,17 +10,19 @@ Rules:
   What counts as empty is `is_empty`; a rotation is never empty, 0 is a value.
 - A value restored by an undo has no known origin any more and counts as `manual`.
 - Only the fields in `ORIGIN_FIELDS` are tracked.
+- A person who sets a side's rotation retires its open rotation suggestions (`replaced`); the one
+  that is accepted is marked by the caller afterwards.
 """
 
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from umseitig.models import FIELD_ORIGINS, FieldOrigin, now
+from umseitig.models import FIELD_ORIGINS, FieldOrigin, PhotoSide, Suggestion, now
 
 # the fields an analysis may suggest, named as in `change_log`; tags and albums never get one
 ORIGIN_FIELDS = (
@@ -97,6 +99,19 @@ def set_origin(
         .values(photo_id=photo_id, field=field, **values)
         .on_conflict_do_update(index_elements=["photo_id", "field"], set_=values)
     )
+    kind, _, attribute = field.partition(".")
+    if attribute == "rotation" and origin != "auto":
+        sides = select(PhotoSide.id).where(PhotoSide.photo_id == photo_id, PhotoSide.kind == kind)
+        db.execute(
+            update(Suggestion)
+            .where(
+                Suggestion.field == "rotation",
+                Suggestion.state == "open",
+                Suggestion.side_id.in_(sides),
+            )
+            .values(state="replaced")
+            .execution_options(synchronize_session=False)
+        )
 
 
 def is_confirmed(db: Session, photo_id: uuid.UUID, field: str) -> bool:

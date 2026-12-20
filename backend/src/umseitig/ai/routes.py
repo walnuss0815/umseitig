@@ -4,18 +4,19 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from umseitig.ai import client, readers_config, schedule, status, vision
+from umseitig.ai import settings as ai_settings
 from umseitig.ai.readers_config import CONFIG_SLOT
 from umseitig.auth.deps import Role, require_role
 from umseitig.config import Settings
 from umseitig.db import DbSession
 from umseitig.export import secrets
 from umseitig.library.photos import refuse
-from umseitig.models import AiReader, Album, AlbumPhoto, PhotoSide, User
+from umseitig.models import AiReader, Album, AlbumPhoto, AppSetting, PhotoSide, User
 
 router = APIRouter(prefix="/api/v1/ai")
 
@@ -227,6 +228,43 @@ def read_status(_: Editor, db: DbSession, request: Request) -> dict[str, Any]:
     }
 
 
+class SettingsOut(BaseModel):
+    auto_save_dates: bool
+    image_long_edge: int
+
+
+class SettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auto_save_dates: StrictBool | None = None
+    image_long_edge: Annotated[int, Field(ge=256, le=8192)] | None = None
+
+
+def _settings_out(db: Session) -> SettingsOut:
+    return SettingsOut(
+        auto_save_dates=ai_settings.auto_save_dates(db),
+        image_long_edge=ai_settings.image_long_edge(db),
+    )
+
+
+@router.get("/settings")
+def read_settings(_: Admin, db: DbSession) -> SettingsOut:
+    return _settings_out(db)
+
+
+@router.put("/settings")
+def save_settings(body: SettingsIn, user: Admin, db: DbSession) -> SettingsOut:
+    """Dates are saved without review only while `auto_save_dates` is on, and need two readers."""
+    for key, value in (
+        (ai_settings.AUTO_SAVE_DATES_KEY, body.auto_save_dates),
+        (ai_settings.IMAGE_LONG_EDGE_KEY, body.image_long_edge),
+    ):
+        if value is not None:
+            db.merge(AppSetting(key=key, value=value, updated_by=user.id))
+    db.flush()
+    return _settings_out(db)
+
+
 class AnalyseIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -236,8 +274,12 @@ class AnalyseIn(BaseModel):
 
 
 @router.post("/analyse")
-def analyse(body: AnalyseIn, _: Editor, db: DbSession) -> dict[str, int]:
-    """Queues the readings again, also of what was read before."""
+def analyse(body: AnalyseIn, _: Editor, db: DbSession, request: Request) -> dict[str, int]:
+    """Queues the readings and the rotation checks again, also of what was read before.
+
+    Only readings are counted. Values a person confirmed do not change: what an analysis finds
+    comes as a suggestion.
+    """
     if sum([body.photo_ids is not None, body.album_id is not None, body.all]) != 1:
         raise refuse(422, "one_target_required")
     if body.photo_ids is not None:
@@ -252,6 +294,16 @@ def analyse(body: AnalyseIn, _: Editor, db: DbSession) -> dict[str, int]:
             ids.append(album.envelope_side_id)
     else:
         ids = _sides(db, PhotoSide.kind.in_(("front", "back", "envelope")))
+    model = _settings(request).orientation_model
+    for start in range(0, len(ids), schedule.CHUNK):
+        sides = db.scalars(
+            select(PhotoSide).where(
+                PhotoSide.id.in_(ids[start : start + schedule.CHUNK]),
+                PhotoSide.kind.in_(schedule.SIDE_KINDS),
+            )
+        )
+        for side in sides:
+            schedule.enqueue_orientation(db, side, model, again=True)
     return {"queued": schedule.enqueue_readings(db, ids, again=True)}
 
 

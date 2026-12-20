@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from umseitig.models import (
     Photo,
     PhotoSide,
     SourceFile,
+    Suggestion,
     Tag,
     User,
 )
@@ -33,7 +35,7 @@ from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 90  # the three duplicate pair routes are in test_duplicates.py
+ROUTE_COUNT = 99  # the three duplicate pair routes are in test_duplicates.py
 MODEL_URL = "http://models:8080/v1"
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
@@ -41,6 +43,7 @@ BATCH_ID = uuid.UUID(int=3)
 TARGET_ID = uuid.UUID(int=4)
 SPARE_TARGET_ID = uuid.UUID(int=5)
 RUN_ID = uuid.UUID(int=6)
+SUGGESTION_ID = uuid.UUID(int=7)
 START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
@@ -124,6 +127,14 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("POST", "/api/v1/ai/readers/reader_1/vision-check", None, "admin"),
     ("GET", "/api/v1/ai/status", None, "editor"),
     ("POST", "/api/v1/ai/analyse", {"all": True}, "editor"),
+    ("GET", "/api/v1/ai/settings", None, "admin"),
+    ("PUT", "/api/v1/ai/settings", {"auto_save_dates": False}, "admin"),
+    ("GET", "/api/v1/suggestions", None, "editor"),
+    ("POST", "/api/v1/suggestions/{suggestion}/accept", {"version": 1}, "editor"),
+    ("POST", "/api/v1/suggestions/{suggestion}/ignore", None, "editor"),
+    ("POST", "/api/v1/photos/{photo}/suggestions/accept-all", {"version": 1}, "editor"),
+    ("POST", "/api/v1/albums/{album}/period/apply", {}, "editor"),
+    ("POST", "/api/v1/ai/auto/undo", {"photo_ids": []}, "editor"),
 ]
 
 
@@ -186,7 +197,15 @@ def test_role_matrix(
     session = ImportSession(
         user_id=target.id, kind="folder", pairing_mode="two_page", expects_envelope=False
     )
-    album, tag = Album(name="Album"), Tag(name="Tag", name_key="tag")
+    album, tag = (
+        Album(
+            name="Album",
+            period_text="1974",
+            period_start=date(1974, 1, 1),
+            period_end=date(1974, 12, 31),
+        ),
+        Tag(name="Tag", name_key="tag"),
+    )
     db.add_all([session, album, tag])
     db.add(AiReader(slot="reader_1", url=MODEL_URL, model="m", enabled=False))
     photo = Photo(id=PHOTO_ID, visible=True, caption="b")
@@ -216,6 +235,17 @@ def test_role_matrix(
     )
     db.add(front)
     db.add(
+        Suggestion(
+            id=SUGGESTION_ID,
+            photo_id=photo.id,
+            field="names",
+            value="Opa",
+            value_key="opa",
+            origin="model",
+            reading_ids=[],
+        )
+    )
+    db.add(
         ChangeLog(
             id=CHANGE_ID,
             photo_id=photo.id,
@@ -244,6 +274,7 @@ def test_role_matrix(
             target=TARGET_ID,
             spare=SPARE_TARGET_ID,
             run=RUN_ID,
+            suggestion=SUGGESTION_ID,
         ),
         json=body,
         headers={"X-Umseitig": "1"},

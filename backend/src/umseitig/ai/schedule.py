@@ -161,12 +161,12 @@ def enqueue_all(db: Session) -> int:
 SIDE_KINDS = ("front", "back")
 
 
-def enqueue_orientation(db: Session, side: PhotoSide, model: Path) -> None:
+def enqueue_orientation(db: Session, side: PhotoSide, model: Path, *, again: bool = False) -> None:
     """Queues the rotation check of a side, once per edit version and model revision.
 
     Only front and back of a visible photo whose rotation nobody confirmed, and only when the
     model file exists and the version has no reading of this model yet. A version whose job failed
-    for good is not queued again: it would fail on every search.
+    for good is not queued again: it would fail on every search. `again` asks for it anyway.
     """
     if side.kind not in SIDE_KINDS or side.photo_id is None or not model.is_file():
         return
@@ -189,7 +189,7 @@ def enqueue_orientation(db: Session, side: PhotoSide, model: Path) -> None:
     )
     key = f"orientation:{side.id}:{side.edit_version}:{MODEL_REVISION}"
     failed = db.scalar(select(Job.id).where(Job.dedupe_key == key, Job.state == "failed").limit(1))
-    if done is None and failed is None:
+    if again or (done is None and failed is None):
         enqueue(
             db,
             "orientation.detect",
