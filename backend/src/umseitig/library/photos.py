@@ -47,6 +47,7 @@ from umseitig.models import (
     Photo,
     PhotoSide,
     PhotoTag,
+    Suggestion,
     User,
 )
 from umseitig.models import now as utcnow
@@ -201,6 +202,7 @@ def photo_page(
     undated: bool,
     crop_check: bool,
     rescan: bool,
+    open_suggestions: bool,
     cursor: str | None,
     limit: int,
     exported: bool | None = None,
@@ -233,6 +235,10 @@ def photo_page(
         query = query.where(sent if exported else ~sent)
     if rescan:  # a front that was never analysed has no quality and is not listed
         query = query.where(front.quality_total < RESCAN_BELOW)
+    if open_suggestions:
+        query = query.where(
+            exists().where(Suggestion.photo_id == Photo.id, Suggestion.state == "open")
+        )
     if cursor:
         query = query.where(_after(cursor))
     rows = db.execute(query).all()
@@ -311,7 +317,12 @@ def lock_photos(db: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, Photo]
 
 
 def write_field(
-    db: Session, photo: Photo, field: str, value: Any, user_id: uuid.UUID, batch: uuid.UUID | None
+    db: Session,
+    photo: Photo,
+    field: str,
+    value: Any,
+    user_id: uuid.UUID | None,
+    batch: uuid.UUID | None,
 ) -> bool:
     old = field_value(photo, field)
     apply_field_value(photo, field, value)
@@ -324,9 +335,8 @@ def write_field(
     return True
 
 
-def _date_value(db: Session, photo: Photo, text: str | None) -> dict[str, Any]:
-    if text is None:
-        return NO_DATE
+def context_album(db: Session, photo: Photo) -> Album | None:
+    """The album whose period a date is read in: the origin album, else the only one."""
     album_id = photo.origin_album_id
     if album_id is None:
         only = db.scalars(
@@ -334,7 +344,13 @@ def _date_value(db: Session, photo: Photo, text: str | None) -> dict[str, Any]:
         )
         found = list(only)
         album_id = found[0] if len(found) == 1 else None
-    album = db.get(Album, album_id) if album_id else None
+    return db.get(Album, album_id) if album_id else None
+
+
+def date_field(db: Session, photo: Photo, text: str | None) -> dict[str, Any]:
+    if text is None:
+        return NO_DATE
+    album = context_album(db, photo)
     parsed = parse_date(
         text, today=datetime.now(UTC).date(), period=album_period(album) if album else None
     )
@@ -359,7 +375,7 @@ def edit_photo(
         if field in edits:
             changed |= write_field(db, photo, field, edits[field], user.id, batch)
     if "date_text" in edits:  # after the albums: they are the date's context
-        value = _date_value(db, photo, edits["date_text"])
+        value = date_field(db, photo, edits["date_text"])
         changed |= write_field(db, photo, "date", value, user.id, batch)
     if "rotation_delta" in edits:
         front = side_of(photo, "front")

@@ -1,4 +1,3 @@
-import importlib.util
 import logging
 import sqlite3
 from collections.abc import Callable
@@ -10,30 +9,6 @@ from fastapi.testclient import TestClient
 from umseitig.config import Settings
 from umseitig.models import User
 from umseitig.places.lookup import Candidate, is_clear, lookup, normalise
-
-FIXTURES = Path(__file__).parent / "fixtures" / "geonames"
-SCRIPT = Path(__file__).parents[1] / "scripts" / "build_places.py"
-
-
-def _load_script() -> object:
-    spec = importlib.util.spec_from_file_location("build_places", SCRIPT)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.fixture
-def places_db(tmp_path: Path) -> Path:
-    out = tmp_path / "places.sqlite"
-    _load_script().build(  # type: ignore[attr-defined]
-        FIXTURES / "cities500.txt",
-        FIXTURES / "alternateNamesV2.txt",
-        out,
-        admin1_file=FIXTURES / "admin1CodesASCII.txt",
-        date="2026-12-01",
-    )
-    return out
 
 
 def names(db: Path, q: str, near_country: str | None = None) -> list[str]:

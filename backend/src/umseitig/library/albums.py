@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.ai.rows import delete_ai_rows
@@ -14,7 +14,16 @@ from umseitig.db import DbSession, lock_rows
 from umseitig.imports.schemas import AlbumName
 from umseitig.library.dates import parse_date, period_of
 from umseitig.library.history import join_album, leave_album, log_change
-from umseitig.models import Album, AlbumPhoto, ImportSession, Photo, PhotoSide, User
+from umseitig.models import (
+    Album,
+    AlbumPhoto,
+    ImportSession,
+    Photo,
+    PhotoSide,
+    Reading,
+    Suggestion,
+    User,
+)
 from umseitig.storage.cleanup import delete_unreferenced_files, delete_unused_source_files
 from umseitig.storage.previews import drop_queued_renders
 
@@ -68,6 +77,8 @@ class AlbumOut(BaseModel):
     cover: AlbumCover | None
     photo_count: int
     dated_count: int
+    # photos a model read (not only the rotation check) that have no open suggestion left
+    reviewed_count: int
 
 
 class AlbumDetail(AlbumOut):
@@ -154,6 +165,21 @@ def _summaries(db: Session, albums: list[Album]) -> dict[uuid.UUID, AlbumOut]:
             .group_by(AlbumPhoto.album_id)
         )
     }
+    read = exists().where(
+        Reading.side_id == PhotoSide.id,
+        PhotoSide.photo_id == Photo.id,
+        Reading.task != "orientation",
+    )
+    open_ = exists().where(Suggestion.photo_id == Photo.id, Suggestion.state == "open")
+    reviewed = {
+        album_id: n
+        for album_id, n in db.execute(
+            select(AlbumPhoto.album_id, func.count())
+            .join(Photo, Photo.id == AlbumPhoto.photo_id)
+            .where(AlbumPhoto.album_id.in_([a.id for a in albums]), *SHOWN, read, ~open_)
+            .group_by(AlbumPhoto.album_id)
+        )
+    }
     covers = _covers(db, albums)
     return {
         a.id: AlbumOut(
@@ -165,12 +191,13 @@ def _summaries(db: Session, albums: list[Album]) -> dict[uuid.UUID, AlbumOut]:
             cover=covers.get(a.id),
             photo_count=counts.get(a.id, (0, 0))[0],
             dated_count=counts.get(a.id, (0, 0))[1],
+            reviewed_count=reviewed.get(a.id, 0),
         )
         for a in albums
     }
 
 
-def _detail(db: Session, album: Album) -> AlbumDetail:
+def album_detail(db: Session, album: Album) -> AlbumDetail:
     summary = _summaries(db, [album])[album.id]
     return AlbumDetail(
         **summary.model_dump(),
@@ -185,7 +212,7 @@ def _detail(db: Session, album: Album) -> AlbumDetail:
     )
 
 
-def _lock_album(db: Session, album_id: uuid.UUID) -> Album:
+def lock_album(db: Session, album_id: uuid.UUID) -> Album:
     """A no-op UPDATE takes the write lock on both databases before anything is read.
 
     Lock order everywhere: the album first, then its photos in ascending id order. The album
@@ -214,12 +241,12 @@ def _apply(album: Album, body: AlbumFields) -> None:
         if field in AlbumFields.model_fields:
             setattr(album, field, getattr(body, field))
     if "period_text" in body.model_fields_set:
-        _set_period(album, body.period_text)
+        set_period(album, body.period_text)
     if (album.latitude is None) != (album.longitude is None):
         raise HTTPException(status_code=422, detail="invalid_place")
 
 
-def _set_period(album: Album, text: str | None) -> None:
+def set_period(album: Album, text: str | None) -> None:
     text = (text or "").strip()
     if not text:
         album.period_text = album.period_start = album.period_end = None
@@ -248,7 +275,7 @@ def create_album(body: AlbumIn, _: Editor, db: DbSession) -> AlbumDetail:
     _apply(album, body)
     db.add(album)
     db.flush()
-    return _detail(db, album)
+    return album_detail(db, album)
 
 
 @router.get("/{album_id}")
@@ -256,18 +283,18 @@ def get_album(album_id: uuid.UUID, _: Viewer, db: DbSession) -> AlbumDetail:
     album = db.get(Album, album_id)
     if album is None:
         raise HTTPException(status_code=404, detail="not_found")
-    return _detail(db, album)
+    return album_detail(db, album)
 
 
 @router.patch("/{album_id}", response_model=AlbumDetail, responses={409: {"model": AlbumConflict}})
 def patch_album(
     album_id: uuid.UUID, body: AlbumPatch, _: Editor, db: DbSession
 ) -> AlbumDetail | JSONResponse:
-    album = _lock_album(db, album_id)
+    album = lock_album(db, album_id)
     if album.version != body.version:
         content = {
             "detail": "version_conflict",
-            "current": _detail(db, album).model_dump(mode="json"),
+            "current": album_detail(db, album).model_dump(mode="json"),
         }
         return JSONResponse(status_code=409, content=content)
     if "name" in body.model_fields_set and body.name is None:
@@ -281,7 +308,7 @@ def patch_album(
         album.cover_side_id = body.cover_side_id
     album.version += 1
     db.flush()
-    return _detail(db, album)
+    return album_detail(db, album)
 
 
 def _may_cover(db: Session, album: Album, side_id: uuid.UUID) -> bool:
@@ -339,7 +366,7 @@ def _record(
 
 @router.delete("/{album_id}", status_code=204)
 def delete_album(album_id: uuid.UUID, user: Editor, db: DbSession, request: Request) -> None:
-    album = _lock_album(db, album_id)
+    album = lock_album(db, album_id)
     members = db.scalars(select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album.id))
     photos = lock_rows(db, Photo, members)
     _record(db, user, photos, _memberships(db, photos), album.id, adding=False)
@@ -368,7 +395,7 @@ def delete_album(album_id: uuid.UUID, user: Editor, db: DbSession, request: Requ
 
 @router.post("/{album_id}/photos")
 def add_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSession) -> ChangedOut:
-    album = _lock_album(db, album_id)
+    album = lock_album(db, album_id)
     photos = _lock_shown(db, body.photo_ids)
     before = _memberships(db, photos)
     added = [p for p in photos if str(album.id) not in before[p.id]]
@@ -379,7 +406,7 @@ def add_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSession)
 
 @router.delete("/{album_id}/photos")
 def remove_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSession) -> ChangedOut:
-    album = _lock_album(db, album_id)
+    album = lock_album(db, album_id)
     photos = _lock_shown(db, body.photo_ids)
     before = _memberships(db, photos)
     removed = [p for p in photos if str(album.id) in before[p.id]]

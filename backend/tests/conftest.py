@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import signal
 import threading
@@ -175,3 +176,28 @@ def oidc_client(
     app.state.oidc = OidcClient(oidc_settings, transport=provider.transport)
     yield TestClient(app, base_url="https://testserver", headers={"X-Umseitig": "1"})
     app.state.engine.dispose()
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "geonames"
+SCRIPT = Path(__file__).parents[1] / "scripts" / "build_places.py"
+
+
+def _load_script() -> object:
+    spec = importlib.util.spec_from_file_location("build_places", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def places_db(tmp_path: Path) -> Path:
+    out = tmp_path / "places.sqlite"
+    _load_script().build(  # type: ignore[attr-defined]
+        FIXTURES / "cities500.txt",
+        FIXTURES / "alternateNamesV2.txt",
+        out,
+        admin1_file=FIXTURES / "admin1CodesASCII.txt",
+        date="2026-12-01",
+    )
+    return out

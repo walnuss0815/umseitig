@@ -1,0 +1,833 @@
+import json
+from datetime import date
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tests.modelhelpers import MODEL, FakeModel, add_reader, add_side
+from tests.suggesthelpers import (
+    add_reading,
+    back_result,
+    by_field,
+    day,
+    envelope_result,
+    front_result,
+    make_album,
+    make_photo,
+    origin_of,
+    run,
+    run_album,
+    set_year,
+    suggestions,
+)
+from umseitig.ai import client, read, suggest
+from umseitig.ai.origin import clear_origin, set_origin
+from umseitig.config import Settings
+from umseitig.jobs import queue, registry, worker
+from umseitig.models import Album, AppSetting, ChangeLog, Job, Photo, PhotoSide
+from umseitig.storage import previews
+
+
+def date_value(value: str, precision: str = "day", *, text: str, approximate: bool = False) -> Any:
+    return {"value": value, "precision": precision, "approximate": approximate, "text": text}
+
+
+# --- what a reading becomes ------------------------------------------------------------------
+
+
+def test_back_reading_becomes_date_text_and_names(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    reading = add_reading(db, s.back, back_result(names=("Opa", "Oma Erna")))
+    run(db, s.photo)
+    found = by_field(db, s.photo)
+    assert sorted(found) == ["back_text", "date", "names"]
+    assert found["back_text"].value == "Opa im Garten\n14.6.74"
+    assert found["names"].value == "Opa, Oma Erna"
+    date_suggestion = found["date"]
+    assert date_suggestion.value | {"agreement": None} == date_value(
+        "1974-06-14T12:00:00", text="14.6.74"
+    ) | {"agreement": None}
+    assert date_suggestion.value_key == "1974-06-14T12:00:00|day|False"
+    for suggestion in found.values():
+        assert suggestion.origin == "model"
+        assert suggestion.state == "open"
+        assert suggestion.reading_ids == [str(reading.id)]
+        assert suggestion.side_id == s.back.id
+        assert suggestion.photo_id == s.photo.id
+        assert suggestion.album_id is None
+    # nothing is saved without review
+    assert (s.photo.date_value, s.photo.back_text, s.photo.back_names) == (None, None, None)
+
+
+def test_running_twice_changes_nothing(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    first = {x.id for x in suggestions(db, s.photo, state=None)}
+    run(db, s.photo)
+    assert {x.id for x in suggestions(db, s.photo, state=None)} == first
+
+
+@pytest.mark.parametrize("text", ["31.2.74", "13.5.", "1.1.2999", "irgendwann"])
+def test_a_date_text_that_is_not_a_date_is_not_suggested(
+    db: Session, settings: Settings, text: str
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(text=f"Urlaub {text}", date=text))
+    run(db, s.photo)
+    found = by_field(db, s.photo)
+    assert "date" not in found
+    assert found["back_text"].value == f"Urlaub {text}"
+
+
+def test_the_album_period_decides_the_century(db: Session, settings: Settings) -> None:
+    album = make_album(db, date(2005, 1, 1), date(2005, 12, 31))
+    s = make_photo(db, settings, album=album)
+    add_reading(db, s.back, back_result(date="14.6.05"))
+    run(db, s.photo)
+    assert by_field(db, s.photo)["date"].value["value"] == "2005-06-14T12:00:00"
+
+
+def test_the_only_album_is_the_context_without_an_origin_album(
+    db: Session, settings: Settings
+) -> None:
+    album = make_album(db, date(2005, 1, 1), date(2005, 12, 31))
+    s = make_photo(db, settings, album=album)
+    s.photo.origin_album_id = None
+    db.commit()
+    add_reading(db, s.back, back_result(date="14.6.05"))
+    run(db, s.photo)
+    assert by_field(db, s.photo)["date"].value["value"] == "2005-06-14T12:00:00"
+
+
+def test_a_front_gives_a_caption_and_a_date_stamp(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    reading = add_reading(db, s.front, front_result("Zwei Kinder am See", "JUN 74"))
+    run(db, s.photo)
+    found = by_field(db, s.photo)
+    assert found["caption"].value == "Zwei Kinder am See"
+    assert found["date"].value["value"] == "1974-06-01T12:00:00"
+    assert found["date"].value["precision"] == "month"
+    assert found["date"].side_id == s.front.id
+    assert found["date"].reading_ids == [str(reading.id)]
+
+
+def test_a_written_date_beats_a_date_stamp(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.front, front_result(stamp="JUN 74"))
+    add_reading(db, s.back, back_result(date="14.6.75"))
+    run(db, s.photo)
+    (date_suggestion,) = suggestions(db, s.photo, "date")
+    assert date_suggestion.value["value"] == "1975-06-14T12:00:00"
+    assert date_suggestion.side_id == s.back.id
+
+
+def test_a_blank_answer_suggests_nothing(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(text="  ", date=" ", names=()))
+    add_reading(db, s.front, front_result("", None))
+    run(db, s.photo)
+    assert suggestions(db, s.photo, state=None) == []
+
+
+# --- places ----------------------------------------------------------------------------------
+
+
+def test_a_clear_place_comes_with_coordinates(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(places=("Breslau",)))
+    run(db, s.photo, places_db)
+    value = by_field(db, s.photo)["place"].value
+    assert (value["name"], value["latitude"], value["longitude"]) == ("Wrocław", 51.1, 17.03333)
+    assert value["text"] == "Breslau"
+    assert isinstance(value["place_id"], int)
+    assert "candidates" not in value
+
+
+def test_an_unclear_place_offers_candidates(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(places=("Neustadt",)))
+    run(db, s.photo, places_db)
+    suggestion = by_field(db, s.photo)["place"]
+    value = suggestion.value
+    assert (value["name"], value["latitude"], value["longitude"]) == ("Neustadt", None, None)
+    assert len(value["candidates"]) == 4
+    assert {"place_id", "name", "country", "admin1", "latitude", "longitude"} <= set(
+        value["candidates"][0]
+    )
+    assert suggestion.value_key == "name:neustadt"
+
+
+def test_an_unknown_place_is_a_name_only(db: Session, settings: Settings, places_db: Path) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(places=("Hinterposemuckel",)))
+    run(db, s.photo, places_db)
+    value = by_field(db, s.photo)["place"].value
+    assert (value["name"], value["latitude"], value["longitude"]) == (
+        "Hinterposemuckel",
+        None,
+        None,
+    )
+    assert "candidates" not in value
+
+
+def test_without_a_place_database_the_place_is_a_name(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(places=("Breslau",)))
+    run(db, s.photo)
+    value = by_field(db, s.photo)["place"].value
+    assert (value["name"], value["latitude"]) == ("Breslau", None)
+
+
+# --- value rules -----------------------------------------------------------------------------
+
+
+def test_a_new_value_replaces_the_open_suggestion(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    (old,) = suggestions(db, s.photo, "names")
+    add_reading(db, s.back, back_result(names=("Opa", "Oma")))
+    run(db, s.photo)
+    (new,) = suggestions(db, s.photo, "names")
+    assert new.id != old.id
+    assert new.value == "Opa, Oma"
+    db.refresh(old)
+    assert old.state == "replaced"
+
+
+def test_the_same_value_keeps_the_open_suggestion_and_adds_the_reading(
+    db: Session, settings: Settings
+) -> None:
+    s = make_photo(db, settings)
+    first = add_reading(db, s.back, back_result())
+    run(db, s.photo)
+    (old,) = suggestions(db, s.photo, "back_text")
+    second = add_reading(db, s.back, back_result(), slot="reader_2")
+    run(db, s.photo)
+    (same,) = suggestions(db, s.photo, "back_text")
+    assert same.id == old.id
+    assert same.reading_ids == [str(first.id), str(second.id)]
+
+
+def test_an_ignored_value_does_not_come_back(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    (names,) = suggestions(db, s.photo, "names")
+    names.state = "ignored"
+    db.commit()
+    add_reading(db, s.back, back_result(names=("  OPA ",)))  # the same value after folding
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "names") == []
+    add_reading(db, s.back, back_result(names=("Opa", "Oma")))
+    run(db, s.photo)
+    (other,) = suggestions(db, s.photo, "names")
+    assert other.value == "Opa, Oma"
+
+
+@pytest.mark.parametrize("state", ["accepted", "edited", "undone", "auto_saved"])
+def test_a_decided_value_does_not_come_back(db: Session, settings: Settings, state: str) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    (names,) = suggestions(db, s.photo, "names")
+    names.state = state
+    db.commit()
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "names") == []
+
+
+@pytest.mark.parametrize("origin", ["manual", "accepted", "merged"])
+def test_a_confirmed_value_is_never_suggested_over(
+    db: Session, settings: Settings, origin: str
+) -> None:
+    s = make_photo(db, settings, caption="Mein Titel", back_text="meins", back_names="Ich")
+    set_year(s.photo)
+    s.photo.place_name = "Zuhause"
+    db.commit()
+    for field in ("caption", "back_text", "back_names", "date", "place"):
+        set_origin(db, s.photo.id, field, origin, None)
+    db.commit()
+    add_reading(db, s.front, front_result("Etwas anderes", "JUN 74"))
+    add_reading(db, s.back, back_result(names=("Opa",), places=("Breslau",)))
+    run(db, s.photo)
+    assert suggestions(db, s.photo, state=None) == []
+    db.refresh(s.photo)
+    assert (s.photo.caption, s.photo.back_text, s.photo.back_names) == (
+        "Mein Titel",
+        "meins",
+        "Ich",
+    )
+    assert (s.photo.date_text, s.photo.place_name) == ("1970", "Zuhause")
+
+
+def test_an_open_suggestion_is_retired_when_the_field_becomes_confirmed(
+    db: Session, settings: Settings
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    (names,) = suggestions(db, s.photo, "names")
+    s.photo.back_names = "Opa Hans"
+    set_origin(db, s.photo.id, "back_names", "manual", None)
+    db.commit()
+    run(db, s.photo)
+    db.refresh(names)
+    assert names.state == "replaced"
+
+
+def test_a_value_without_an_origin_is_not_overwritten(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings, caption="von früher")
+    add_reading(db, s.front, front_result("Neu"))
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "caption") == []
+
+
+def test_an_auto_value_may_be_suggested_over_but_not_with_itself(
+    db: Session, settings: Settings
+) -> None:
+    s = make_photo(db, settings, caption="Zwei Kinder")
+    set_origin(db, s.photo.id, "caption", "auto", None)
+    db.commit()
+    add_reading(db, s.front, front_result("Zwei Kinder"))
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "caption") == []  # equal to the current value
+    add_reading(db, s.front, front_result("Zwei Kinder am See"))
+    run(db, s.photo)
+    (caption,) = suggestions(db, s.photo, "caption")
+    assert caption.value == "Zwei Kinder am See"
+
+
+def test_a_value_equal_to_the_current_one_is_not_suggested(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    (names,) = suggestions(db, s.photo, "names")
+    s.photo.back_names = "opa"
+    set_origin(db, s.photo.id, "back_names", "auto", None)
+    db.commit()
+    run(db, s.photo)
+    db.refresh(names)
+    assert names.state == "replaced"
+    assert suggestions(db, s.photo, "names") == []
+
+
+# --- which readings count --------------------------------------------------------------------
+
+
+def test_the_latest_good_reading_of_a_reader_counts(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    add_reading(db, s.back, None, error="timeout")
+    add_reading(db, s.back, None, error="schema_mismatch")
+    run(db, s.photo)
+    assert by_field(db, s.photo)["names"].value == "Opa"
+
+
+def test_a_reading_of_an_older_edit_version_is_ignored(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    s.back.edit_version += 1
+    db.commit()
+    run(db, s.photo)
+    assert suggestions(db, s.photo, state=None) == []
+
+
+def test_a_reading_made_for_another_kind_is_ignored_after_a_swap(
+    db: Session, settings: Settings
+) -> None:
+    s = make_photo(db, settings)
+    # what is now the front was read as a back, and the back as a front
+    add_reading(db, s.front, back_result(names=("Opa",)), task="back")
+    add_reading(db, s.back, front_result("Zwei Kinder", "JUN 74"), task="front")
+    run(db, s.photo)
+    assert suggestions(db, s.photo, state=None) == []
+    add_reading(db, s.front, front_result("Zwei Kinder"))
+    run(db, s.photo)
+    assert sorted(by_field(db, s.photo)) == ["caption"]
+
+
+def test_an_old_suggestion_goes_after_a_swap(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    (names,) = suggestions(db, s.photo, "names")
+    # like `check.swap`: a photo never holds two sides of one kind, not even for a moment
+    s.back.photo_id = None
+    db.flush()
+    s.front.kind = "back"
+    db.flush()
+    s.back.kind, s.back.photo_id = "front", s.photo.id
+    db.commit()
+    run(db, s.photo)
+    db.refresh(names)
+    assert names.state == "replaced"
+    assert suggestions(db, s.photo) == []
+
+
+def test_a_hidden_or_trashed_photo_gets_nothing(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    s.photo.visible = False
+    db.commit()
+    run(db, s.photo)
+    assert suggestions(db, s.photo, state=None) == []
+
+
+# --- two readers -----------------------------------------------------------------------------
+
+
+def test_two_readers_that_agree_are_recorded(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    first = add_reading(db, s.back, back_result())
+    second = add_reading(db, s.back, back_result(date="14.06.1974"), slot="reader_2")
+    run(db, s.photo)
+    (found,) = suggestions(db, s.photo, "date")
+    assert found.reading_ids == [str(first.id), str(second.id)]
+    assert found.value["agreement"] is True
+    assert found.value["value"] == "1974-06-14T12:00:00"
+
+
+def test_two_readers_that_differ_are_recorded(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    first = add_reading(db, s.back, back_result(date="14.6.74"))
+    second = add_reading(db, s.back, back_result(date="14.6.75"), slot="reader_2")
+    run(db, s.photo)
+    (found,) = suggestions(db, s.photo, "date")
+    assert found.value["agreement"] is False
+    assert found.value["value"] == "1974-06-14T12:00:00"  # the first reader's
+    assert found.reading_ids == [str(first.id), str(second.id)]
+
+
+def test_one_reader_is_no_agreement(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result())
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "date")[0].value["agreement"] is False
+
+
+# --- the envelope ----------------------------------------------------------------------------
+
+
+def envelope(db: Session, settings: Settings, album: Album) -> PhotoSide:
+    side = add_side(db, settings, "envelope", None)
+    album.envelope_side_id = side.id
+    db.commit()
+    return side
+
+
+def test_an_envelope_gives_album_suggestions(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    album = make_album(db)
+    side = envelope(db, settings, album)
+    reading = add_reading(db, side, envelope_result("Sommer 1974", ("Breslau",), "Bilder von Opa"))
+    run_album(db, album, places_db)
+    found = by_field(db, album)
+    assert sorted(found) == ["notes", "period", "place"]
+    assert found["period"].value["text"] == "Sommer 1974"
+    assert (found["period"].value["start"], found["period"].value["end"]) == (
+        "1974-06-01",
+        "1974-08-31",
+    )
+    assert found["place"].value["name"] == "Wrocław"
+    assert found["notes"].value == "Bilder von Opa"
+    for suggestion in found.values():
+        assert suggestion.photo_id is None
+        assert suggestion.album_id == album.id
+        assert suggestion.side_id == side.id
+        assert suggestion.reading_ids == [str(reading.id)]
+        assert suggestion.origin == "model"
+    run_album(db, album, places_db)
+    assert len(suggestions(db, album, state=None)) == 3
+
+
+def test_an_envelope_never_changes_what_the_album_has(db: Session, settings: Settings) -> None:
+    album = make_album(
+        db,
+        date(1980, 1, 1),
+        date(1980, 12, 31),
+        period_text="1980",
+        place_name="Zuhause",
+        notes="x",
+    )
+    side = envelope(db, settings, album)
+    add_reading(db, side, envelope_result("Sommer 1974", ("Breslau",), "Bilder"))
+    run_album(db, album)
+    assert suggestions(db, album, state=None) == []
+
+
+def test_a_bad_period_text_is_not_suggested(db: Session, settings: Settings) -> None:
+    album = make_album(db)
+    side = envelope(db, settings, album)
+    add_reading(db, side, envelope_result("31.2.74", (), None))
+    run_album(db, album)
+    assert suggestions(db, album, state=None) == []
+
+
+# --- auto-save -------------------------------------------------------------------------------
+
+
+def auto_on(db: Session) -> None:
+    db.merge(AppSetting(key="ai.auto_save_dates", value=True))
+    db.commit()
+
+
+def two_readers(
+    db: Session,
+    s: Any,
+    first: dict[str, Any] | None = None,
+    second: dict[str, Any] | None = None,
+    **fields: Any,
+) -> None:
+    add_reading(db, s.back, first or back_result(), **fields)
+    add_reading(db, s.back, second or back_result(), slot="reader_2", **fields)
+
+
+def saved(db: Session, photo: Photo) -> bool:
+    db.refresh(photo)
+    return photo.date_value is not None
+
+
+def test_a_date_two_readers_agree_on_is_saved_as_auto(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(db, s)
+    version = s.photo.version
+    run(db, s.photo)
+    db.refresh(s.photo)
+    assert s.photo.date_value == day("1974-06-14")
+    assert (s.photo.date_precision, s.photo.date_approximate, s.photo.date_text) == (
+        "day",
+        False,
+        "14.6.74",
+    )
+    assert s.photo.version == version + 1
+    origin = origin_of(db, s.photo, "date")
+    assert origin is not None and origin.origin == "auto" and origin.set_by is None
+    (done,) = suggestions(db, s.photo, "date", state="auto_saved")
+    assert origin.suggestion_id == done.id
+    assert done.decided_by is None and done.decided_at is not None
+    (change,) = db.scalars(
+        select(ChangeLog).where(ChangeLog.photo_id == s.photo.id, ChangeLog.field == "date")
+    )
+    assert change.changed_by is None
+    assert change.old_value is not None and change.new_value is not None
+    assert change.old_value["value"] is None
+    assert change.new_value["value"] == "1974-06-14T12:00:00"
+    assert suggestions(db, s.photo, "date") == []
+    # the other fields still wait for a person
+    assert suggestions(db, s.photo, "back_text")
+
+
+def test_auto_save_is_off_by_default(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    two_readers(db, s)
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert len(suggestions(db, s.photo, "date")) == 1
+
+
+def test_auto_needs_a_second_reader(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result())
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert len(suggestions(db, s.photo, "date")) == 1
+
+
+def test_auto_needs_the_same_date_from_both(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(db, s, back_result(date="14.6.74"), back_result(date="14.6.75"))
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert len(suggestions(db, s.photo, "date")) == 1
+
+
+def test_auto_needs_two_different_models(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(db, s, model=MODEL)
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+
+
+def test_the_same_calculated_date_from_different_texts_counts(
+    db: Session, settings: Settings
+) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(
+        db,
+        s,
+        back_result("am 14.6.74", "14.6.74"),
+        back_result("14. Juni 1974 war es", "14. Juni 1974"),
+    )
+    run(db, s.photo)
+    assert saved(db, s.photo)
+
+
+def test_auto_blocks_a_date_that_needed_the_album_period_to_pick_the_century(
+    db: Session, settings: Settings
+) -> None:
+    auto_on(db)
+    album = make_album(db, date(2005, 1, 1), date(2005, 12, 31))
+    s = make_photo(db, settings, album=album)
+    two_readers(db, s, back_result(date="14.6.05"), back_result(date="14.6.05"))
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    (found,) = suggestions(db, s.photo, "date")  # still suggested, a person decides
+    assert found.value["value"] == "2005-06-14T12:00:00"
+
+
+def test_auto_accepts_a_four_digit_year_inside_the_album_period(
+    db: Session, settings: Settings
+) -> None:
+    auto_on(db)
+    album = make_album(db, date(2005, 1, 1), date(2005, 12, 31))
+    s = make_photo(db, settings, album=album)
+    two_readers(db, s, back_result(date="14.6.2005"), back_result(date="14.6.2005"))
+    run(db, s.photo)
+    assert saved(db, s.photo)
+
+
+@pytest.mark.parametrize("text", ["13.5.", "31.2.74", "irgendwann"])
+def test_auto_blocks_a_text_the_rules_reject(db: Session, settings: Settings, text: str) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(db, s, back_result(f"am {text}", text), back_result(f"am {text}", text))
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert suggestions(db, s.photo, "date") == []
+
+
+def test_auto_blocks_a_date_outside_the_album_period(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    album = make_album(db, date(1980, 1, 1), date(1985, 12, 31))
+    s = make_photo(db, settings, album=album)
+    two_readers(db, s)
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert len(suggestions(db, s.photo, "date")) == 1
+
+
+def test_auto_blocks_a_year_that_reaches_outside_the_album_period(
+    db: Session, settings: Settings
+) -> None:
+    auto_on(db)
+    album = make_album(db, date(1974, 6, 1), date(1974, 8, 31))
+    s = make_photo(db, settings, album=album)
+    two_readers(db, s, back_result(date="1974"), back_result(date="1974"))
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+
+
+def test_auto_accepts_a_date_inside_the_album_period(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    album = make_album(db, date(1974, 1, 1), date(1974, 12, 31))
+    s = make_photo(db, settings, album=album)
+    two_readers(db, s)
+    run(db, s.photo)
+    assert saved(db, s.photo)
+
+
+def test_auto_never_replaces_a_date_a_person_set(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    set_year(s.photo)
+    set_origin(db, s.photo.id, "date", "manual", None)
+    db.commit()
+    two_readers(db, s)
+    run(db, s.photo)
+    db.refresh(s.photo)
+    assert s.photo.date_text == "1970"
+    assert suggestions(db, s.photo, "date", state=None) == []
+
+
+@pytest.mark.parametrize("origin", ["accepted", "merged"])
+def test_auto_never_replaces_a_confirmed_date(db: Session, settings: Settings, origin: str) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    set_year(s.photo)
+    set_origin(db, s.photo.id, "date", origin, None)
+    db.commit()
+    two_readers(db, s)
+    run(db, s.photo)
+    db.refresh(s.photo)
+    assert s.photo.date_text == "1970"
+
+
+def test_auto_does_not_overwrite_a_date_with_no_origin(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    set_year(s.photo)
+    db.commit()
+    two_readers(db, s)
+    run(db, s.photo)
+    db.refresh(s.photo)
+    assert s.photo.date_text == "1970"
+
+
+def test_auto_does_not_overwrite_an_earlier_auto_date_but_suggests(
+    db: Session, settings: Settings
+) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(db, s)
+    run(db, s.photo)
+    two_readers(db, s, back_result(date="14.6.75"), back_result(date="14.6.75"))
+    run(db, s.photo)
+    db.refresh(s.photo)
+    assert s.photo.date_value == day("1974-06-14")
+    (found,) = suggestions(db, s.photo, "date")
+    assert found.value["value"] == "1975-06-14T12:00:00"
+
+
+def test_auto_needs_each_date_text_in_its_own_back_text(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(db, s, back_result(), back_result(text="Opa im Garten", date="14.6.74"))
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert len(suggestions(db, s.photo, "date")) == 1
+
+
+def test_the_verbatim_check_ignores_whitespace(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    one = back_result("am 14.  Juni\n  74  Opa", "14. Juni 74")
+    two = back_result("14.6.74 Opa", "14.6.74")
+    two_readers(db, s, one, two)
+    run(db, s.photo)
+    assert saved(db, s.photo)
+
+
+def test_the_second_reading_completes_the_auto_save(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result())
+    run(db, s.photo)
+    (waiting,) = suggestions(db, s.photo, "date")
+    add_reading(db, s.back, back_result(), slot="reader_2")
+    run(db, s.photo)
+    assert saved(db, s.photo)
+    db.refresh(waiting)
+    assert waiting.state == "auto_saved"
+    assert len(waiting.reading_ids) == 2
+
+
+def test_auto_does_not_return_after_the_date_was_cleared(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(db, s)
+    run(db, s.photo)
+    s.photo.date_value = s.photo.date_precision = s.photo.date_text = None
+    clear_origin(db, s.photo.id, "date")
+    db.commit()
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert suggestions(db, s.photo, "date") == []
+
+
+def test_a_front_date_stamp_is_never_saved_unreviewed(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    add_reading(db, s.front, front_result(stamp="JUN 74"))
+    add_reading(db, s.front, front_result(stamp="JUN 74"), slot="reader_2")
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+
+
+# --- the jobs --------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> FakeModel:
+    fake = FakeModel()
+    monkeypatch.setattr(client, "TRANSPORT", fake.transport)
+    monkeypatch.setattr(read, "get_settings", lambda: settings)
+    monkeypatch.setattr(previews, "get_settings", lambda: settings)
+    monkeypatch.setattr(suggest, "get_settings", lambda: settings)
+    return fake
+
+
+def read_payload(side: PhotoSide) -> dict[str, Any]:
+    return {"side_id": str(side.id), "edit_version": side.edit_version, "reader": "reader_1"}
+
+
+def jobs(db: Session, kind: str) -> list[Job]:
+    db.expire_all()
+    return list(db.scalars(select(Job).where(Job.type == kind)))
+
+
+def test_a_stored_reading_queues_the_suggestions(
+    db: Session, settings: Settings, fake: FakeModel
+) -> None:
+    s = make_photo(db, settings)
+    add_reader(db)
+    registry.get("ai.read_back")(read_payload(s.back))
+    (job,) = jobs(db, "suggest.photo")
+    assert job.payload == {"photo_id": str(s.photo.id)}
+    assert job.priority == 40  # AI priority
+    registry.get("suggest.photo")(job.payload)
+    assert sorted(by_field(db, s.photo)) == ["back_text", "date", "names"]
+
+
+def test_a_reading_that_failed_queues_nothing(
+    db: Session, settings: Settings, fake: FakeModel
+) -> None:
+    s = make_photo(db, settings)
+    add_reader(db)
+    fake.answers = ["not json", "still not json"]
+    registry.get("ai.read_back")(read_payload(s.back))
+    assert jobs(db, "suggest.photo") == []
+
+
+def test_each_reading_queues_its_own_job(db: Session, settings: Settings, fake: FakeModel) -> None:
+    s = make_photo(db, settings)
+    add_reader(db)
+    fake.answers = [json.dumps(back_result()), json.dumps(back_result())]
+    registry.get("ai.read_back")(read_payload(s.back))
+    registry.get("ai.read_back")(read_payload(s.back) | {"again": True})
+    assert len(jobs(db, "suggest.photo")) == 2
+
+
+def test_an_envelope_reading_queues_the_album(
+    db: Session, settings: Settings, fake: FakeModel
+) -> None:
+    album = make_album(db)
+    side = envelope(db, settings, album)
+    add_reader(db)
+    fake.answers = [json.dumps(envelope_result())]
+    registry.get("ai.read_envelope")(read_payload(side))
+    (job,) = jobs(db, "suggest.album")
+    assert job.payload == {"album_id": str(album.id)}
+    registry.get("suggest.album")(job.payload)
+    assert "period" in by_field(db, album)
+
+
+def test_the_jobs_ignore_a_photo_or_album_that_is_gone(
+    db: Session, settings: Settings, fake: FakeModel
+) -> None:
+    registry.get("suggest.photo")({"photo_id": str(uuid4())})
+    registry.get("suggest.album")({"album_id": str(uuid4())})
+
+
+def test_the_job_is_registered_in_the_main_worker() -> None:
+    assert worker._suggest is suggest  # type: ignore[attr-defined]
+    assert registry.get("suggest.photo") is not registry.get("suggest.album")
+
+
+def test_the_job_type_runs_on_the_main_loop() -> None:
+    assert not "suggest.photo".startswith(tuple(p.rstrip("*") for p in queue.AI_TYPES))

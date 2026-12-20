@@ -23,6 +23,7 @@ from umseitig.ai import client, prompts, readers
 from umseitig.ai.readers_config import api_key
 from umseitig.ai.schedule import done, language_name, readable
 from umseitig.ai.settings import image_long_edge
+from umseitig.ai.suggest import queue_suggestions
 from umseitig.config import get_settings
 from umseitig.db import make_engine
 from umseitig.jobs.queue import READER_KEY, RetryLater
@@ -170,22 +171,23 @@ def _read(task: prompts.Task, payload: dict[str, Any]) -> None:
             raise _hold_back(engine, slot, error) from error
         version = client.version_of(next((m for m in offered if m["id"] == reader.model), None))
         with Session(engine) as db, db.begin():
-            db.add(
-                Reading(
-                    side_id=UUID(payload["side_id"]),
-                    task=task.name,
-                    reader_slot=slot,
-                    model=reader.model,
-                    model_version=version,
-                    prompt_version=task.version(plan.language),
-                    edit_version=plan.edit_version,
-                    input_edge=plan.long_edge,
-                    raw_response=answer.raw,
-                    result=answer.result,
-                    error=answer.error,
-                    duration_ms=answer.duration_ms,
-                )
+            reading = Reading(
+                side_id=UUID(payload["side_id"]),
+                task=task.name,
+                reader_slot=slot,
+                model=reader.model,
+                model_version=version,
+                prompt_version=task.version(plan.language),
+                edit_version=plan.edit_version,
+                input_edge=plan.long_edge,
+                raw_response=answer.raw,
+                result=answer.result,
+                error=answer.error,
+                duration_ms=answer.duration_ms,
             )
+            db.add(reading)
+            db.flush()
+            queue_suggestions(db, reading)
             readers.mark_reachable(db, slot, datetime.now(UTC))
     finally:
         engine.dispose()
