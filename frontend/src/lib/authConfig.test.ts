@@ -7,9 +7,16 @@ test('the sign-in link returns to a same-origin path', () => {
 	);
 });
 
-test.each([null, '', 'https://evil.test/', '//evil.test/', 'albums'])(
-	'the sign-in link ignores %j',
-	(next) => {
-		expect(oidcStartUrl(next)).toBe('/api/v1/auth/oidc/start?return_to=%2F');
-	}
-);
+test.each([
+	null,
+	'',
+	'https://evil.test/',
+	'//evil.test/',
+	'albums',
+	'/\\evil.test',
+	'/a\\b',
+	'/a\nb',
+	'/a\u007fb'
+])('the sign-in link ignores %j', (next) => {
+	expect(oidcStartUrl(next)).toBe('/api/v1/auth/oidc/start?return_to=%2F');
+});

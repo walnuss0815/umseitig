@@ -6,8 +6,12 @@ export async function loadAuthConfig(): Promise<AuthConfig> {
 	return data ?? { oidc_enabled: false, button_label: '', local_login: true };
 }
 
-// The backend accepts only same-origin paths too; anything else goes back to the start page.
+// The backend accepts only such paths too (no `//`, `\`, control characters); anything else goes
+// back to the start page.
+// eslint-disable-next-line no-control-regex
+const UNSAFE = /[\\\x00-\x1f\x7f]/;
+
 export function oidcStartUrl(next: string | null): string {
-	const target = next?.startsWith('/') && !next.startsWith('//') ? next : '/';
+	const target = next?.startsWith('/') && !next.startsWith('//') && !UNSAFE.test(next) ? next : '/';
 	return `/api/v1/auth/oidc/start?return_to=${encodeURIComponent(target)}`;
 }
