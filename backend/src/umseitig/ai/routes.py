@@ -133,6 +133,7 @@ def save_reader(slot: Slot, body: ReaderIn, _: Admin, db: DbSession, request: Re
     if enabled and vision_ok_at is None:
         raise refuse(409, "vision_check_required")
     stored = db.scalar(select(AiReader).where(AiReader.slot == slot))
+    reads_again = enabled and (stored is None or not stored.enabled or stored.model != model)
     if stored is None:
         stored = AiReader(slot=slot, failures=0)
         db.add(stored)
@@ -142,6 +143,8 @@ def save_reader(slot: Slot, body: ReaderIn, _: Admin, db: DbSession, request: Re
     stored.vision_ok_at = vision_ok_at
     stored.from_config = False
     db.flush()
+    if reads_again:
+        schedule.enqueue_all(db)
     return _out(slot, stored, settings, ask=False).model_copy(
         update={"models": ids, "cloud_models": readers_config.cloud_models(offered)}
     )

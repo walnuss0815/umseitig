@@ -488,3 +488,80 @@ def test_ai_worker_stores_the_reader_from_the_configuration(
         "a",
         True,
     )
+
+
+def test_the_model_is_part_of_the_job_and_the_reading(
+    db: Session, settings: Settings, fake: FakeModel
+) -> None:
+    _, _, back = add_photo(db, settings)
+    reader = add_reader(db)
+    schedule.enqueue_readings(db, [back.id])
+    db.commit()
+    run("back", back)
+    assert schedule.enqueue_readings(db, [back.id]) == 0
+    reader.model = "other"
+    db.commit()
+    assert schedule.enqueue_readings(db, [back.id]) == 1  # not the same job as for the old model
+    db.commit()
+    assert len(ai_jobs(db)) == 2
+    run("back", back)  # a reading of the old model does not count for the new one
+    assert [r.model for r in readings(db)] == [MODEL, "other"]
+
+
+def test_enqueue_all_reaches_every_readable_side(db: Session, settings: Settings) -> None:
+    add_photo(db, settings)
+    add_photo(db, settings, visible=False)
+    add_reader(db)
+    assert schedule.enqueue_all(db) == 2
+    assert schedule.enqueue_all(db) == 0
+
+
+def test_config_reader_queues_the_library(db: Session, settings: Settings) -> None:
+    add_photo(db, settings)
+    config = settings.model_copy(update={"model_url": "http://models:8080/v1", "model_name": "a"})
+    readers_config.sync_config_reader(db, config)
+    db.commit()
+    assert len(ai_jobs(db)) == 2
+    readers_config.sync_config_reader(db, config)  # nothing changed
+    db.commit()
+    assert len(ai_jobs(db)) == 2
+    readers_config.sync_config_reader(db, config.model_copy(update={"model_name": "b"}))
+    db.commit()
+    assert len(ai_jobs(db)) == 4
+
+
+@pytest.mark.parametrize(("error", "counts"), [("schema_mismatch", True), (None, True)])
+def test_a_finished_reading_is_not_repeated(
+    db: Session, settings: Settings, error: str | None, counts: bool
+) -> None:
+    _, _, back = add_photo(db, settings)
+    add_reader(db)
+    db.add(finished(back, error))
+    db.commit()
+    assert (schedule.enqueue_readings(db, [back.id]) == 0) is counts
+
+
+@pytest.mark.parametrize("error", ["timeout", "http_400", "response_too_large"])
+def test_a_reading_that_failed_for_a_passing_reason_is_read_again(
+    db: Session, settings: Settings, fake: FakeModel, error: str
+) -> None:
+    _, _, back = add_photo(db, settings)
+    add_reader(db)
+    db.add(finished(back, error))
+    db.commit()
+    assert schedule.enqueue_readings(db, [back.id]) == 1
+    db.commit()
+    run("back", back)  # and the job does not skip itself
+    assert len(readings(db)) == 2
+
+
+def finished(side: PhotoSide, error: str | None) -> Reading:
+    return Reading(
+        side_id=side.id,
+        task=side.kind,
+        reader_slot="reader_1",
+        model=MODEL,
+        prompt_version=prompts.TASKS[side.kind].version("German"),
+        edit_version=side.edit_version,
+        error=error,
+    )

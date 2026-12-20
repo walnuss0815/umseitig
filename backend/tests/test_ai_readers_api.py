@@ -4,11 +4,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from tests.modelhelpers import MODEL, URL, VISION_ANSWER, FakeModel, add_reader
+from tests.modelhelpers import MODEL, URL, VISION_ANSWER, FakeModel, add_photo, add_reader
 from umseitig.ai import client, readers_config
 from umseitig.config import Settings
 from umseitig.export import secrets
-from umseitig.models import AiReader
+from umseitig.models import AiReader, Job
 
 BASE = "/api/v1/ai/readers"
 BODY = {"url": URL, "model": MODEL}
@@ -226,3 +226,24 @@ def test_a_stored_reader_wins_over_the_configuration(
     out = admin.get(f"{BASE}/reader_1").json()
     assert out["model"] == "mine"
     assert out["from_config"] is False
+
+
+def jobs(db: Session) -> int:
+    db.expire_all()
+    return db.query(Job).filter(Job.type.like("ai.read_%")).count()
+
+
+def test_enabling_a_reader_queues_the_library(
+    admin: TestClient, db: Session, fake: FakeModel, settings: Settings
+) -> None:
+    add_photo(db, settings)
+    admin.put(f"{BASE}/reader_1", json=BODY)
+    fake.answers = [VISION_ANSWER]
+    admin.post(f"{BASE}/reader_1/vision-check")
+    assert jobs(db) == 0
+    admin.put(f"{BASE}/reader_1", json={"external_confirmed": False})
+    assert jobs(db) == 0
+    assert admin.put(f"{BASE}/reader_1", json={"enabled": True}).status_code == 200
+    assert jobs(db) == 2
+    assert admin.put(f"{BASE}/reader_1", json={"enabled": True}).status_code == 200
+    assert jobs(db) == 2

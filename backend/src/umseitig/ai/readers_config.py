@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from umseitig.ai import schedule
 from umseitig.config import Settings
 from umseitig.export import secrets
 from umseitig.models import AiReader
@@ -95,11 +96,17 @@ def sync_config_reader(db: Session, settings: Settings) -> None:
     backoff has a row. A reader saved in the app is left alone."""
     stored = db.scalar(select(AiReader).where(AiReader.slot == CONFIG_SLOT))
     wanted = config_reader(settings)
+    read_again = False
     if stored is None:
         if wanted is not None:
             db.add(wanted)
+            read_again = True
     elif stored.from_config:
         if wanted is None:
             db.delete(stored)
         else:
+            read_again = stored.model != wanted.model
             stored.url, stored.model = wanted.url, wanted.model
+    if read_again:
+        db.flush()
+        schedule.enqueue_all(db)

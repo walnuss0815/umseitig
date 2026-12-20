@@ -40,8 +40,17 @@ def language_name(db: Session) -> str:
     return prompts.LANGUAGES[get_content_language(db)]
 
 
-def dedupe_key(task: str, side_id: UUID, edit_version: int, slot: str, version: str) -> str:
-    return f"ai:{task}:{side_id}:{edit_version}:{slot}:{version}"
+def dedupe_key(
+    task: str, side_id: UUID, edit_version: int, slot: str, model: str, version: str
+) -> str:
+    return f"ai:{task}:{side_id}:{edit_version}:{slot}:{model}:{version}"
+
+
+def done() -> ColumnElement[bool]:
+    """Which readings count as made. One that failed for a passing reason (the server answered
+    with an error, ran out of time, sent too much) does not: the next trigger reads again. An
+    answer that stayed outside the schema twice does: asking again would give the same."""
+    return or_(Reading.error.is_(None), Reading.error == "schema_mismatch")
 
 
 def enqueue_readings(db: Session, side_ids: Iterable[UUID], *, again: bool = False) -> int:
@@ -50,9 +59,14 @@ def enqueue_readings(db: Session, side_ids: Iterable[UUID], *, again: bool = Fal
     A side that has a reading already, or whose job failed for good, is left alone unless `again`.
     Returns how many jobs are queued; a job that was queued before counts only for `again`.
     """
-    slots = list(
-        db.scalars(select(AiReader.slot).where(AiReader.enabled.is_(True)).order_by(AiReader.slot))
-    )
+    slots = {
+        slot: model
+        for slot, model in db.execute(
+            select(AiReader.slot, AiReader.model)
+            .where(AiReader.enabled.is_(True))
+            .order_by(AiReader.slot)
+        )
+    }
     ids = list(side_ids)
     if not slots or not ids:
         return 0
@@ -70,10 +84,12 @@ def enqueue_readings(db: Session, side_ids: Iterable[UUID], *, again: bool = Fal
             for slot in slots
         ]
         keys = {
-            (side.id, slot): dedupe_key(side.kind, side.id, side.edit_version, slot, version)
+            (side.id, slot): dedupe_key(
+                side.kind, side.id, side.edit_version, slot, slots[slot], version
+            )
             for side, slot, version in wanted
         }
-        skip = set() if again else _skip(db, wanted, keys)
+        skip = set() if again else _skip(db, wanted, keys, slots)
         for side, slot, _ in wanted:
             key = keys[side.id, slot]
             if (side.id, slot) in skip:
@@ -91,15 +107,19 @@ def enqueue_readings(db: Session, side_ids: Iterable[UUID], *, again: bool = Fal
 
 
 def _skip(
-    db: Session, wanted: list[Any], keys: dict[tuple[UUID, str], str]
+    db: Session, wanted: list[Any], keys: dict[tuple[UUID, str], str], models: dict[str, str]
 ) -> set[tuple[UUID, str]]:
     """The (side, reader) pairs not to queue: read already, queued, or failed for good."""
     made = {
-        (r.side_id, r.reader_slot, r.prompt_version, r.edit_version)
+        (r.side_id, r.reader_slot, r.model, r.prompt_version, r.edit_version)
         for r in db.execute(
             select(
-                Reading.side_id, Reading.reader_slot, Reading.prompt_version, Reading.edit_version
-            ).where(Reading.side_id.in_({side.id for side, _, _ in wanted}))
+                Reading.side_id,
+                Reading.reader_slot,
+                Reading.model,
+                Reading.prompt_version,
+                Reading.edit_version,
+            ).where(Reading.side_id.in_({side.id for side, _, _ in wanted}), done())
         )
     }
     # a finished job does not count: it may have ended without a reading, say a reader was off
@@ -114,7 +134,8 @@ def _skip(
     return {
         (side.id, slot)
         for side, slot, version in wanted
-        if (side.id, slot, version, side.edit_version) in made or keys[side.id, slot] in known
+        if (side.id, slot, models[slot], version, side.edit_version) in made
+        or keys[side.id, slot] in known
     }
 
 
@@ -194,3 +215,9 @@ def enqueue_missing_orientations(db: Session, model: Path) -> None:
     ).all()
     for side in sides:
         enqueue_orientation(db, side, model)
+
+
+def enqueue_all(db: Session) -> int:
+    """After a reader starts reading or changes its model: queues the readings of the library."""
+    ids = db.scalars(select(PhotoSide.id).where(PhotoSide.kind.in_(("front", "back", "envelope"))))
+    return enqueue_readings(db, ids)

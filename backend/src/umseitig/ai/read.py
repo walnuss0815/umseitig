@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.ai import client, prompts, readers
 from umseitig.ai.readers_config import api_key
-from umseitig.ai.schedule import language_name, readable
+from umseitig.ai.schedule import done, language_name, readable
 from umseitig.ai.settings import image_long_edge
 from umseitig.config import get_settings
 from umseitig.db import make_engine
@@ -92,6 +92,8 @@ def _plan(db: Session, task: prompts.Task, payload: dict[str, Any]) -> Plan | No
             Reading.side_id == side.id,
             Reading.task == task.name,
             Reading.reader_slot == reader.slot,
+            Reading.model == reader.model,
+            done(),
             Reading.edit_version == side.edit_version,
             Reading.prompt_version == task.version(language),
         )
