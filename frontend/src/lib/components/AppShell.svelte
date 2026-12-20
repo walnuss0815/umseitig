@@ -23,6 +23,9 @@
 
 	let { user, children }: { user: UserOut; children: Snippet } = $props();
 
+	// the phone nav grows when a label wraps; what sits above it follows
+	let navHeight = $state(64);
+
 	const editor = $derived(user.role === 'admin' || user.role === 'editor');
 	const nav = $derived([
 		{ route: '/', href: resolve('/'), label: () => m.nav_photos(), icon: ImageIcon },
@@ -101,7 +104,7 @@
 	{/if}
 {/snippet}
 
-<div class="flex min-h-screen flex-col">
+<div class="flex min-h-screen flex-col" style="--nav-h: {navHeight}px">
 	<header
 		class="sticky top-0 z-10 flex h-14 items-center justify-between border-b bg-background px-4"
 	>
@@ -160,12 +163,13 @@
 				{/each}
 			</nav>
 		</aside>
-		<main class="min-w-0 flex-1 pb-16 md:pb-0">
+		<main class="min-w-0 flex-1 pb-[var(--nav-h)] md:pb-0">
 			{@render children()}
 		</main>
 	</div>
 
 	<nav
+		bind:clientHeight={navHeight}
 		aria-label={m.nav_main()}
 		class="fixed inset-x-0 bottom-0 z-10 flex border-t bg-background md:hidden"
 	>

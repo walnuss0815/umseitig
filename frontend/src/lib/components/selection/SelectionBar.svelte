@@ -42,7 +42,7 @@
 		bind:this={bar}
 		bind:clientHeight={height}
 		aria-label={m.select_bar()}
-		class="sticky bottom-16 z-10 flex flex-wrap items-center gap-2 rounded-lg border bg-background p-2 shadow-lg md:bottom-4"
+		class="sticky bottom-[var(--nav-h,4rem)] z-10 flex flex-wrap items-center gap-2 rounded-lg border bg-background p-2 shadow-lg md:bottom-4"
 	>
 		<span aria-hidden="true" class="px-2 text-sm font-medium">{m.select_count({ count })}</span>
 		{#if tooMany}
