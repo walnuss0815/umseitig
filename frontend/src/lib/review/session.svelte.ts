@@ -251,6 +251,7 @@ export class ReviewSession {
 	ignore(s: SuggestionOut) {
 		return this.#run(async () => {
 			await this.#ignore(s);
+			await this.#fetch(++this.#shown);
 			await this.#settle();
 		});
 	}

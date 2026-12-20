@@ -66,7 +66,6 @@
 	$effect(() => {
 		void entry?.key;
 		untrack(() => {
-			rows = [];
 			focused = 0;
 			heading?.focus({ preventScroll: true });
 			window.scrollTo({ top: 0 });
@@ -137,7 +136,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="mx-auto grid max-w-6xl gap-4 p-4" data-testid="review">
+<div class="mx-auto grid max-w-6xl gap-4 p-4" data-testid="review" aria-busy={session.busy}>
 	<header class="grid gap-2">
 		<p class="text-sm text-muted-foreground">
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `back` is resolved above -->

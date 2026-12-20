@@ -225,3 +225,21 @@ test('a library review leaves out the suggestions of albums', async () => {
 	await session.load(null);
 	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2']);
 });
+
+test('ignoring one suggestion takes it off the list and keeps the photo on screen', async () => {
+	post.mockImplementation((_path, options) => {
+		const id = options.params.path.suggestion_id;
+		open.p2 = open.p2.filter((s) => s.id !== id);
+		return ok({ id });
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.go(1);
+	await session.ignore(session.open[0]);
+	expect(session.entry?.key).toBe('p2');
+	expect(session.open).toHaveLength(1);
+	expect(session.notice).toMatch(/Ignored/);
+	await session.ignore(session.open[0]);
+	expect(session.reviewed).toBe(1);
+	expect(session.entry?.key).toBe('p1');
+});

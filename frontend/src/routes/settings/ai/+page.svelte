@@ -60,7 +60,8 @@
 			const { data: next, error, response } = await api.PUT('/ai/settings', { body });
 			if (next) {
 				settings = next;
-				edge = String(next.image_long_edge);
+				// a switch saved meanwhile must not take back what is typed in the size field
+				if (body.image_long_edge !== undefined) edge = String(next.image_long_edge);
 				toast.success(m.saved());
 			} else toast.error(errorText(error, response));
 		} catch {
