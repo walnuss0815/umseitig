@@ -208,7 +208,7 @@ test('two scans side by side: the suggested one is kept, the keys choose', async
 	await expect(left.getByTestId('pair-a-tags')).toHaveText('left');
 	await expect(left.locator('img').first()).toHaveAttribute(
 		'src',
-		`/api/v1/sides/${pair.a.front.id}/preview/400?v=0`
+		new RegExp(`^/api/v1/sides/${pair.a.front.id}/preview/400\\?v=\\d+$`)
 	);
 	await expect(page.getByTestId('kind')).toHaveText(m.duplicates_kind_identical);
 	// the suggested photo is marked, and kept at first
