@@ -182,29 +182,33 @@ def _offered(url: str, key: str | None) -> list[dict[str, Any]]:
 
 @router.post("/readers/{slot}/vision-check")
 def vision_check(slot: Slot, _: Admin, db: DbSession, request: Request) -> dict[str, Any]:
-    """Shows the reader a typed word. Only a reader that reads it is allowed to be enabled."""
+    """Shows the reader a typed word. Only a reader that reads it is allowed to be enabled.
+
+    The connection goes back to the pool while the model thinks, and the result is kept only if
+    the reader still has the address, model and key it was checked with.
+    """
     settings = _settings(request)
-    reader = db.scalar(select(AiReader).where(AiReader.slot == slot))
-    if reader is None and slot == CONFIG_SLOT:
-        reader = readers_config.load(db, settings, slot)
-        if reader is not None:
-            db.add(reader)
+    reader = readers_config.load(db, settings, slot)
     if reader is None:
         raise refuse(404, "not_found")
+    checked = (reader.url, reader.model, reader.secret)
+    key = readers_config.api_key(settings, reader)
+    db.rollback()  # the reader is expired now: use the copies, or reading it starts a transaction
     word = vision.new_word()
     try:
-        answer = client.say(
-            reader.url,
-            readers_config.api_key(settings, reader),
-            reader.model,
-            vision.image_of(word),
-            vision.QUESTION,
-        )
+        answer = client.say(checked[0], key, checked[1], vision.image_of(word), vision.QUESTION)
     except client.Unreachable as error:
         raise refuse(502, "server_unreachable", message=str(error)) from error
     ok = vision.passed(word, answer)
-    reader.vision_ok_at = datetime.now(UTC) if ok else None
-    return {"ok": ok, "answer": answer[:200]}
+    current = db.scalar(select(AiReader).where(AiReader.slot == slot))
+    if current is None and slot == CONFIG_SLOT:  # the reader from the configuration, not stored yet
+        current = readers_config.config_reader(settings)
+        if current is not None and (current.url, current.model, current.secret) == checked:
+            db.add(current)
+    stored = current is not None and (current.url, current.model, current.secret) == checked
+    if stored and current is not None:
+        current.vision_ok_at = datetime.now(UTC) if ok else None
+    return {"ok": ok, "answer": answer[:200], "stored": stored}
 
 
 @router.get("/status")

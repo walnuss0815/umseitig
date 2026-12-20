@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid7
@@ -32,6 +33,8 @@ class FakeModel:
         self.paths: list[str] = []
         self.keys: list[str | None] = []
         self.attempts = 0
+        # runs when a chat request arrives, to change things while the server is thinking
+        self.on_chat: Callable[[], None] | None = None
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.attempts += 1
@@ -53,6 +56,8 @@ class FakeModel:
         if path.endswith("/chat/completions"):
             body = json.loads(request.content)
             self.chats.append(body)
+            if self.on_chat is not None:
+                self.on_chat()
             if self.chat_status != 200:
                 return httpx2.Response(self.chat_status, json={"error": {"message": "loading"}})
             answer = self.answers.pop(0) if self.answers else json.dumps(BACK_ANSWER)

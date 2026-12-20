@@ -2,6 +2,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -361,3 +362,73 @@ def test_a_new_server_with_a_key_sent_again_keeps_it(
     body = {"url": "http://other:8080/v1", "api_key": "new"}
     assert admin.put(f"{BASE}/reader_1", json=body).json()["has_key"] is True
     assert fake.keys[-1] == "Bearer new"
+
+
+def test_vision_check_has_its_own_long_timeout(
+    admin: TestClient, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin.put(f"{BASE}/reader_1", json=BODY)
+    seen: list[float] = []
+    real = client._http
+
+    def spy(url: str, key: str | None, read_timeout: float) -> Any:
+        seen.append(read_timeout)
+        return real(url, key, read_timeout)
+
+    monkeypatch.setattr(client, "_http", spy)
+    fake.answers = [VISION_ANSWER]
+    admin.post(f"{BASE}/reader_1/vision-check")
+    assert seen == [150]
+
+
+def test_vision_check_holds_no_database_connection_while_it_waits(
+    admin: TestClient, fake: FakeModel
+) -> None:
+    admin.put(f"{BASE}/reader_1", json=BODY)
+    busy: list[int] = []
+    fake.on_chat = lambda: busy.append(admin.app.state.engine.pool.checkedout())  # type: ignore[attr-defined]
+    fake.answers = [VISION_ANSWER]
+    assert admin.post(f"{BASE}/reader_1/vision-check").json()["ok"] is True
+    assert busy == [0]
+
+
+@pytest.mark.parametrize("change", ["model", "url", "key"])
+def test_a_check_for_an_old_setting_is_not_stored(
+    admin: TestClient, db: Session, fake: FakeModel, change: str
+) -> None:
+    fake.models += [{"id": "other", "object": "model", "owned_by": "llamacpp"}]
+    admin.put(f"{BASE}/reader_1", json=BODY)
+
+    def meanwhile() -> None:
+        body = {"model": "other"} if change == "model" else {}
+        body |= {"url": "http://elsewhere:8080/v1"} if change == "url" else {}
+        body |= {"api_key": "new"} if change == "key" else {}
+        assert admin.put(f"{BASE}/reader_1", json=body).status_code == 200
+
+    fake.on_chat = meanwhile
+    fake.answers = [VISION_ANSWER]
+    result = admin.post(f"{BASE}/reader_1/vision-check").json()
+    assert result["ok"] is True
+    assert result["stored"] is False
+    assert row(db).vision_ok_at is None  # type: ignore[union-attr]
+
+
+def test_a_check_for_the_current_setting_is_stored(
+    admin: TestClient, db: Session, fake: FakeModel
+) -> None:
+    admin.put(f"{BASE}/reader_1", json=BODY)
+    fake.answers = [VISION_ANSWER]
+    assert admin.post(f"{BASE}/reader_1/vision-check").json()["stored"] is True
+    assert row(db).vision_ok_at is not None  # type: ignore[union-attr]
+
+
+def test_vision_check_of_the_configured_reader_stores_it(
+    admin: TestClient, db: Session, fake: FakeModel, settings: Settings
+) -> None:
+    admin.app.state.settings = settings.model_copy(  # type: ignore[attr-defined]
+        update={"model_url": URL, "model_name": MODEL}
+    )
+    fake.answers = [VISION_ANSWER]
+    assert admin.post(f"{BASE}/reader_1/vision-check").json()["stored"] is True
+    stored = row(db)
+    assert stored is not None and stored.from_config and stored.vision_ok_at is not None

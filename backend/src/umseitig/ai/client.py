@@ -18,6 +18,8 @@ CONNECT_TIMEOUT = 5.0
 # a small model on a CPU needs minutes for one image
 READ_TIMEOUT = 900.0
 MAX_TOKENS = 4096
+# the vision check shows a tiny image, so it should answer far sooner than a reading
+VISION_TIMEOUT = 150.0
 # the server is off, still loading its model, or refuses us: a reason to wait, not to give up
 WAIT_STATUS = {401, 403, 404, 502, 503, 504}
 TRIES = 2
@@ -197,7 +199,7 @@ def ask(url: str, key: str | None, model: str, task: Task, language: str, image:
 def say(url: str, key: str | None, model: str, image: bytes, question: str) -> str:
     """A free answer about a PNG, for the vision check. Raises `Unreachable`."""
     content = [_image(image, "image/png"), {"type": "text", "text": question}]
-    with _http(url, key, READ_TIMEOUT) as http:
+    with _http(url, key, VISION_TIMEOUT) as http:
         try:
             response = _complete(http, _body(model, content, None))
         except httpx2.ReadTimeout as error:
