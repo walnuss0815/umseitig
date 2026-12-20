@@ -665,6 +665,38 @@ def test_a_resumed_item_whose_asset_exists_is_not_uploaded_again(
     assert immich.count("POST", "/api/assets") == 1
 
 
+@pytest.mark.parametrize("trashed", [False, True])
+def test_a_resumed_item_is_looked_up_by_its_earlier_checksum_too(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    trashed: bool,
+) -> None:
+    run_id = start(editor, target, [make.photo()])
+    run_all(engine, settings, run_id)
+    run = run_row(db, run_id)
+    run.state = "running"
+    [row] = db.scalars(select(ExportItem).where(ExportItem.run_id == run.id))
+    # the earlier try uploaded a file whose bytes the rebuild does not reproduce
+    [(_, asset)] = immich.assets.items()
+    immich.assets.clear()
+    immich.assets["e" * 40] = asset
+    asset["trashed"] = trashed
+    row.state, row.remote_id, row.file_sha1 = "waiting", None, "e" * 40
+    db.commit()
+    run_all(engine, settings, run_id)
+    [row] = items(db, run_id)
+    if trashed:
+        assert (row.state, row.error) == ("failed", "immich_in_trash")
+    else:
+        assert (row.state, row.remote_id) == ("already_there", asset["id"])
+    assert immich.count("POST", "/api/assets") == 1  # no second copy
+
+
 # --- assets in Immich's trash ----------------------------------------------------------------
 
 

@@ -170,25 +170,28 @@ class ImmichTarget:
     def _known_asset(self, built: BuiltFile) -> str | None:
         """The id of the asset Immich has for this file, so that it is not sent again.
 
-        An asset in Immich's trash is not there for the user: the item fails until it is restored
-        or deleted for good (Immich would answer an upload with the trashed asset's id).
+        A try of this item that died after the upload may have sent other bytes (the rebuild is
+        not byte-identical), so its checksum is asked about too. An asset in Immich's trash is not
+        there for the user: the item fails until it is restored or deleted for good (Immich would
+        answer an upload with the trashed asset's id).
         """
+        wanted = [{"id": built.path.name, "checksum": built.sha1}]
+        if built.earlier_sha1:
+            wanted.append({"id": "earlier", "checksum": built.earlier_sha1})
         try:
             body = self._json(
-                "POST",
-                "/api/assets/bulk-upload-check",
-                asset=True,
-                json={"assets": [{"id": built.path.name, "checksum": built.sha1}]},
+                "POST", "/api/assets/bulk-upload-check", asset=True, json={"assets": wanted}
             )
         except TargetError:
             return None  # the upload itself dedupes by checksum, this only saves the transfer
+        found = None
         for result in body.get("results", []) if isinstance(body, dict) else []:
             if isinstance(result, dict) and result.get("action") == "reject":
                 if result.get("reason") == "duplicate" and result.get("assetId"):
                     if result.get("isTrashed"):
                         raise TargetError("immich_in_trash")
-                    return str(result["assetId"])
-        return None
+                    found = found or str(result["assetId"])
+        return found
 
     def _upload(self, built: BuiltFile, item: ExportItem, photo: Photo) -> tuple[str, bool]:
         name = item.file_name or ""

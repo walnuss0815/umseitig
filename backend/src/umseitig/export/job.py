@@ -1,6 +1,7 @@
 import logging
 import time
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any, NoReturn
 
@@ -65,7 +66,10 @@ def _process(
                 template=run.template,
                 extra_tags=client.extra_tags(photo, run.content_language),
             )
+            earlier = item.file_sha1  # an earlier try may have sent a file with other bytes
             item.file_sha256, item.file_sha1 = built.sha256, built.sha1
+            if earlier and earlier != built.sha1:
+                built = replace(built, earlier_sha1=earlier)
             db.commit()  # the checksums are saved before anything is sent
         album = None
         if item.album_name is not None:

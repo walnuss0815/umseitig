@@ -24,6 +24,7 @@ class BuiltFile:
     sha256: str
     sha1: str
     size: int
+    earlier_sha1: str | None = None  # of an earlier try of this item, the bytes may differ
 
 
 def file_name(photo: Photo) -> str:
