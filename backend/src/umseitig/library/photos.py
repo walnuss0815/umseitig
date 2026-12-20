@@ -345,6 +345,7 @@ def write_field(
     value: Any,
     user_id: uuid.UUID | None,
     batch: uuid.UUID | None,
+    origin: str = "manual",
 ) -> bool:
     old = field_value(photo, field)
     apply_field_value(photo, field, value)
@@ -353,7 +354,7 @@ def write_field(
     if old == new:
         return False
     # an undo lands here too: the restored value has no known origin, so it counts as typed
-    record_person_write(db, photo.id, field, new, user_id)
+    record_person_write(db, photo.id, field, new, user_id, origin)
     return True
 
 

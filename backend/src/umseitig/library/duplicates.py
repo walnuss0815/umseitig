@@ -9,6 +9,8 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, aliased, selectinload
 
+from umseitig.ai.rows import move_backs
+from umseitig.ai.suggest import queue_after_merge
 from umseitig.library.history import TEXT_FIELDS, field_value, side_of, tag_key
 from umseitig.library.photos import (
     _lock_albums_of,
@@ -162,6 +164,7 @@ def _exchange(
     db.flush()
     mine.photo_id = their_owner
     db.flush()
+    move_backs(db, [(mine.id, mine_owner, their_owner), (theirs.id, their_owner, mine_owner)])
 
 
 def _albums_of(db: Session, photo_id: uuid.UUID) -> set[uuid.UUID]:
@@ -215,8 +218,8 @@ def merge(db: Session, user: User, a: uuid.UUID, b: uuid.UUID, body: MergeIn) ->
 
     batch = uuid.uuid4()
     logged = False
-    for field in take:
-        logged |= write_field(db, keeper, field, values[field][1], user.id, batch)
+    for field in take:  # what the keeper takes from the other photo is `merged`, never replaced
+        logged |= write_field(db, keeper, field, values[field][1], user.id, batch, "merged")
     tags = [t.name for t in keeper.tags] + [t.name for t in other.tags]
     logged |= write_field(db, keeper, "tags", tags, user.id, batch)
     albums = sorted(set(field_value(keeper, "albums")) | set(field_value(other, "albums")))
@@ -226,6 +229,8 @@ def merge(db: Session, user: User, a: uuid.UUID, b: uuid.UUID, body: MergeIn) ->
     pair.merged_back_side_id = pair.merged_displaced_back_side_id = None
     if other_back and not keeper_back:
         other_back.photo_id = keeper.id
+        db.flush()
+        move_backs(db, [(other_back.id, other.id, keeper.id)])
         pair.merged_back_side_id = other_back.id
         moved = True
     elif keeper_back and other_back and choices["back"] == "other":
@@ -240,6 +245,8 @@ def merge(db: Session, user: User, a: uuid.UUID, b: uuid.UUID, body: MergeIn) ->
     pair.state, pair.merged_at, pair.merged_keep = "merged", stamp, keeper.id
     pair.merged_batch_id = batch if logged else None
     db.flush()
+    if logged or moved:
+        queue_after_merge(db, keeper)  # a moved back brings its readings along
     return MergeOut(
         photo=photo_out(db, keeper, quality=True),
         trashed_id=other.id,
@@ -365,6 +372,7 @@ def _bring_backs_back(
             return True, False
         came.photo_id = loser.id
         db.flush()
+        move_backs(db, [(came.id, keeper.id, loser.id)])
         return True, True
     went = db.get(PhotoSide, pair.merged_displaced_back_side_id)
     if went is None or went.photo_id != loser.id or went.kind != "back":
@@ -392,6 +400,10 @@ def undo_merge(db: Session, user: User, pair: DuplicatePair, loser: Photo) -> Ke
     What the keeper has been given since stays, and is reported; tags and albums are sets, what
     the merge added goes and the rest stays. The keeper may be in the trash or hidden by now, it
     is undone all the same, so that a restored photo never lacks the back the merge took from it.
+
+    The values the merge took carry the origin `merged`; the old ones that come back count as
+    `manual`, and a field that goes empty again loses its origin, as for any undo (ai/origin.py).
+    The backs take their rotation origin and suggestions along.
     """
     keeper = db.get(Photo, keeper_of(pair))
     if keeper is None:
@@ -425,6 +437,8 @@ def undo_merge(db: Session, user: User, pair: DuplicatePair, loser: Photo) -> Ke
         undone |= write_field(db, keeper, change.field, value, user.id, batch)
     if undone:
         keeper.version += 1
+        queue_after_merge(db, keeper)
+    queue_after_merge(db, loser)
     pair.state, pair.merged_at, pair.merged_batch_id, pair.merged_keep = "open", None, None, None
     pair.merged_back_side_id = pair.merged_displaced_back_side_id = None
     return KeptChange(photo_id=keeper.id, fields=sorted(kept)) if kept else None

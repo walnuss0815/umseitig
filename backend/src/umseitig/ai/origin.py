@@ -8,7 +8,9 @@ Rules:
   empty (a person clearing it, an undo restoring an empty value over an `auto` or `accepted` one)
   deletes the row, whatever it said, and the migration backfill creates none for an empty field.
   What counts as empty is `is_empty`; a rotation is never empty, 0 is a value.
-- A value restored by an undo has no known origin any more and counts as `manual`.
+- A value restored by an undo has no known origin any more and counts as `manual`. That holds for
+  the undo of a duplicate merge too: the values the merge took are `merged`, the ones it gives back
+  are `manual`, and a field it empties has no row.
 - Only the fields in `ORIGIN_FIELDS` are tracked.
 - A write of a person (any origin but `auto`, also one that empties the field) decides the open
   suggestions of that field as `ignored` (by that person), so the same result does not come back;
@@ -148,11 +150,16 @@ def clear_origin(db: Session, photo_id: uuid.UUID, field: str) -> None:
 
 
 def record_person_write(
-    db: Session, photo_id: uuid.UUID, field: str, value: Any, user_id: uuid.UUID | None
+    db: Session,
+    photo_id: uuid.UUID,
+    field: str,
+    value: Any,
+    user_id: uuid.UUID | None,
+    origin: str = "manual",
 ) -> None:
-    """After a person (or an undo) changed the field to `value`: `manual`, or no row if empty."""
+    """After a person (or an undo) changed the field to `value`: `origin`, or no row if empty."""
     if is_empty(field, value):
         clear_origin(db, photo_id, field)
         retire_open(db, photo_id, field, user_id)
     else:
-        set_origin(db, photo_id, field, "manual", user_id)
+        set_origin(db, photo_id, field, origin, user_id)

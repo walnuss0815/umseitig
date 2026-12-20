@@ -503,6 +503,17 @@ def queue_photos(db: Session, album: Album, photo_ids: Iterable[UUID]) -> None:
         )
 
 
+def queue_after_merge(db: Session, photo: Photo) -> None:
+    """After a merge or its undo changed what the photo has: queues its suggestions again."""
+    enqueue(
+        db,
+        "suggest.photo",
+        {"photo_id": str(photo.id)},
+        priority=Priority.AI,
+        dedupe_key=f"suggest:merge:{photo.id}:{photo.version}",
+    )
+
+
 def drop_period(db: Session, album: Album, photo_ids: Iterable[UUID]) -> None:
     """Photos left the album: their open date suggestions made from its period go (`replaced`)."""
     for s in db.scalars(

@@ -1,4 +1,4 @@
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from uuid import UUID
 
 from sqlalchemy import delete, or_, select, update
@@ -31,3 +31,37 @@ def delete_ai_rows(
     )
     db.execute(delete(Suggestion).where(Suggestion.id.in_(doomed)))
     db.execute(delete(Reading).where(Reading.side_id.in_(side_ids)))
+
+
+def move_backs(db: Session, moves: Sequence[tuple[UUID, UUID, UUID]]) -> None:
+    """After backs changed photo, as (side, from photo, to photo): what a person decided about a
+    back goes with it, the origin of its rotation and the suggestions made from its readings."""
+    field = "back.rotation"
+    held = {}
+    for side_id, old, _ in moves:
+        if row := db.get(FieldOrigin, (old, field)):
+            held[side_id] = (row.origin, row.suggestion_id, row.set_by, row.set_at)
+    for photo_id in {p for _, old, new in moves for p in (old, new)}:
+        if row := db.get(FieldOrigin, (photo_id, field)):
+            db.delete(row)
+    db.flush()
+    for side_id, _, new in moves:
+        if side_id in held:
+            origin, suggestion_id, set_by, set_at = held[side_id]
+            db.add(
+                FieldOrigin(
+                    photo_id=new,
+                    field=field,
+                    origin=origin,
+                    suggestion_id=suggestion_id,
+                    set_by=set_by,
+                    set_at=set_at,
+                )
+            )
+        db.execute(
+            update(Suggestion)
+            .where(Suggestion.side_id == side_id)
+            .values(photo_id=new)
+            .execution_options(synchronize_session=False)
+        )
+    db.flush()
