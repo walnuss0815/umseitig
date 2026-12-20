@@ -37,9 +37,17 @@ The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) w
 
 To import scans, open Import and choose Start listening, then scan into `import/<username>/` (or to the WebDAV address given in `.env.example`) while the session runs. Files that arrive without a running session become photos without an album. A file that cannot be imported is moved to `import/_error/` with a `.txt` file next to it that gives the reason.
 
+### Scanner settings
+
+Scan both sides of every photo at 600 dpi in colour, with the best JPEG quality (or a lossless format). Turn size detection on, and turn automatic rotation and skip blank pages off, so every back is kept and keeps the orientation of its front.
+
+The app straightens and crops the scans on its own: it finds the photo on the scanner background, straightens it and cuts away the background. The original file is never changed. Where it is not sure, for example a white back on a light background, the photo is listed under "Needs crop check" in the library, and you can adjust the crop in the editor. If the crop is fine as it is, "OK as it is" takes the photo off that list.
+
+When you update from a version without automatic crop, the first start checks every existing scan, and the previews of most of them are rendered again with the new crop. On a big library this takes a while in the background; photos you cropped by hand are left alone.
+
 ## Exporting photos
 
-Every exported photo is a JPEG with its caption, date, place, tags and album written into the file (ExifTool is part of the image). The file name comes from a pattern, `{date}_{number}.jpg` by default; admins set the pattern per target and the template for the description (and its language) under Settings, Export settings.
+Every exported photo is a JPEG with its caption, date, place and tags written into the file (ExifTool is part of the image). The album is not written into the file: it only decides the folder of a folder target and the Immich album. The file name comes from a pattern, `{date}_{number}.jpg` by default; admins set the pattern per target and the template for the description (and its language) under Settings, Export settings.
 
 - **Download:** the photo viewer downloads one JPEG, and the selection bar downloads up to 1000 photos as a ZIP, one folder per album.
 - **Targets:** admins add targets under Settings, Export targets. Editors then send a selection (up to 5000 photos) or a whole album to a target from the library and follow the run on the Exports page. A failed photo can be retried there; a target that cannot be reached makes the run wait and try again. A target that has been used for an export cannot be deleted, only disabled.
@@ -55,13 +63,9 @@ Admins add an Immich target in Settings, Export targets (server address and an A
 - Immich shows places from the GPS position (its own reverse geocoding); the place name written into the file is not used by Immich.
 - An HTTPS address with a certificate from your own CA fails with `immich_tls_failed`. Mount the CA file into the container (for example `./ca.pem:/ca.pem:ro` under `volumes:` in `compose.yaml`) and set `SSL_CERT_FILE=/ca.pem` in `.env`. That replaces the built-in list of CAs for all outgoing HTTPS connections of Umseitig.
 
-### Scanner settings
+## Software in the image
 
-Scan both sides of every photo at 600 dpi in colour, with the best JPEG quality (or a lossless format). Turn size detection on, and turn automatic rotation and skip blank pages off, so every back is kept and keeps the orientation of its front.
-
-The app straightens and crops the scans on its own: it finds the photo on the scanner background, straightens it and cuts away the background. The original file is never changed. Where it is not sure, for example a white back on a light background, the photo is listed under "Needs crop check" in the library, and you can adjust the crop in the editor. If the crop is fine as it is, "OK as it is" takes the photo off that list.
-
-When you update from a version without automatic crop, the first start checks every existing scan, and the previews of most of them are rendered again with the new crop. On a big library this takes a while in the background; photos you cropped by hand are left alone.
+The container image contains ExifTool, which writes the metadata of exported photos. It is the unmodified Debian package `libimage-exiftool-perl`, licensed under the Artistic License or the GPL (see `/usr/share/doc/libimage-exiftool-perl/copyright` in the image). Umseitig runs it as a separate program and does not link to it.
 
 ## Development
 
