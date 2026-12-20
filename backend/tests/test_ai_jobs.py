@@ -395,6 +395,26 @@ def test_render_queues_the_readings(db: Session, settings: Settings, fake: FakeM
     assert sorted(j.type for j in ai_jobs(db)) == ["ai.read_back", "ai.read_front"]
 
 
+def test_an_automatic_crop_queues_the_readings_of_the_new_picture(
+    db: Session, settings: Settings, fake: FakeModel
+) -> None:
+    _, _, back = add_photo(db, settings)
+    add_reader(db)
+    stored = db.get_one(SourceFile, back.source_file_id).stored_relpath
+    previews.render_job(
+        {"relpath": stored, "side_id": str(back.id), "edit_version": back.edit_version}
+    )
+    previews.rerender(db, back)  # what the crop detection does after it stored a crop
+    db.commit()
+    previews.render_job(
+        {"relpath": stored, "side_id": str(back.id), "edit_version": back.edit_version}
+    )
+    assert sorted(j.payload["edit_version"] for j in ai_jobs(db) if j.type == "ai.read_back") == [
+        0,
+        1,
+    ]
+
+
 def test_render_of_a_hidden_photo_queues_nothing_until_it_is_shown(
     db: Session, settings: Settings, fake: FakeModel
 ) -> None:
