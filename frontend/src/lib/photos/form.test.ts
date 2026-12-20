@@ -33,6 +33,7 @@ const photo = (patch: Partial<PhotoOut> = {}): PhotoOut => ({
 		{ id: 't2', name: 'Lake' }
 	],
 	deleted_at: null,
+	origins: {},
 	...patch
 });
 

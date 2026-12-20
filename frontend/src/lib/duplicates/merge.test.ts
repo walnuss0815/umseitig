@@ -37,6 +37,7 @@ const photo = (id: string, patch: Partial<PhotoOut> = {}): PhotoOut => ({
 	albums: [],
 	tags: [],
 	deleted_at: null,
+	origins: {},
 	...patch
 });
 

@@ -11,6 +11,7 @@ const album = (extra: Partial<AlbumDetail> = {}): AlbumDetail => ({
 	cover: null,
 	photo_count: 3,
 	dated_count: 1,
+	reviewed_count: 0,
 	description: null,
 	notes: null,
 	place_name: null,
