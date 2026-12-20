@@ -13,9 +13,8 @@ from umseitig.export import settings as export_settings
 from umseitig.export.build import build_planned, file_name, plan_export
 from umseitig.export.errors import ExportError
 from umseitig.export.template import (
-    UnknownPlaceholder,
-    check_template,
     render_description,
+    unknown_placeholders,
 )
 from umseitig.library import photos
 from umseitig.library.schemas import Strict
@@ -101,9 +100,7 @@ def preview_template(body: TemplatePreviewIn, _: Admin, db: DbSession) -> Templa
         if latest is None:
             raise photos.refuse(404, "not_found")
         photo = latest
-    try:
-        check_template(body.template)
-    except UnknownPlaceholder as error:
-        raise photos.refuse(422, "unknown_placeholder", placeholder=error.name) from error
+    if unknown := unknown_placeholders(body.template):
+        raise photos.refuse(422, "unknown_placeholder", placeholders=unknown)
     language = export_settings.get_content_language(db)
     return TemplatePreviewOut(description=render_description(photo, body.template, language))

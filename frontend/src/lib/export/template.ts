@@ -11,19 +11,11 @@ export const PLACEHOLDER_TEXTS = [
 
 export const DEFAULT_TEMPLATE = PLACEHOLDER_TEXTS.map(({ name }) => `{${name}}`).join('\n');
 
-// The text for a refused template (`{"detail": "unknown_placeholder", "placeholder": "x"}` from
-// the preview, `"placeholders": [...]` from the save), or null for any other refusal.
+// The text for a refused template (`{"detail": "unknown_placeholder", "placeholders": ["x"]}`,
+// from the preview and the save), or null for any other refusal.
 export function unknownPlaceholderText(body: unknown): string | null {
-	const { detail, placeholder, placeholders } = (body ?? {}) as {
-		detail?: unknown;
-		placeholder?: unknown;
-		placeholders?: unknown;
-	};
+	const { detail, placeholders } = (body ?? {}) as { detail?: unknown; placeholders?: unknown };
 	if (detail !== 'unknown_placeholder') return null;
-	const names = Array.isArray(placeholders)
-		? placeholders.join(', ')
-		: typeof placeholder === 'string'
-			? placeholder
-			: '';
+	const names = Array.isArray(placeholders) ? placeholders.join(', ') : '';
 	return m.export_unknown_placeholder({ names });
 }

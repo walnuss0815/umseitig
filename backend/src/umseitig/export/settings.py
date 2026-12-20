@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
-from umseitig.export.template import DEFAULT_TEMPLATE, PLACEHOLDER, PLACEHOLDERS
+from umseitig.export.template import DEFAULT_TEMPLATE, unknown_placeholders
 from umseitig.library.photos import refuse
 from umseitig.models import AppSetting, User, now
 
@@ -21,10 +21,6 @@ Language = Literal["de", "en"]
 LANGUAGE_KEY = "content_language"
 TEMPLATE_KEY = "export.template"
 MAX_TEMPLATE = 2000
-
-
-def unknown_placeholders(template: str) -> list[str]:
-    return sorted(set(PLACEHOLDER.findall(template)) - set(PLACEHOLDERS))
 
 
 def _get(db: Session, key: str, default: str) -> str:

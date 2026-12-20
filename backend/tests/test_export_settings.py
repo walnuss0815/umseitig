@@ -10,9 +10,13 @@ from umseitig.export.settings import (
     get_template,
     set_content_language,
     set_template,
+)
+from umseitig.export.template import (
+    DEFAULT_TEMPLATE,
+    PLACEHOLDERS,
+    render_template,
     unknown_placeholders,
 )
-from umseitig.export.template import DEFAULT_TEMPLATE, PLACEHOLDERS, render_template
 from umseitig.models import AppSetting
 
 URL = "/api/v1/settings/export"

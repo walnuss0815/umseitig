@@ -6,10 +6,9 @@ import pytest
 from umseitig.export.template import (
     DEFAULT_TEMPLATE,
     PLACEHOLDERS,
-    UnknownPlaceholder,
-    check_template,
     render_description,
     render_template,
+    unknown_placeholders,
 )
 from umseitig.models import Photo
 
@@ -187,13 +186,10 @@ def test_no_date_note_for_exact_dates_or_no_date() -> None:
     assert render_description(photo(), "{date_note}", "en") == ""
 
 
-def test_unknown_placeholder() -> None:
-    with pytest.raises(UnknownPlaceholder) as error:
-        check_template("{caption}\n{nope}")
-    assert error.value.name == "nope"
-    with pytest.raises(UnknownPlaceholder):
-        check_template("{}")
-    check_template("{caption} and { stray")
+def test_unknown_placeholders() -> None:
+    assert unknown_placeholders("{caption}\n{nope} {nope} {also}") == ["also", "nope"]
+    assert unknown_placeholders("{}") == [""]
+    assert unknown_placeholders("{caption} and { stray") == []
 
 
 def test_unknown_names_and_lone_braces_render_literally() -> None:

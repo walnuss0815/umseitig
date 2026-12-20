@@ -337,7 +337,7 @@ def test_template_preview_rejects_unknown_placeholders(
     seed_photo(db, settings, make_image(tmp_path / "a.jpg"))
     response = preview(login_as("admin"), template="{caption} {place}")
     assert response.status_code == 422
-    assert response.json() == {"detail": "unknown_placeholder", "placeholder": "place"}
+    assert response.json() == {"detail": "unknown_placeholder", "placeholders": ["place"]}
 
 
 def test_template_preview_without_photos(

@@ -7,7 +7,7 @@ test('the default template has every placeholder on a line of its own', () => {
 });
 
 test('an unknown placeholder is named, from the preview and from the save', () => {
-	expect(unknownPlaceholderText({ detail: 'unknown_placeholder', placeholder: 'x' })).toBe(
+	expect(unknownPlaceholderText({ detail: 'unknown_placeholder', placeholders: ['x'] })).toBe(
 		m.export_unknown_placeholder({ names: 'x' })
 	);
 	expect(unknownPlaceholderText({ detail: 'unknown_placeholder', placeholders: ['x', 'y'] })).toBe(

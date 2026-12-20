@@ -40,16 +40,8 @@ WORDS = {
 }
 
 
-class UnknownPlaceholder(ValueError):
-    def __init__(self, name: str) -> None:
-        super().__init__(name)
-        self.name = name
-
-
-def check_template(template: str) -> None:
-    for name in PLACEHOLDER.findall(template):
-        if name not in PLACEHOLDERS:
-            raise UnknownPlaceholder(name)
+def unknown_placeholders(template: str) -> list[str]:
+    return sorted(set(PLACEHOLDER.findall(template)) - set(PLACEHOLDERS))
 
 
 def render_template(text: str, values: Mapping[str, str]) -> str:
