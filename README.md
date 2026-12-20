@@ -63,6 +63,55 @@ Admins add an Immich target in Settings, Export targets (server address and an A
 - Immich shows places from the GPS position (its own reverse geocoding); the place name written into the file is not used by Immich.
 - An HTTPS address with a certificate from your own CA fails with `immich_tls_failed`. Mount the CA file into the container (for example `./ca.pem:/ca.pem:ro` under `volumes:` in `compose.yaml`) and set `SSL_CERT_FILE=/ca.pem` in `.env`. That replaces the built-in list of CAs for all outgoing HTTPS connections of Umseitig.
 
+## AI
+
+Umseitig reads the writing on the backs of photos, captions and printed date stamps on the fronts, and the notes on envelopes with a vision model, and offers the result as suggestions. The model runs on your own machine: `docker compose up -d` also starts the `models` service (llama.cpp with Gemma 4 E4B, Q4), and the photos never leave your network. The first start downloads about 5.6 GB into the `models` volume. The app works meanwhile; Settings → AI shows "downloading" and "loading" with a progress value, and jobs wait until the model is ready. Reading is slow on a CPU (minutes per image) and runs after imports, previews and exports.
+
+The `models` service has no password and must not be published to the internet: the compose file does not publish its port. Remove the `models` service and set `UMSEITIG_MODEL_URL=` and `UMSEITIG_MODEL_NAME=` empty in `.env` to run without it.
+
+### Faster: a GPU
+
+Put an override next to `compose.yaml` as `compose.override.yaml`, which Compose reads by itself.
+
+Intel (and AMD) GPU with Vulkan, `GID` being the group of `/dev/dri/renderD128` (`stat -c %g /dev/dri/renderD128`):
+
+```yaml
+services:
+  models:
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.2.0
+    devices: ["/dev/dri:/dev/dri"]
+    group_add: ["GID"]
+    environment:
+      LLAMA_ARG_N_GPU_LAYERS: "99"
+```
+
+NVIDIA GPU with the NVIDIA Container Toolkit installed:
+
+```yaml
+services:
+  models:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda-v1.2.0
+    environment:
+      LLAMA_ARG_N_GPU_LAYERS: "99"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+```
+
+### Another model server
+
+Settings → AI takes up to two readers, each an address ending in `/v1`, a model name and an optional key, for any server that speaks the OpenAI API (llama.cpp, Ollama, vLLM, LM Studio, Jan). Saving needs the model name exactly as the server lists it, and enabling needs a passed vision check (a typed word on a generated image, which the model must read). Two readers from different model families let you compare their answers. An address outside your network (not localhost, a private address, a `.local` name or a single-word host name) needs a confirmation that photos will leave your network.
+
+Some servers can also forward requests to cloud models: Jan and similar apps list them next to local ones (the names often contain groq, openai, deepseek, kimi and so on). Settings → AI warns when the server offers one. Pick a local model by name: a wrongly typed name must not send your photos to a cloud provider. For reading old German script (Kurrent, Sütterlin) a specialised model as the second reader may do better than a general one.
+
+Results of a general model on handwriting are often wrong in detail, so nothing is saved without a review, and dates are never saved automatically unless an admin turns that on.
+
+To run the real-model test on your own scans (it prints only measurements): `UMSEITIG_TEST_MODEL_URL=http://127.0.0.1:8080/v1 pytest tests/test_ai_real_model.py -s` in `backend`, with `UMSEITIG_TEST_BACKS_DIR` naming a folder of back scans and a `back_text.md` with the typed text (`## <file name>` above each text).
+
 ## Software in the image
 
 The container image contains ExifTool, which writes the metadata of exported photos. It is the unmodified Debian package `libimage-exiftool-perl`, licensed under the Artistic License or the GPL (see `/usr/share/doc/libimage-exiftool-perl/copyright` in the image). Umseitig runs it as a separate program and does not link to it.
