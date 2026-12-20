@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from tests.modelhelpers import add_reader
 from umseitig.config import Settings
 from umseitig.imports import sessions
 from umseitig.imports.folders import ERROR_CODES, error_code, folder_error_code
@@ -790,3 +791,37 @@ def test_unreadable_folder_has_its_own_code(
     }
     session = client.post("/api/v1/sessions", json=START).json()
     assert session["folder_error_code"] == "not_readable"
+
+
+def ai_job_types(db: Session) -> list[str]:
+    db.expire_all()
+    return sorted(db.scalars(select(Job.type).where(Job.type.like("ai.%"))))
+
+
+def test_closing_a_session_queues_the_readings(scene: Scene, editor: User) -> None:
+    add_reader(scene.db)
+    session = scene.session(editor, "scan_order", envelope=True, state="stopping")
+    scene.file(session, scene.photos["back"][2], "a-envelope.jpg", T0, user=editor)
+    scene.file(session, scene.photos["front"][0], "b1.jpg", SOON, user=editor)
+    scene.file(session, scene.photos["back"][0], "b2.jpg", T0 + timedelta(seconds=2), user=editor)
+    scene.update(session, LATER)
+    assert session.state == "closed"
+    assert ai_job_types(scene.db) == ["ai.read_back", "ai.read_envelope", "ai.read_front"]
+
+
+def test_closing_a_fronts_only_session_queues_its_fronts(scene: Scene, editor: User) -> None:
+    add_reader(scene.db)
+    session = scene.session(editor, "fronts_only", state="stopping")
+    scene.file(session, scene.photos["front"][0], "a.jpg", T0, user=editor)
+    scene.db.commit()
+    scene.update(session, LATER)
+    assert session.state == "closed"
+    assert ai_job_types(scene.db) == ["ai.read_front"]
+
+
+def test_a_file_without_session_is_read(scene: Scene) -> None:
+    add_reader(scene.db)
+    pages = scene.file(None, scene.photos["front"][0], "single.jpg", T0)
+    update_unsessioned(scene.db, pages.id, LATER)
+    scene.db.commit()
+    assert ai_job_types(scene.db) == ["ai.read_front"]

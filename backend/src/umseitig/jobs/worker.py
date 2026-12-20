@@ -10,7 +10,9 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from umseitig.ai import read as _read  # noqa: F401  (registers ai.read_*)
 from umseitig.ai.readers import all_waiting, waiting_slots
+from umseitig.ai.readers_config import sync_config_reader
 from umseitig.analysis import front as _front  # noqa: F401  (registers analysis.front)
 from umseitig.analysis import pairs as _pairs  # noqa: F401  (registers duplicates.search)
 from umseitig.analysis.schedule import schedule_search
@@ -187,6 +189,11 @@ def run_ai_worker(
     stop = stop or threading.Event()
     name = name or f"{socket.gethostname()}:{os.getpid()}:ai"
     engine = make_engine(settings.database_url)
+    try:  # the bundled server from the configuration becomes reader_1, unless an admin set one
+        with Session(engine) as db, db.begin():
+            sync_config_reader(db, settings)
+    except Exception:
+        log.exception("could not store the reader from the configuration")
 
     def pick(now: datetime) -> queue.ClaimedJob | None:
         with Session(engine) as db:

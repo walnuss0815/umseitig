@@ -3,6 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from umseitig import health, metrics
+from umseitig.ai import routes as ai_routes
 from umseitig.auth import oidc_routes
 from umseitig.auth import routes as auth_routes
 from umseitig.auth.csrf import CSRFMiddleware
@@ -64,5 +65,6 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(target_routes.router)
     app.include_router(run_routes.router)
     app.include_router(export_archive.router)
+    app.include_router(ai_routes.router)
     mount_spa(app, settings.static_dir or default_static_dir())
     return app

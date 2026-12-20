@@ -1,0 +1,124 @@
+from collections.abc import Collection, Iterable
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import ColumnElement, and_, exists, or_, select
+from sqlalchemy.orm import Session
+
+from umseitig.ai import prompts
+from umseitig.jobs.queue import READER_KEY, Priority, enqueue
+from umseitig.models import AiReader, Album, Job, Photo, PhotoSide, Reading
+
+CHUNK = 500
+
+
+def readable() -> ColumnElement[bool]:
+    """Which sides are read: fronts and backs of photos that are shown, and album envelopes.
+
+    The query must join `Photo` on the side's photo (outer).
+    """
+    shown = and_(
+        PhotoSide.kind.in_(("front", "back")),
+        Photo.visible.is_(True),
+        Photo.deleted_at.is_(None),
+    )
+    envelope = and_(
+        PhotoSide.kind == "envelope",
+        exists().where(Album.envelope_side_id == PhotoSide.id),
+    )
+    return and_(PhotoSide.discarded_at.is_(None), or_(shown, envelope))
+
+
+def language_name(db: Session) -> str:
+    # imported here: export.settings leads back to storage.previews, which queues readings
+    from umseitig.export.settings import get_content_language  # noqa: PLC0415
+
+    return prompts.LANGUAGES[get_content_language(db)]
+
+
+def dedupe_key(task: str, side_id: UUID, edit_version: int, slot: str, version: str) -> str:
+    return f"ai:{task}:{side_id}:{edit_version}:{slot}:{version}"
+
+
+def enqueue_readings(db: Session, side_ids: Iterable[UUID], *, again: bool = False) -> int:
+    """Queues a reading per side and enabled reader, once per edit version and prompt version.
+
+    A side that has a reading already, or whose job failed for good, is left alone unless `again`.
+    Returns how many jobs are queued; a job that was queued before counts only for `again`.
+    """
+    slots = list(
+        db.scalars(select(AiReader.slot).where(AiReader.enabled.is_(True)).order_by(AiReader.slot))
+    )
+    ids = list(side_ids)
+    if not slots or not ids:
+        return 0
+    language = language_name(db)
+    queued = 0
+    for start in range(0, len(ids), CHUNK):
+        sides = db.execute(
+            select(PhotoSide.id, PhotoSide.kind, PhotoSide.edit_version)
+            .outerjoin(Photo, Photo.id == PhotoSide.photo_id)
+            .where(PhotoSide.id.in_(ids[start : start + CHUNK]), readable())
+        ).all()
+        wanted = [
+            (side, slot, prompts.TASKS[side.kind].version(language))
+            for side in sides
+            for slot in slots
+        ]
+        keys = {
+            (side.id, slot): dedupe_key(side.kind, side.id, side.edit_version, slot, version)
+            for side, slot, version in wanted
+        }
+        skip = set() if again else _skip(db, wanted, keys)
+        for side, slot, _ in wanted:
+            key = keys[side.id, slot]
+            if (side.id, slot) in skip:
+                continue
+            payload: dict[str, Any] = {
+                "side_id": str(side.id),
+                "edit_version": side.edit_version,
+                READER_KEY: slot,
+            }
+            if again:
+                payload["again"] = True
+            enqueue(db, f"ai.read_{side.kind}", payload, priority=Priority.AI, dedupe_key=key)
+            queued += 1
+    return queued
+
+
+def _skip(
+    db: Session, wanted: list[Any], keys: dict[tuple[UUID, str], str]
+) -> set[tuple[UUID, str]]:
+    """The (side, reader) pairs not to queue: read already, queued, or failed for good."""
+    made = {
+        (r.side_id, r.reader_slot, r.prompt_version, r.edit_version)
+        for r in db.execute(
+            select(
+                Reading.side_id, Reading.reader_slot, Reading.prompt_version, Reading.edit_version
+            ).where(Reading.side_id.in_({side.id for side, _, _ in wanted}))
+        )
+    }
+    # a finished job does not count: it may have ended without a reading, say a reader was off
+    known = set(
+        db.scalars(
+            select(Job.dedupe_key).where(
+                Job.dedupe_key.in_(set(keys.values())),
+                Job.state.in_(("queued", "running", "failed")),
+            )
+        )
+    )
+    return {
+        (side.id, slot)
+        for side, slot, version in wanted
+        if (side.id, slot, version, side.edit_version) in made or keys[side.id, slot] in known
+    }
+
+
+def enqueue_photo_readings(db: Session, photo_ids: Collection[UUID]) -> int:
+    """After photos become visible: queues the readings of their fronts and backs."""
+    wanted = list(photo_ids)
+    ids: list[UUID] = []
+    for start in range(0, len(wanted), CHUNK):
+        chunk = wanted[start : start + CHUNK]
+        ids += db.scalars(select(PhotoSide.id).where(PhotoSide.photo_id.in_(chunk)))
+    return enqueue_readings(db, ids)

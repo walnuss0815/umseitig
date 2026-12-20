@@ -469,6 +469,10 @@ class AiReader(Base):
     secret: Mapped[bytes | None] = mapped_column(LargeBinary)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     external_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # set from UMSEITIG_MODEL_URL/_NAME at worker start; saving the reader in the app clears it
+    from_config: Mapped[bool] = mapped_column(Boolean, default=False)
+    # when the vision check passed for the current address, model and key; empty after a change
+    vision_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # the AI loop leaves this reader's jobs alone until then
     next_try_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     failures: Mapped[int] = mapped_column(Integer, default=0)

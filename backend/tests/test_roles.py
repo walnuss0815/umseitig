@@ -10,10 +10,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tests.exporthelpers import MAX, make_image
+from tests.modelhelpers import VISION_ANSWER, FakeModel
+from umseitig.ai import client
 from umseitig.app import create_app
 from umseitig.auth.deps import public
 from umseitig.config import Settings
 from umseitig.models import (
+    AiReader,
     Album,
     ChangeLog,
     ExportItem,
@@ -30,7 +33,8 @@ from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 84
+ROUTE_COUNT = 89  # the three duplicate pair routes are in test_duplicates.py
+MODEL_URL = "http://models:8080/v1"
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
 BATCH_ID = uuid.UUID(int=3)
@@ -114,7 +118,19 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api/v1/exports", None, "editor"),
     ("GET", "/api/v1/exports/{run}", None, "editor"),
     ("POST", "/api/v1/exports/{run}/retry", {}, "editor"),
+    ("GET", "/api/v1/ai/readers/reader_1", None, "admin"),
+    ("PUT", "/api/v1/ai/readers/reader_1", {"url": MODEL_URL, "model": "m"}, "admin"),
+    ("POST", "/api/v1/ai/readers/reader_1/vision-check", None, "admin"),
+    ("GET", "/api/v1/ai/status", None, "editor"),
+    ("POST", "/api/v1/ai/analyse", {"all": True}, "editor"),
 ]
+
+
+@pytest.fixture(autouse=True)
+def _model_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeModel(("m",))
+    fake.answers = [VISION_ANSWER]
+    monkeypatch.setattr(client, "TRANSPORT", fake.transport)
 
 
 def _calls(dependant: Dependant) -> list[Any]:
@@ -171,6 +187,7 @@ def test_role_matrix(
     )
     album, tag = Album(name="Album"), Tag(name="Tag", name_key="tag")
     db.add_all([session, album, tag])
+    db.add(AiReader(slot="reader_1", url=MODEL_URL, model="m", enabled=False))
     photo = Photo(id=PHOTO_ID, visible=True, caption="b")
     db.add(photo)
     db.add_all(

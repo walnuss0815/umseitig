@@ -11,6 +11,7 @@ from PIL import Image
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from umseitig.ai.schedule import enqueue_readings
 from umseitig.analysis.schedule import enqueue_analysis
 from umseitig.config import get_settings
 from umseitig.db import make_engine
@@ -270,5 +271,6 @@ def render_job(payload: dict[str, Any]) -> None:
             ).one_or_none() or (None, None)
             if kind == "front" and analysed != payload["edit_version"]:
                 enqueue_analysis(db, side_id, payload["edit_version"])
+            enqueue_readings(db, [side_id])
     finally:
         engine.dispose()

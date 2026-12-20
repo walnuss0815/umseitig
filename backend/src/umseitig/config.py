@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     oidc_viewer_groups: Annotated[list[str], NoDecode] = []
     oidc_button_label: str = ""
     metrics_token: SecretStr | None = None
+    # the bundled model server: both together make the default reader_1, see ai/readers_config.py
+    model_url: str | None = None
+    model_name: str | None = None
 
     @classmethod
     def settings_customise_sources(

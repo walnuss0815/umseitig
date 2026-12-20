@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from umseitig.ai.schedule import enqueue_photo_readings
 from umseitig.analysis.schedule import schedule_search
 from umseitig.imports.schemas import (
     BulkIn,
@@ -479,6 +480,7 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
         if s.position is None:
             s.kind = "back"  # an added back stays a waiting back
     if session.state == "closed":  # the new photos are visible at once
+        enqueue_photo_readings(db, [s.photo_id for s in affected if s.photo_id])
         schedule_search(db)
     return _finish(db, affected, data_dir)
 

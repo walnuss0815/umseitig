@@ -10,6 +10,7 @@ from sqlalchemy import Engine, and_, delete, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.ai.rows import delete_ai_rows
+from umseitig.ai.schedule import enqueue_photo_readings, enqueue_readings
 from umseitig.analysis.pairs import delete_pairs
 from umseitig.analysis.schedule import schedule_search
 from umseitig.auth.deps import Role
@@ -161,6 +162,8 @@ def _show_clean(db: Session, file_ids: list[UUID]) -> None:
     for file_id in file_ids:
         ids = [s.photo_id for s in sides if s.source_file_id == file_id and s.photo_id]
         db.execute(update(Photo).where(Photo.id.in_(ids)).values(visible=file_id not in warned))
+        if file_id not in warned:
+            enqueue_photo_readings(db, ids)
     schedule_search(db)
 
 
@@ -285,6 +288,8 @@ def _pair_load_rows(
     _write(db, result, sides, by_id, session.album_id, visible=False)
     if result.envelope and session.album_id is not None:
         db.get_one(Album, session.album_id).envelope_side_id = result.envelope[0]
+        db.flush()
+        enqueue_readings(db, [result.envelope[0]])
     db.execute(
         update(PhotoSide)
         .where(PhotoSide.source_file_id.in_(added), PhotoSide.discarded_at.is_(None))
@@ -430,6 +435,7 @@ def _settle(db: Session, session: ImportSession) -> None:
         PhotoSide.source_file_id.in_(list(rows.files)), PhotoSide.photo_id.is_not(None)
     )
     db.execute(update(Photo).where(Photo.id.in_(own)).values(visible=True))
+    enqueue_photo_readings(db, list(db.scalars(own)))
     schedule_search(db)
 
 
