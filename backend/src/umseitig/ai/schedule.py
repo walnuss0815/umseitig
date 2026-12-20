@@ -7,6 +7,7 @@ from sqlalchemy import ColumnElement, and_, exists, or_, select
 from sqlalchemy.orm import Session
 
 from umseitig.ai import prompts
+from umseitig.ai.orientation_model import MODEL_REVISION
 from umseitig.ai.origin import is_confirmed, origin_field
 from umseitig.jobs.queue import READER_KEY, Priority, enqueue
 from umseitig.models import AiReader, Album, Job, Photo, PhotoSide, Reading
@@ -128,10 +129,10 @@ def enqueue_photo_readings(db: Session, photo_ids: Collection[UUID]) -> int:
 
 
 def enqueue_orientation(db: Session, side: PhotoSide, model: Path) -> None:
-    """Queues the rotation check of a side, once per edit version.
+    """Queues the rotation check of a side, once per edit version and model revision.
 
     Only front and back of a visible photo whose rotation nobody confirmed, and only when the
-    model file exists and the version has no orientation reading yet. A version whose job failed
+    model file exists and the version has no reading of this model yet. A version whose job failed
     for good is not queued again: it would fail on every search.
     """
     if side.kind not in SIDE_KINDS or side.photo_id is None or not model.is_file():
@@ -149,10 +150,11 @@ def enqueue_orientation(db: Session, side: PhotoSide, model: Path) -> None:
             Reading.side_id == side.id,
             Reading.task == "orientation",
             Reading.edit_version == side.edit_version,
+            Reading.model_version == MODEL_REVISION,
         )
         .limit(1)
     )
-    key = f"orientation:{side.id}:{side.edit_version}"
+    key = f"orientation:{side.id}:{side.edit_version}:{MODEL_REVISION}"
     failed = db.scalar(select(Job.id).where(Job.dedupe_key == key, Job.state == "failed").limit(1))
     if done is None and failed is None:
         enqueue(
@@ -165,13 +167,14 @@ def enqueue_orientation(db: Session, side: PhotoSide, model: Path) -> None:
 
 
 def enqueue_missing_orientations(db: Session, model: Path) -> None:
-    """Queues the rotation check of every shown side that has none for its current version."""
+    """Queues the rotation check of every shown side without a reading of this model."""
     if not model.is_file():
         return
     done = exists().where(
         Reading.side_id == PhotoSide.id,
         Reading.task == "orientation",
         Reading.edit_version == PhotoSide.edit_version,
+        Reading.model_version == MODEL_REVISION,
     )
     sides = db.scalars(
         select(PhotoSide)

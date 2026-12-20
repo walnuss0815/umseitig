@@ -22,6 +22,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from umseitig.ai.orientation_model import MODEL_NAME, MODEL_REVISION
 from umseitig.ai.origin import is_confirmed, origin_field
 from umseitig.ai.schedule import SIDE_KINDS
 from umseitig.config import get_settings
@@ -34,12 +35,6 @@ from umseitig.storage.previews import apply_edits
 
 log = logging.getLogger(__name__)
 
-MODEL_NAME = "tinylens/image-orientation-small"
-MODEL_REVISION = "dfe36fa8bc66cd6242cde1fc85baba2053c60763"
-MODEL_SHA256 = "df53b42101d5b9eaf9acbfb88b82aed9ea491118c2f81b981571f971ceb0ee3c"
-MODEL_URL = (
-    f"https://huggingface.co/{MODEL_NAME}/resolve/{MODEL_REVISION}/onnx/model_quantized.onnx"
-)
 PREPROCESSING = "letterbox-224"
 SIZE = 224
 PAD = (128, 128, 128)

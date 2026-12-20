@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from tests.test_analysis import add_photo, front_of, save
 from tests.test_import_models import make_side, make_source
-from umseitig.ai import orientation, schedule
+from umseitig.ai import orientation, orientation_model, schedule
 from umseitig.ai.orientation import Detection, detect, detection_from_probs, preprocess
 from umseitig.ai.origin import set_origin
 from umseitig.analysis import pairs
@@ -120,11 +120,14 @@ def back_of(db: Session, side: PhotoSide) -> PhotoSide:
     ).one()
 
 
-def reading_for(db: Session, side: PhotoSide) -> Reading:
+def reading_for(
+    db: Session, side: PhotoSide, revision: str = orientation_model.MODEL_REVISION
+) -> Reading:
     row = Reading(
         side_id=side.id,
         task="orientation",
         model="m",
+        model_version=revision,
         prompt_version="1",
         edit_version=side.edit_version,
     )
@@ -289,8 +292,8 @@ def test_a_front_and_a_back_of_a_visible_photo_are_queued_once(
 
     found = jobs(db)
     assert {j.dedupe_key for j in found} == {
-        f"orientation:{side.id}:0",
-        f"orientation:{back.id}:0",
+        f"orientation:{side.id}:0:{orientation_model.MODEL_REVISION}",
+        f"orientation:{back.id}:0:{orientation_model.MODEL_REVISION}",
     }
     assert {j.priority for j in found} == {Priority.AI}
     assert {j.type for j in found} == {"orientation.detect"}  # no `ai.` prefix: the main loop
@@ -348,6 +351,29 @@ def test_a_side_with_a_reading_for_this_version_is_not_queued(
     assert len(queue_for(db, side, settings)) == 1
 
 
+def test_a_reading_of_another_model_leads_to_a_new_job(
+    db: Session, side: PhotoSide, settings: Settings, model: Path
+) -> None:
+    reading_for(db, side, revision="an-older-revision")
+    db.commit()
+
+    (job,) = queue_for(db, side, settings)
+
+    assert job.dedupe_key == f"orientation:{side.id}:0:{orientation_model.MODEL_REVISION}"
+
+
+def test_the_search_queues_a_side_whose_reading_is_of_another_model(
+    db: Session, side: PhotoSide, settings: Settings, model: Path
+) -> None:
+    reading_for(db, side, revision="an-older-revision")
+    reading_for(db, back_of(db, side))
+    db.commit()
+
+    pairs.search_job({})
+
+    assert [j.payload["side_id"] for j in jobs(db)] == [str(side.id)]
+
+
 def test_a_version_that_failed_for_good_is_not_queued_again(
     db: Session, side: PhotoSide, settings: Settings, model: Path
 ) -> None:
@@ -371,7 +397,9 @@ def test_a_finished_render_queues_the_orientation(
             "media_type": file.media_type,
         }
     )
-    assert [j.dedupe_key for j in jobs(db)] == [f"orientation:{side.id}:0"]
+    assert [j.dedupe_key for j in jobs(db)] == [
+        f"orientation:{side.id}:0:{orientation_model.MODEL_REVISION}"
+    ]
 
 
 def test_the_search_queues_the_sides_that_lack_a_reading(
@@ -384,7 +412,9 @@ def test_the_search_queues_the_sides_that_lack_a_reading(
     pairs.search_job({})
     pairs.search_job({})
 
-    assert [j.dedupe_key for j in jobs(db)] == [f"orientation:{side.id}:0"]
+    assert [j.dedupe_key for j in jobs(db)] == [
+        f"orientation:{side.id}:0:{orientation_model.MODEL_REVISION}"
+    ]
 
 
 def test_the_search_does_not_queue_without_a_model_file(db: Session, side: PhotoSide) -> None:
@@ -440,10 +470,10 @@ def test_the_job_stores_the_reading_and_suggests(
     assert (row.side_id, row.reader_slot, row.model, row.edit_version) == (
         side.id,
         None,
-        orientation.MODEL_NAME,
+        orientation_model.MODEL_NAME,
         0,
     )
-    assert row.model_version == orientation.MODEL_REVISION
+    assert row.model_version == orientation_model.MODEL_REVISION
     assert row.result == {"rotation": 90, "confidence": 0.97}
     assert row.error is None and row.duration_ms is not None
     (found,) = rotation_suggestions(db)
@@ -535,9 +565,9 @@ def test_a_changed_rotation_requeues_the_readings_through_the_hook(
 
 def test_the_dockerfile_pins_the_model_the_code_expects() -> None:
     text = (REPO / "Dockerfile").read_text()
-    assert orientation.MODEL_URL in text
-    assert f"sha256:{orientation.MODEL_SHA256}" in text
-    assert orientation.MODEL_REVISION in orientation.MODEL_URL
+    assert orientation_model.MODEL_URL in text
+    assert f"sha256:{orientation_model.MODEL_SHA256}" in text
+    assert orientation_model.MODEL_REVISION in orientation_model.MODEL_URL
     assert "/app/models/orientation.onnx" in text
     assert str(Settings(secret_key="t" * 32).orientation_model) == "/app/models/orientation.onnx"
 
@@ -551,12 +581,12 @@ def real_model() -> Path:
     if not path.is_file():
         MODELS_CACHE.mkdir(parents=True, exist_ok=True)
         try:
-            with urllib.request.urlopen(orientation.MODEL_URL, timeout=60) as response:  # noqa: S310
+            with urllib.request.urlopen(orientation_model.MODEL_URL, timeout=60) as response:  # noqa: S310
                 data = response.read()
         except OSError:
             pytest.skip("the orientation model cannot be downloaded (offline)")
         path.write_bytes(data)
-    if hashlib.sha256(path.read_bytes()).hexdigest() != orientation.MODEL_SHA256:
+    if hashlib.sha256(path.read_bytes()).hexdigest() != orientation_model.MODEL_SHA256:
         path.unlink()
         pytest.fail("the orientation model does not match its pinned sha256")
     return path
