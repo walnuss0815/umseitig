@@ -14,8 +14,8 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from umseitig.ai.origin import clear_origin, is_empty, origin_field, set_origin
-from umseitig.ai.suggest import field_of
+from umseitig.ai.origin import clear_origin, is_empty, origin_field, over_confirmed, set_origin
+from umseitig.ai.suggest import field_of, period_wishes, queue_period, sync
 from umseitig.db import lock_rows
 from umseitig.library.albums import album_detail, lock_album, set_period
 from umseitig.library.dates import parse_date
@@ -64,6 +64,9 @@ class SuggestionOut(BaseModel):
     state: str
     sources: list[SourceOut]
     candidates: list[dict[str, Any]] | None
+    # an open suggestion for a field a person set (or nobody vouches for): accept-all and the
+    # period apply leave it alone, only a single accept overwrites it
+    over_confirmed: bool
     # the version of the photo (or album) to send when accepting
     target_version: int
     created_at: datetime
@@ -74,9 +77,21 @@ def outputs(db: Session, items: list[Suggestion]) -> list[SuggestionOut]:
     wanted = {uuid.UUID(i) for s in items for i in s.reading_ids}
     readings = {r.id: r for r in db.scalars(select(Reading).where(Reading.id.in_(wanted)))}
     photos = {
-        p.id: p.version
+        p.id: p
         for p in db.scalars(
             select(Photo).where(Photo.id.in_({s.photo_id for s in items if s.photo_id}))
+        )
+    }
+    origins = {
+        (o.photo_id, o.field): o.origin
+        for o in db.scalars(select(FieldOrigin).where(FieldOrigin.photo_id.in_(list(photos))))
+    }
+    sides = {
+        x.id: x.kind
+        for x in db.scalars(
+            select(PhotoSide).where(
+                PhotoSide.id.in_({s.side_id for s in items if s.field == "rotation" and s.side_id})
+            )
         )
     }
     albums = {
@@ -93,7 +108,13 @@ def outputs(db: Session, items: list[Suggestion]) -> list[SuggestionOut]:
             if (r := readings.get(uuid.UUID(i))) is not None
         ]
         candidates = s.value.get("candidates") if isinstance(s.value, dict) else None
-        target = photos[s.photo_id] if s.photo_id else albums[s.album_id]  # type: ignore[index]
+        target = photos[s.photo_id].version if s.photo_id else albums[s.album_id]  # type: ignore[index]
+        over = False
+        if s.photo_id and s.state == "open":
+            kind = sides.get(s.side_id) if s.field == "rotation" and s.side_id else None
+            field = None if s.field == "rotation" and kind is None else origin_field(s.field, kind)
+            if field:
+                over = over_confirmed(photos[s.photo_id], field, origins.get((s.photo_id, field)))
         out.append(
             SuggestionOut(
                 id=s.id,
@@ -106,6 +127,7 @@ def outputs(db: Session, items: list[Suggestion]) -> list[SuggestionOut]:
                 state=s.state,
                 sources=sources,
                 candidates=candidates,
+                over_confirmed=over,
                 target_version=target,
                 created_at=s.created_at,
                 decided_at=s.decided_at,
@@ -192,17 +214,50 @@ def _decide(s: Suggestion, user: User, *, edited: bool) -> None:
     s.decided_by, s.decided_at = user.id, now()
 
 
-def apply_to_photo(db: Session, user: User, photo: Photo, s: Suggestion, value: Any = None) -> bool:
-    """Writes the suggestion into the locked photo. Returns whether a field changed."""
-    side = db.get(PhotoSide, s.side_id) if s.field == "rotation" and s.side_id else None
-    if s.field == "rotation" and (
-        side is None or side.photo_id != photo.id or side.kind not in ("front", "back")
+def rotation_side(db: Session, photo: Photo, s: Suggestion) -> PhotoSide | None:
+    """The side a rotation suggestion is for, or None if it is no side of the photo any more:
+    swapped away, discarded or removed since."""
+    side = db.get(PhotoSide, s.side_id) if s.side_id else None
+    if (
+        side is None
+        or side.photo_id != photo.id
+        or side.kind not in ("front", "back")
+        or side.discarded_at is not None
     ):
-        raise refuse(409, "not_open")  # the side was swapped away or removed since
+        return None
+    return side
+
+
+def overwrites(db: Session, photo: Photo, s: Suggestion) -> bool:
+    """Whether the open suggestion would replace a value that is not the analysis's own."""
+    side = rotation_side(db, photo, s) if s.field == "rotation" else None
+    field = origin_field(s.field, side.kind if side else None)
+    if field is None or (s.field == "rotation" and side is None):
+        return False
+    origin = db.scalar(
+        select(FieldOrigin.origin).where(
+            FieldOrigin.photo_id == photo.id, FieldOrigin.field == field
+        )
+    )
+    return over_confirmed(photo, field, origin)
+
+
+def apply_to_photo(
+    db: Session,
+    user: User,
+    photo: Photo,
+    s: Suggestion,
+    value: Any = None,
+    batch: uuid.UUID | None = None,
+) -> bool:
+    """Writes the suggestion into the locked photo. Returns whether a field changed."""
+    side = rotation_side(db, photo, s) if s.field == "rotation" else None
+    if s.field == "rotation" and side is None:
+        raise refuse(409, "not_open")
     field = origin_field(s.field, side.kind if side else None)
     assert field is not None  # noqa: S101
     new, edited = _photo_value(db, photo, s, value)
-    changed = write_field(db, photo, field, new, user.id, None)
+    changed = write_field(db, photo, field, new, user.id, batch)
     if not is_empty(field, field_value(photo, field)):
         set_origin(db, photo.id, field, "manual" if edited else "accepted", user.id, s.id)
     if side is not None and changed:
@@ -278,6 +333,8 @@ def accept(
         if s.state != "open":
             raise refuse(409, "not_open")
         _decide(s, user, edited=apply_to_album(album, s, value))
+        if s.field == "period":
+            queue_period(db, album)  # its photos may be dated by the new period
     db.flush()
     return outputs(db, [s])[0]
 
@@ -295,55 +352,70 @@ def ignore(db: Session, user: User, suggestion_id: uuid.UUID) -> SuggestionOut:
 def accept_all(db: Session, user: User, photo_id: uuid.UUID, version: int) -> PhotoOut:
     photo = _open_photo(db, photo_id, version)
     changed = False
-    for s in db.scalars(
+    open_ = db.scalars(
         select(Suggestion)
         .where(Suggestion.photo_id == photo_id, Suggestion.state == "open")
         .order_by(Suggestion.created_at, Suggestion.id)
         .with_for_update()
-    ):
-        changed |= apply_to_photo(db, user, photo, s)
+    )
+    for s in list(open_):
+        if s.field == "rotation" and rotation_side(db, photo, s) is None:
+            s.state = "replaced"  # its side is gone
+        elif not overwrites(db, photo, s):  # those wait for a person to accept them one by one
+            changed |= apply_to_photo(db, user, photo, s)
     if changed:
         photo.version += 1
     return photo_out(db, photo)
 
 
-def apply_period(
-    db: Session, user: User, album_id: uuid.UUID, version: int | None
-) -> dict[str, Any]:
-    """Dates the album's undated photos with its period: the period's precision, approximate."""
+def apply_period(db: Session, user: User, album_id: uuid.UUID, version: int) -> dict[str, Any]:
+    """Accepts the album-period date suggestions of the undated photos of the album in one batch.
+
+    A photo gets its suggestion made here if it has none yet. One with another open date
+    suggestion (a reading gave a date) or an ignored period is left to a person, and so is one
+    with a date text (`13.5.`).
+    """
     album = lock_album(db, album_id)
-    if version is not None and album.version != version:
+    if album.version != version:
         raise refuse(
             409, "version_conflict", current=album_detail(db, album).model_dump(mode="json")
         )
     if not album.period_text:
         raise refuse(422, "no_period")
-    parsed = parse_date(album.period_text, today=datetime.now(UTC).date())
-    if parsed.value is None or parsed.precision is None:
-        raise refuse(422, parsed.error or "unrecognised")
-    value = {
-        "value": parsed.value.isoformat(),
-        "precision": parsed.precision,
-        "approximate": True,
-        "text": album.period_text,
-    }
+    today = datetime.now(UTC).date()
+    wishes = period_wishes(album, today)
+    if not wishes:
+        raise refuse(422, parse_date(album.period_text, today=today).error or "unrecognised")
     members = db.scalars(select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album.id))
     batch, changed = uuid.uuid7(), 0
     for photo in lock_rows(db, Photo, members):
-        # a text without a date (`13.5.`) is a person's note and stays
         if not usable(photo) or photo.date_value is not None or photo.date_text:
             continue
-        write_field(db, photo, "date", value, user.id, batch)
-        set_origin(db, photo.id, "date", "accepted", user.id)
-        photo.version += 1
-        changed += 1
+        others = db.scalar(
+            select(Suggestion.id)
+            .where(
+                Suggestion.photo_id == photo.id,
+                Suggestion.field == "date",
+                Suggestion.state == "open",
+                Suggestion.origin != "album_period",
+            )
+            .limit(1)
+        )
+        suggestion = sync(db, photo, "date", wishes) if others is None else None
+        if suggestion is not None and apply_to_photo(db, user, photo, suggestion, None, batch):
+            photo.version += 1
+            changed += 1
     return {"changed": changed, "batch_id": batch}
 
 
 def undo_auto(
     db: Session, user: User, photo_ids: list[uuid.UUID] | None, album_id: uuid.UUID | None
 ) -> int:
-    """Restores the dates that were saved unreviewed and forgets their origin."""
+    """Restores the dates that were saved unreviewed and forgets their origin.
+
+    The suggestion that was saved is open again, so a person can still accept it. The undo is a
+    person's write of the date, which also keeps the auto-save from taking it a second time.
+    """
     if (photo_ids is None) == (album_id is None):
         raise refuse(422, "one_target_required")
     if album_id is not None:
@@ -381,7 +453,7 @@ def undo_auto(
             continue
         write_field(db, photo, "date", saved.old_value, user.id, batch)
         clear_origin(db, photo.id, "date")
-        s.state, s.decided_by, s.decided_at = "undone", user.id, now()
+        s.state, s.decided_by, s.decided_at = "open", None, None
         photo.version += 1
         undone += 1
     return undone

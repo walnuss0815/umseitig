@@ -20,6 +20,7 @@ from tests.suggesthelpers import (
     origin_of,
     run,
     run_album,
+    set_year,
     suggestions,
 )
 from tests.test_suggestions import auto_on, envelope, two_readers
@@ -624,6 +625,10 @@ def test_the_album_period_dates_the_undated_photos(
     assert photo.version == versions[photo.id] + 1
     origin = origin_of(db, photo, "date")
     assert origin is not None and origin.origin == "accepted" and origin.set_by == user_id(db)
+    # the period suggestion of the photo was accepted
+    (accepted,) = suggestions(db, photo, "date", state="accepted")
+    assert (accepted.origin, accepted.decided_by) == ("album_period", user_id(db))
+    assert origin.suggestion_id == accepted.id
     (change,) = db.scalars(select(ChangeLog).where(ChangeLog.photo_id == photo.id))
     assert str(change.batch_id) == response.json()["batch_id"]
     for untouched in (typed, dated, hidden, outside):
@@ -639,14 +644,14 @@ def test_the_period_apply_can_be_undone_as_a_batch(
     album = make_album(db, date(1974, 1, 1), date(1974, 12, 31))
     s = make_photo(db, settings, album=album)
     editor = login_as("editor")
-    batch = apply_period(editor, album).json()["batch_id"]
+    batch = apply_period(editor, album, version=album.version).json()["batch_id"]
     assert editor.post(f"/api/v1/changes/{batch}/undo").status_code == 200
     assert photo_row(db, s.photo).date_value is None
 
 
 def test_the_period_apply_needs_a_period(db: Session, settings: Settings, login_as: Login) -> None:
     album = make_album(db)
-    response = apply_period(login_as("editor"), album)
+    response = apply_period(login_as("editor"), album, version=album.version)
     assert (response.status_code, response.json()["detail"]) == (422, "no_period")
 
 
@@ -662,11 +667,39 @@ def test_the_period_apply_checks_the_album_version(
     assert apply_period(editor, album, version=album.version).status_code == 200
 
 
+def test_the_period_apply_needs_the_album_version(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db, date(1974, 1, 1), date(1974, 12, 31))
+    assert apply_period(login_as("editor"), album).status_code == 422
+
+
 def test_the_period_apply_of_an_unknown_album(login_as: Login) -> None:
     response = login_as("editor").post(
-        "/api/v1/albums/00000000-0000-0000-0000-000000000009/period/apply", json={}
+        "/api/v1/albums/00000000-0000-0000-0000-000000000009/period/apply", json={"version": 1}
     )
     assert response.status_code == 404
+
+
+def test_the_period_apply_leaves_photos_with_another_decision(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db, date(1974, 6, 1), date(1974, 8, 31), period_text="Sommer 1974")
+    read = make_photo(db, settings, album=album)  # a reading gave a date: a person reviews it
+    add_reading(db, read.back, back_result(date="14.6.74"))
+    run(db, read.photo)
+    ignored = make_photo(db, settings, album=album)
+    run(db, ignored.photo)
+    (period,) = suggestions(db, ignored.photo, "date")
+    period.state = "ignored"
+    db.commit()
+    plain = make_photo(db, settings, album=album)
+    response = apply_period(login_as("editor"), album, version=album.version)
+    assert response.json()["changed"] == 1
+    assert photo_row(db, plain.photo).date_value is not None
+    assert photo_row(db, read.photo).date_value is None
+    assert photo_row(db, ignored.photo).date_value is None
+    assert len(suggestions(db, read.photo, "date")) == 1  # still open
 
 
 # --- undo of auto-saved dates ----------------------------------------------------------------
@@ -694,8 +727,9 @@ def test_undo_one_auto_saved_date(db: Session, settings: Settings, login_as: Log
     assert (first.date_value, first.date_precision, first.date_text) == (None, None, None)
     assert first.version == after_auto + 1
     assert origin_of(db, first, "date") is None
-    (undone,) = suggestions(db, first, "date", state="undone")
-    assert undone.decided_by == user_id(db)
+    # the suggestion is open again: a person can accept it after all
+    (reopened,) = suggestions(db, first, "date")
+    assert reopened.value["value"] == "1974-06-14T12:00:00"
     assert db.get_one(Photo, two.photo.id).date_value is not None
     assert origin_of(db, two.photo, "date").origin == "auto"  # type: ignore[union-attr]
     changes = list(
@@ -706,10 +740,10 @@ def test_undo_one_auto_saved_date(db: Session, settings: Settings, login_as: Log
         )
     )
     assert [c.changed_by for c in changes] == [None, user_id(db)]
-    # the undone value is not saved again
+    # a person wrote the date last, so it is not saved again, and the suggestion stays
     run(db, first)
     assert photo_row(db, first).date_value is None
-    assert suggestions(db, first, "date") == []
+    assert [x.id for x in suggestions(db, first, "date")] == [reopened.id]
 
 
 def test_undo_the_auto_saved_dates_of_an_album(
@@ -890,3 +924,208 @@ def test_the_ai_settings(db: Session, login_as: Login) -> None:
     assert admin.put("/api/v1/ai/settings", json={"auto_save_dates": "yes"}).status_code == 422
     admin.put("/api/v1/ai/settings", json={"auto_save_dates": False})
     assert admin.get("/api/v1/ai/settings").json()["auto_save_dates"] is False
+
+
+# --- a person's write, confirmed values ------------------------------------------------------
+
+
+def test_a_patch_retires_the_suggestion_so_accept_all_leaves_the_value(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    editor = login_as("editor")
+    patched = editor.patch(
+        f"/api/v1/photos/{s.photo.id}",
+        json={"version": s.photo.version, "back_names": "Opa Hans"},
+    )
+    assert patched.status_code == 200
+    response = editor.post(
+        f"/api/v1/photos/{s.photo.id}/suggestions/accept-all",
+        json={"version": patched.json()["version"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["back_names"] == "Opa Hans"
+    assert response.json()["origins"]["back_names"] == "manual"
+    assert response.json()["back_text"] == "Opa im Garten\n14.6.74"
+
+
+def confirmed_caption(db: Session, settings: Settings, origin: str = "manual") -> Any:
+    s = make_photo(db, settings, caption="Mein Titel")
+    set_origin(db, s.photo.id, "caption", origin, None)
+    db.commit()
+    add_reading(db, s.front, front_result("Etwas anderes"))
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    return s
+
+
+def test_a_suggestion_over_a_confirmed_value_is_flagged(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = confirmed_caption(db, settings)
+    body = login_as("editor").get("/api/v1/suggestions", params={"photo_id": str(s.photo.id)})
+    flags = {x["field"]: x["over_confirmed"] for x in body.json()}
+    assert flags == {"caption": True, "names": False, "back_text": False, "date": False}
+
+
+def test_a_suggestion_over_a_value_without_an_origin_is_flagged(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = make_photo(db, settings, caption="von früher")
+    add_reading(db, s.front, front_result("Neu"))
+    run(db, s.photo)
+    (item,) = login_as("editor").get("/api/v1/suggestions").json()
+    assert item["over_confirmed"] is True
+
+
+def test_an_auto_value_is_not_confirmed(db: Session, settings: Settings, login_as: Login) -> None:
+    s = confirmed_caption(db, settings, "auto")
+    items = login_as("editor").get("/api/v1/suggestions", params={"photo_id": str(s.photo.id)})
+    assert not any(x["over_confirmed"] for x in items.json())
+
+
+def test_accept_all_skips_a_suggestion_over_a_confirmed_value(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = confirmed_caption(db, settings, "accepted")
+    version = photo_row(db, s.photo).version
+    response = login_as("editor").post(
+        f"/api/v1/photos/{s.photo.id}/suggestions/accept-all", json={"version": version}
+    )
+    body = response.json()
+    assert (body["caption"], body["back_names"]) == ("Mein Titel", "Opa")
+    assert [x.field for x in suggestions(db, s.photo)] == ["caption"]  # still open
+
+
+def test_one_explicit_accept_may_overwrite_a_confirmed_value(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = confirmed_caption(db, settings, "manual")
+    (caption,) = suggestions(db, s.photo, "caption")
+    response = accept(login_as("editor"), caption, photo_row(db, s.photo).version)
+    assert response.status_code == 200 and response.json()["state"] == "accepted"
+    photo = photo_row(db, s.photo)
+    assert photo.caption == "Etwas anderes"
+    origin = origin_of(db, photo, "caption")
+    assert origin is not None and origin.origin == "accepted" and origin.set_by == user_id(db)
+    (change,) = db.scalars(select(ChangeLog).where(ChangeLog.field == "caption"))
+    assert (change.old_value, change.changed_by) == ("Mein Titel", user_id(db))
+
+
+def test_a_period_apply_never_touches_a_confirmed_date(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db, date(1974, 1, 1), date(1974, 12, 31))
+    s = make_photo(db, settings, album=album)
+    set_year(s.photo)
+    set_origin(db, s.photo.id, "date", "manual", None)
+    db.commit()
+    response = apply_period(login_as("editor"), album, version=album.version)
+    assert response.json()["changed"] == 0
+    assert photo_row(db, s.photo).date_text == "1970"
+
+
+# --- origins and the auto filter -------------------------------------------------------------
+
+
+def test_the_photo_tells_where_each_field_comes_from(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = auto_saved_photo(db, settings)
+    set_origin(db, s.photo.id, "caption", "accepted", None)
+    set_origin(db, s.photo.id, "front.rotation", "manual", None)
+    db.commit()
+    editor = login_as("editor")
+    body = editor.get(f"/api/v1/photos/{s.photo.id}").json()
+    assert body["origins"] == {"date": "auto", "caption": "accepted", "front.rotation": "manual"}
+    plain = make_photo(db, settings)
+    assert editor.get(f"/api/v1/photos/{plain.photo.id}").json()["origins"] == {}
+
+
+def test_the_grid_filters_by_auto_saved_dates(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    auto = auto_saved_photo(db, settings)
+    other = make_photo(db, settings)
+    set_year(other.photo)
+    set_origin(db, other.photo.id, "date", "manual", None)
+    db.commit()
+    editor = login_as("editor")
+
+    def listed(**params: Any) -> set[str]:
+        return {i["id"] for i in editor.get("/api/v1/photos", params=params).json()["items"]}
+
+    assert listed(auto_dates="true") == {str(auto.photo.id)}
+    assert listed() == {str(auto.photo.id), str(other.photo.id)}
+
+
+# --- rotations of a side that is gone --------------------------------------------------------
+
+
+def test_a_rotation_of_a_discarded_side_cannot_be_accepted(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = make_photo(db, settings)
+    suggestion = rotation_suggestion(db, s, s.back, 90)
+    s.back.discarded_at = s.photo.created_at
+    db.commit()
+    response = accept(login_as("editor"), suggestion, s.photo.version)
+    assert (response.status_code, response.json()["detail"]) == (409, "not_open")
+
+
+def test_accept_all_retires_a_rotation_it_cannot_apply(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    gone = rotation_suggestion(db, s, s.back, 90)
+    s.back.discarded_at = s.photo.created_at
+    db.commit()
+    response = login_as("editor").post(
+        f"/api/v1/photos/{s.photo.id}/suggestions/accept-all",
+        json={"version": photo_row(db, s.photo).version},
+    )
+    assert response.status_code == 200 and response.json()["back_names"] == "Opa"
+    db.refresh(gone)
+    assert gone.state == "replaced"
+
+
+# --- progress and the album period ------------------------------------------------------------
+
+
+def test_a_reading_without_a_result_is_not_a_review(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db)
+    failed = make_photo(db, settings, album=album)
+    add_reading(db, failed.back, None, error="timeout")
+    good = make_photo(db, settings, album=album)
+    add_reading(db, good.back, back_result(text="", date=None))
+    run(db, good.photo)
+    (item,) = (
+        a for a in login_as("editor").get("/api/v1/albums").json() if a["id"] == str(album.id)
+    )
+    assert item["reviewed_count"] == 1
+
+
+def test_a_new_album_period_queues_the_suggestions_of_its_photos(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db)
+    s = make_photo(db, settings, album=album)
+    editor = login_as("editor")
+    response = editor.patch(
+        f"/api/v1/albums/{album.id}", json={"period_text": "Sommer 1974", "version": album.version}
+    )
+    assert response.status_code == 200
+    db.expire_all()
+    (job,) = db.scalars(select(Job).where(Job.type == "suggest.photo"))
+    assert job.payload == {"photo_id": str(s.photo.id)}
+    # a rename is no new period
+    editor.patch(
+        f"/api/v1/albums/{album.id}", json={"name": "Neu", "version": response.json()["version"]}
+    )
+    assert len(list(db.scalars(select(Job).where(Job.type == "suggest.photo")))) == 1

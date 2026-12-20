@@ -44,6 +44,7 @@ from umseitig.models import (
     AlbumPhoto,
     ChangeLog,
     ExportItem,
+    FieldOrigin,
     Photo,
     PhotoSide,
     PhotoTag,
@@ -104,7 +105,11 @@ def _quality(front: PhotoSide | None) -> QualityOut | None:
 
 
 def _build(
-    photo: Photo, sides: dict[str, PhotoSide], albums: Iterable[Any], quality: bool
+    photo: Photo,
+    sides: dict[str, PhotoSide],
+    albums: Iterable[Any],
+    origins: dict[str, str],
+    quality: bool,
 ) -> PhotoOut:
     return PhotoOut(
         id=photo.id,
@@ -127,11 +132,12 @@ def _build(
         tags=[TagRef(id=t.id, name=t.name) for t in sorted(photo.tags, key=lambda t: t.name_key)],
         deleted_at=photo.deleted_at,
         quality=_quality(sides.get("front")) if quality else None,
+        origins=origins,
     )
 
 
 def photo_outs(db: Session, photos: Sequence[Photo], *, quality: bool = False) -> list[PhotoOut]:
-    """Several photos in two queries, tags apart; `quality` is for editors."""
+    """Several photos in three queries, tags apart; `quality` is for editors."""
     ids = [p.id for p in photos]
     sides: dict[uuid.UUID, dict[str, PhotoSide]] = {i: {} for i in ids}
     for side in db.scalars(
@@ -150,7 +156,14 @@ def photo_outs(db: Session, photos: Sequence[Photo], *, quality: bool = False) -
     )
     for photo_id, album_id, name in rows:
         albums[photo_id].append((album_id, name))
-    return [_build(p, sides[p.id], albums[p.id], quality) for p in photos]
+    origins: dict[uuid.UUID, dict[str, str]] = {i: {} for i in ids}
+    for photo_id, field, origin in db.execute(
+        select(FieldOrigin.photo_id, FieldOrigin.field, FieldOrigin.origin).where(
+            FieldOrigin.photo_id.in_(ids)
+        )
+    ):
+        origins[photo_id][field] = origin
+    return [_build(p, sides[p.id], albums[p.id], origins[p.id], quality) for p in photos]
 
 
 def photo_out(db: Session, photo: Photo, *, quality: bool = False) -> PhotoOut:
@@ -203,6 +216,7 @@ def photo_page(
     crop_check: bool,
     rescan: bool,
     open_suggestions: bool,
+    auto_dates: bool,
     cursor: str | None,
     limit: int,
     exported: bool | None = None,
@@ -238,6 +252,14 @@ def photo_page(
     if open_suggestions:
         query = query.where(
             exists().where(Suggestion.photo_id == Photo.id, Suggestion.state == "open")
+        )
+    if auto_dates:
+        query = query.where(
+            exists().where(
+                FieldOrigin.photo_id == Photo.id,
+                FieldOrigin.field == "date",
+                FieldOrigin.origin == "auto",
+            )
         )
     if cursor:
         query = query.where(_after(cursor))

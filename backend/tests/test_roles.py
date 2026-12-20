@@ -133,7 +133,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("POST", "/api/v1/suggestions/{suggestion}/accept", {"version": 1}, "editor"),
     ("POST", "/api/v1/suggestions/{suggestion}/ignore", None, "editor"),
     ("POST", "/api/v1/photos/{photo}/suggestions/accept-all", {"version": 1}, "editor"),
-    ("POST", "/api/v1/albums/{album}/period/apply", {}, "editor"),
+    ("POST", "/api/v1/albums/{album}/period/apply", {"version": 1}, "editor"),
     ("POST", "/api/v1/ai/auto/undo", {"photo_ids": []}, "editor"),
 ]
 

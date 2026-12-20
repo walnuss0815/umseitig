@@ -9,6 +9,7 @@ from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.ai.rows import delete_ai_rows
+from umseitig.ai.suggest import queue_period
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession, lock_rows
 from umseitig.imports.schemas import AlbumName
@@ -169,6 +170,7 @@ def _summaries(db: Session, albums: list[Album]) -> dict[uuid.UUID, AlbumOut]:
         Reading.side_id == PhotoSide.id,
         PhotoSide.photo_id == Photo.id,
         Reading.task != "orientation",
+        Reading.result.is_not(None),
     )
     open_ = exists().where(Suggestion.photo_id == Photo.id, Suggestion.state == "open")
     reviewed = {
@@ -299,6 +301,7 @@ def patch_album(
         return JSONResponse(status_code=409, content=content)
     if "name" in body.model_fields_set and body.name is None:
         raise HTTPException(status_code=422, detail="invalid_name")
+    period = album.period_text
     _apply(album, body)
     if body.name is not None:
         album.name = body.name
@@ -308,6 +311,8 @@ def patch_album(
         album.cover_side_id = body.cover_side_id
     album.version += 1
     db.flush()
+    if album.period_text != period:
+        queue_period(db, album)  # its photos may be dated by the new period
     return album_detail(db, album)
 
 

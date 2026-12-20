@@ -10,8 +10,9 @@ Rules:
   What counts as empty is `is_empty`; a rotation is never empty, 0 is a value.
 - A value restored by an undo has no known origin any more and counts as `manual`.
 - Only the fields in `ORIGIN_FIELDS` are tracked.
-- A person who sets a side's rotation retires its open rotation suggestions (`replaced`); the one
-  that is accepted is marked by the caller afterwards.
+- A write of a person (any origin but `auto`, also one that empties the field) retires the open
+  suggestions of that field (`replaced`); the one that is accepted is marked by the caller
+  afterwards. A later analysis may suggest over the value again.
 """
 
 import uuid
@@ -22,7 +23,8 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from umseitig.models import FIELD_ORIGINS, FieldOrigin, PhotoSide, Suggestion, now
+from umseitig.library.history import field_value
+from umseitig.models import FIELD_ORIGINS, FieldOrigin, Photo, PhotoSide, Suggestion, now
 
 # the fields an analysis may suggest, named as in `change_log`; tags and albums never get one
 ORIGIN_FIELDS = (
@@ -99,19 +101,33 @@ def set_origin(
         .values(photo_id=photo_id, field=field, **values)
         .on_conflict_do_update(index_elements=["photo_id", "field"], set_=values)
     )
+    if origin != "auto":
+        retire_open(db, photo_id, field)
+
+
+def retire_open(db: Session, photo_id: uuid.UUID, field: str) -> None:
+    """Sets the open suggestions for the origin field `field` of the photo to `replaced`."""
     kind, _, attribute = field.partition(".")
-    if attribute == "rotation" and origin != "auto":
+    if attribute == "rotation":
         sides = select(PhotoSide.id).where(PhotoSide.photo_id == photo_id, PhotoSide.kind == kind)
-        db.execute(
-            update(Suggestion)
-            .where(
-                Suggestion.field == "rotation",
-                Suggestion.state == "open",
-                Suggestion.side_id.in_(sides),
-            )
-            .values(state="replaced")
-            .execution_options(synchronize_session=False)
-        )
+        where = [Suggestion.field == "rotation", Suggestion.side_id.in_(sides)]
+    else:
+        names = [name for name, of in ORIGIN_OF_SUGGESTION.items() if of == field]
+        where = [Suggestion.photo_id == photo_id, Suggestion.field.in_(names)]
+    db.execute(
+        update(Suggestion)
+        .where(Suggestion.state == "open", *where)
+        .values(state="replaced")
+        .execution_options(synchronize_session=False)
+    )
+
+
+def over_confirmed(photo: Photo, field: str, origin: str | None) -> bool:
+    """Whether a suggestion for the origin field would replace a value nobody can vouch for as
+    the analysis: one that is set and whose origin is anything but `auto` (or missing)."""
+    if field.endswith(".rotation"):  # 0 is the default: only an origin row says it was set
+        return origin not in (None, "auto")
+    return not is_empty(field, field_value(photo, field)) and origin != "auto"
 
 
 def is_confirmed(db: Session, photo_id: uuid.UUID, field: str) -> bool:
@@ -136,5 +152,6 @@ def record_person_write(
     """After a person (or an undo) changed the field to `value`: `manual`, or no row if empty."""
     if is_empty(field, value):
         clear_origin(db, photo_id, field)
+        retire_open(db, photo_id, field)
     else:
         set_origin(db, photo_id, field, "manual", user_id)

@@ -63,6 +63,9 @@ class PhotoOut(BaseModel):
     tags: list[TagRef]
     deleted_at: datetime | None
     quality: QualityOut | None = None  # of the front, editors only
+    # who set the current value of a field (manual, accepted, auto, merged); fields nobody set,
+    # or that are empty, are missing
+    origins: dict[str, str]
 
 
 class PhotoItem(BaseModel):

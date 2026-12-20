@@ -2021,7 +2021,7 @@ export interface components {
         /** PeriodIn */
         PeriodIn: {
             /** Version */
-            version?: number | null;
+            version: number;
         };
         /** PeriodOut */
         PeriodOut: {
@@ -2108,6 +2108,10 @@ export interface components {
             longitude: number | null;
             /** Origin Album Id */
             origin_album_id: string | null;
+            /** Origins */
+            origins: {
+                [key: string]: string;
+            };
             /** Own Description */
             own_description: string | null;
             /** Place Name */
@@ -2569,6 +2573,8 @@ export interface components {
             id: string;
             /** Origin */
             origin: string;
+            /** Over Confirmed */
+            over_confirmed: boolean;
             /** Photo Id */
             photo_id: string | null;
             /** Side Id */
@@ -4336,6 +4342,7 @@ export interface operations {
                 exported?: boolean | null;
                 rescan?: boolean;
                 open_suggestions?: boolean;
+                auto_dates?: boolean;
                 cursor?: string | null;
                 limit?: number;
             };

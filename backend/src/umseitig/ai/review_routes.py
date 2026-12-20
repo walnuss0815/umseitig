@@ -36,7 +36,7 @@ class VersionIn(BaseModel):
 class PeriodIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    version: int | None = None
+    version: int
 
 
 class PeriodOut(BaseModel):

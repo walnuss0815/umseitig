@@ -38,6 +38,7 @@ def list_photos(
     exported: bool | None = None,
     rescan: bool = False,
     open_suggestions: bool = False,
+    auto_dates: bool = False,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = photos.PAGE,
 ) -> PhotoPage:
@@ -50,6 +51,7 @@ def list_photos(
         exported=exported,
         rescan=rescan and at_least(Role(user.role), Role.editor),  # the quality is for editors
         open_suggestions=open_suggestions,
+        auto_dates=auto_dates,
         cursor=cursor,
         limit=limit,
     )

@@ -10,14 +10,17 @@ Rules:
   swap) and edit version count, the latest good one of each reader.
 - At most one open suggestion per photo and field (album and field). A different value replaces
   it (`replaced`); a value that was decided before (ignored, accepted, edited, undone, auto-saved)
-  is never made again.
-- A field is only suggested while it is empty or `auto` and the value differs from the current
-  one. A value without an origin is not touched: nobody knows who wrote it. An album field is
-  only suggested while it is empty.
-- A date is saved unreviewed (`auto`) only under the conditions of `auto_saved`.
+  is never made again, the next value of another reader comes instead.
+- A photo field gets a suggestion whenever the value differs from the current one,
+  also when a person set it: such a suggestion is flagged `over_confirmed` in the API, is never
+  taken by accept-all, and changes nothing until a person accepts it. An album field is only
+  suggested while it is empty.
+- A photo without a date read from it gets the album's period as a suggestion (`album_period`).
+- A date is saved unreviewed (`auto`) only under the conditions of `may_auto_save`.
 """
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
@@ -38,7 +41,16 @@ from umseitig.library.dates import ParsedDate, Period, parse_date, period_of
 from umseitig.library.history import field_value, side_of
 from umseitig.library.photos import context_album, write_field
 from umseitig.library.routes import album_period
-from umseitig.models import Album, FieldOrigin, Photo, PhotoSide, Reading, Suggestion, now
+from umseitig.models import (
+    Album,
+    AlbumPhoto,
+    ChangeLog,
+    Photo,
+    PhotoSide,
+    Reading,
+    Suggestion,
+    now,
+)
 from umseitig.places.lookup import is_clear, lookup
 from umseitig.places.normalise import normalise
 
@@ -77,6 +89,7 @@ class Wanted:
     key: str
     readings: list[Reading]
     side: PhotoSide | None = None
+    origin: str = "model"
 
 
 def current_readings(db: Session, side: PhotoSide | None) -> list[Reading]:
@@ -109,15 +122,17 @@ def _strings(reading: Reading, key: str) -> list[str]:
     return [i.strip() for i in items if isinstance(i, str) and i.strip()]
 
 
-def _pick(items: list[tuple[Reading, Any, str]], side: PhotoSide | None) -> Wanted | None:
-    """The first reader's value, with every reading that came to the same value."""
-    if not items:
-        return None
-    _, value, key = items[0]
-    return Wanted(value, key, [r for r, _, k in items if k == key], side)
+def _pick(items: list[tuple[Reading, Any, str]], side: PhotoSide | None) -> list[Wanted]:
+    """One wish per different value, the first reader's first, each with the readings that came
+    to that value."""
+    wishes: dict[str, Wanted] = {}
+    for reading, value, key in items:
+        wish = wishes.setdefault(key, Wanted(value, key, [], side))
+        wish.readings.append(reading)
+    return list(wishes.values())
 
 
-def _texts(readings: list[Reading], key: str, side: PhotoSide | None) -> Wanted | None:
+def _texts(readings: list[Reading], key: str, side: PhotoSide | None) -> list[Wanted]:
     return _pick([(r, t, folded(t)) for r in readings if (t := _text(r, key))], side)
 
 
@@ -139,8 +154,11 @@ class Dated:
 
     @property
     def verbatim(self) -> bool:
-        """Whether this reader's date text stands in its own back text, whitespace aside."""
-        return squeezed(self.text) in squeezed(_text(self.reading, "text") or "")
+        """Whether this reader's date text stands in its own back text as it is, whitespace aside
+        and not as part of a longer number or word."""
+        text = re.escape(squeezed(self.text))
+        back = squeezed(_text(self.reading, "text") or "")
+        return re.search(rf"(?<!\w){text}(?!\w)", back) is not None
 
 
 def _dated(readings: list[Reading], key: str, today: date, period: Period | None) -> list[Dated]:
@@ -157,29 +175,78 @@ def _dated(readings: list[Reading], key: str, today: date, period: Period | None
     return found
 
 
-def _date_wanted(dated: list[Dated], side: PhotoSide | None) -> Wanted | None:
-    if not dated:
-        return None
-    first = dated[0]
-    assert first.parsed.value is not None  # noqa: S101
+def _date_wanted(dated: list[Dated], side: PhotoSide | None) -> list[Wanted]:
+    agreement = len(dated) > 1 and len({d.key for d in dated}) == 1
+    wishes: dict[str, Wanted] = {}
+    for d in dated:
+        assert d.parsed.value is not None  # noqa: S101
+        value = {
+            "value": d.parsed.value.isoformat(),
+            "precision": d.parsed.precision,
+            "approximate": d.parsed.approximate,
+            "text": d.text,
+            "agreement": agreement,
+        }
+        wishes.setdefault(d.key, Wanted(value, d.key, [], side)).readings.append(d.reading)
+    return list(wishes.values())
+
+
+def period_wishes(album: Album, today: date) -> list[Wanted]:
+    """The album's period as the date of a photo: its precision, approximate."""
+    parsed = parse_date(album.period_text or "", today=today)
+    if parsed.value is None:
+        return []
     value = {
-        "value": first.parsed.value.isoformat(),
-        "precision": first.parsed.precision,
-        "approximate": first.parsed.approximate,
-        "text": first.text,
-        "agreement": len(dated) > 1 and len({d.key for d in dated}) == 1,
+        "value": parsed.value.isoformat(),
+        "precision": parsed.precision,
+        "approximate": True,
+        "text": album.period_text,
+        "agreement": False,
     }
-    return Wanted(value, first.key, [d.reading for d in dated], side)
+    key = f"period:{parsed.value.isoformat()}|{parsed.precision}"
+    return [Wanted(value, key, [], None, "album_period")]
 
 
-def may_auto_save(photo: Photo, dated: list[Dated], context: Period | None) -> bool:
+def _periods(db: Session, photo: Photo, context: Album | None) -> list[Period]:
+    """The periods of all albums the photo is in, set ones only."""
+    albums = {
+        a.id: a
+        for a in db.scalars(
+            select(Album)
+            .join(AlbumPhoto, AlbumPhoto.album_id == Album.id)
+            .where(AlbumPhoto.photo_id == photo.id)
+        )
+    }
+    if context is not None:
+        albums[context.id] = context
+    return [p for a in albums.values() if (p := album_period(a)) is not None]
+
+
+def _person_dated(db: Session, photo: Photo) -> bool:
+    """Whether a person ever wrote the date, also one who cleared it again."""
+    return (
+        db.scalar(
+            select(ChangeLog.id)
+            .where(
+                ChangeLog.photo_id == photo.id,
+                ChangeLog.field == "date",
+                ChangeLog.changed_by.is_not(None),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def may_auto_save(db: Session, photo: Photo, dated: list[Dated], periods: list[Period]) -> bool:
     """Whether the date may be saved without review.
 
     All of: two readers with different models read the same calculated date from the same back;
     the rules alone gave it (no album-period century switch, no error); it is not in the future
-    and lies in the album period if there is one; nobody set the date yet; each reader's date text
-    stands verbatim in its own back text. A date field with a value, auto or not, is never
-    overwritten: a new date there is only suggested.
+    and lies inside the period of every album of the photo that has one; no person set or cleared
+    the date before (the change log has no row of a person for it) and it is empty; each reader's
+    date text stands verbatim in its own back text. A date field with a value, auto or not, is
+    never overwritten: a new date there is only suggested.
     """
     if (
         len(dated) < 2
@@ -189,11 +256,10 @@ def may_auto_save(photo: Photo, dated: list[Dated], context: Period | None) -> b
         return False
     if not all(d.plain and d.verbatim for d in dated):
         return False
-    if context is not None:
-        covered = period_of(dated[0].parsed)
-        if covered.start < context.start or covered.end > context.end:
-            return False
-    return is_empty("date", field_value(photo, "date"))
+    covered = period_of(dated[0].parsed)
+    if any(covered.start < p.start or covered.end > p.end for p in periods):
+        return False
+    return is_empty("date", field_value(photo, "date")) and not _person_dated(db, photo)
 
 
 # --- places ----------------------------------------------------------------------------------
@@ -230,7 +296,7 @@ def _place(texts: list[str], places_db: Path) -> tuple[Any, str] | None:
     return None
 
 
-def _places(readings: list[Reading], places_db: Path, side: PhotoSide | None) -> Wanted | None:
+def _places(readings: list[Reading], places_db: Path, side: PhotoSide | None) -> list[Wanted]:
     items = []
     for reading in readings:
         if found := _place(_strings(reading, "places"), places_db):
@@ -241,30 +307,27 @@ def _places(readings: list[Reading], places_db: Path, side: PhotoSide | None) ->
 # --- bringing the suggestions up to date -----------------------------------------------------
 
 
-def _sync(
-    db: Session, target: Photo | Album, field: str, want: Wanted | None, side: PhotoSide | None
-) -> Suggestion | None:
-    """Makes the open suggestion of the field the wanted one, or none. Returns what is open."""
+def sync(db: Session, target: Photo | Album, field: str, wishes: list[Wanted]) -> Suggestion | None:
+    """Makes the open suggestion of the field the first wish whose value was not decided before,
+    or none. Returns what is open."""
     column = Suggestion.photo_id if isinstance(target, Photo) else Suggestion.album_id
     ours = (column == target.id, Suggestion.field == field)
-    decided = want is not None and (
-        db.scalar(
-            select(Suggestion.id)
-            .where(*ours, Suggestion.state.not_in(UNDECIDED), Suggestion.value_key == want.key)
-            .limit(1)
-        )
-        is not None
+    decided = set(
+        db.scalars(select(Suggestion.value_key).where(*ours, Suggestion.state.not_in(UNDECIDED)))
     )
-    wanted = None if decided else want
+    wanted = next((w for w in wishes if w.key not in decided), None)
     kept = None
     for old in db.scalars(
-        select(Suggestion).where(*ours, Suggestion.state == "open").order_by(Suggestion.created_at)
+        select(Suggestion)
+        .where(*ours, Suggestion.state == "open")
+        .order_by(Suggestion.created_at)
+        .with_for_update()
     ):
         if wanted is not None and kept is None and old.value_key == wanted.key:
             kept = old
             old.value = wanted.value
             old.reading_ids = [str(r.id) for r in wanted.readings]
-            old.side_id = side.id if side else None
+            old.side_id = wanted.side.id if wanted.side else None
         else:
             old.state = "replaced"
     if wanted is None or kept is not None:
@@ -272,11 +335,11 @@ def _sync(
     new = Suggestion(
         photo_id=target.id if isinstance(target, Photo) else None,
         album_id=target.id if isinstance(target, Album) else None,
-        side_id=side.id if side else None,
+        side_id=wanted.side.id if wanted.side else None,
         field=field,
         value=wanted.value,
         value_key=wanted.key,
-        origin="model",
+        origin=wanted.origin,
         reading_ids=[str(r.id) for r in wanted.readings],
     )
     db.add(new)
@@ -284,17 +347,10 @@ def _sync(
     return new
 
 
-def _replaceable(db: Session, photo: Photo, field: str, want: Wanted) -> bool:
-    origin_field = ORIGIN_OF_SUGGESTION[field]
-    current = field_value(photo, origin_field)
-    if is_empty(origin_field, current):
-        return True
-    origin = db.scalar(
-        select(FieldOrigin.origin).where(
-            FieldOrigin.photo_id == photo.id, FieldOrigin.field == origin_field
-        )
-    )
-    return origin == "auto" and not _same(photo, field, want)
+def _differs(photo: Photo, field: str, want: Wanted) -> bool:
+    """Whether the wish says something new: the field is empty or holds another value."""
+    name = ORIGIN_OF_SUGGESTION[field]
+    return is_empty(name, field_value(photo, name)) or not _same(photo, field, want)
 
 
 def _same(photo: Photo, field: str, want: Wanted) -> bool:
@@ -322,29 +378,32 @@ def suggest_photo(db: Session, photo_id: UUID, *, places_db: Path, today: date) 
     date_side = back
     if not dated:  # a written date wins over a printed stamp
         dated, date_side = _dated(fronts, "date_stamp_text", today, period), front
+    dates = _date_wanted(dated, date_side)
+    if not dates and album is not None and period is not None:
+        if is_empty("date", field_value(photo, "date")):
+            dates = period_wishes(album, today)
     names = _pick(
         [(r, ", ".join(n), folded(", ".join(n))) for r in backs if (n := _strings(r, "names"))],
         back,
     )
     wanted = {
-        "date": _date_wanted(dated, date_side),
+        "date": dates,
         "back_text": _texts(backs, "text", back),
         "names": names,
         "place": _places(backs, places_db, back),
         "caption": _texts(fronts, "caption", front),
     }
     for field in PHOTO_FIELDS:
-        want = wanted[field]
-        if want is not None and not _replaceable(db, photo, field, want):
-            want = None
-        suggestion = _sync(db, photo, field, want, want.side if want else None)
+        wishes = [w for w in wanted[field] if _differs(photo, field, w)]
+        suggestion = sync(db, photo, field, wishes)
         if (
             field == "date"
             and suggestion is not None
             and suggestion.state == "open"
+            and suggestion.origin == "model"
             and date_side is back
             and auto_save_dates(db)
-            and may_auto_save(photo, dated, period)
+            and may_auto_save(db, photo, dated, _periods(db, photo, album))
         ):
             _save(db, photo, suggestion)
 
@@ -357,7 +416,9 @@ def _save(db: Session, photo: Photo, suggestion: Suggestion) -> None:
     photo.version += 1
 
 
-def _period_wanted(readings: list[Reading], today: date, side: PhotoSide | None) -> Wanted | None:
+def _album_period_wanted(
+    readings: list[Reading], today: date, side: PhotoSide | None
+) -> list[Wanted]:
     items = []
     for reading in readings:
         if not (text := _text(reading, "period_text")):
@@ -374,13 +435,14 @@ def _period_wanted(readings: list[Reading], today: date, side: PhotoSide | None)
 
 def suggest_album(db: Session, album_id: UUID, *, places_db: Path, today: date) -> None:
     """Brings the open suggestions of an album up to date with the reading of its envelope."""
-    album = db.get(Album, album_id)
+    found = lock_rows(db, Album, [album_id])  # the album first, then its photos
+    album: Album | None = found[0] if found else None
     if album is None:
         return
     side = db.get(PhotoSide, album.envelope_side_id) if album.envelope_side_id else None
     readings = current_readings(db, side)
     wanted = {
-        "period": _period_wanted(readings, today, side),
+        "period": _album_period_wanted(readings, today, side),
         "place": _places(readings, places_db, side),
         "notes": _texts(readings, "notes", side),
     }
@@ -390,8 +452,7 @@ def suggest_album(db: Session, album_id: UUID, *, places_db: Path, today: date) 
         "notes": not album.notes,
     }
     for field in ALBUM_FIELDS:
-        want = wanted[field] if empty[field] else None
-        _sync(db, album, field, want, side)
+        sync(db, album, field, wanted[field] if empty[field] else [])
 
 
 # --- the jobs --------------------------------------------------------------------------------
@@ -416,6 +477,23 @@ def queue_suggestions(db: Session, reading: Reading) -> None:
     if target is not None:
         enqueue(
             db, job, {key: str(target)}, priority=Priority.AI, dedupe_key=f"suggest:{reading.id}"
+        )
+
+
+def queue_period(db: Session, album: Album) -> None:
+    """After an album's period changed: queues the suggestions of its shown photos, which may be
+    given the period as their date. One job per photo and album version."""
+    members = select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album.id)
+    shown = select(Photo.id).where(
+        Photo.id.in_(members), Photo.visible.is_(True), Photo.deleted_at.is_(None)
+    )
+    for photo_id in list(db.scalars(shown)):
+        enqueue(
+            db,
+            "suggest.photo",
+            {"photo_id": str(photo_id)},
+            priority=Priority.AI,
+            dedupe_key=f"suggest:period:{photo_id}:{album.version}",
         )
 
 

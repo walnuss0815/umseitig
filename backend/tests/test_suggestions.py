@@ -25,10 +25,11 @@ from tests.suggesthelpers import (
     suggestions,
 )
 from umseitig.ai import client, read, suggest
-from umseitig.ai.origin import clear_origin, set_origin
+from umseitig.ai.origin import clear_origin, record_person_write, set_origin
 from umseitig.config import Settings
+from umseitig.db import lock_rows
 from umseitig.jobs import queue, registry, worker
-from umseitig.models import Album, AppSetting, ChangeLog, Job, Photo, PhotoSide
+from umseitig.models import Album, AlbumPhoto, AppSetting, ChangeLog, Job, Photo, PhotoSide
 from umseitig.storage import previews
 
 
@@ -247,7 +248,7 @@ def test_a_decided_value_does_not_come_back(db: Session, settings: Settings, sta
 
 
 @pytest.mark.parametrize("origin", ["manual", "accepted", "merged"])
-def test_a_confirmed_value_is_never_suggested_over(
+def test_a_confirmed_value_is_never_changed_but_a_different_result_is_suggested(
     db: Session, settings: Settings, origin: str
 ) -> None:
     s = make_photo(db, settings, caption="Mein Titel", back_text="meins", back_names="Ich")
@@ -260,7 +261,8 @@ def test_a_confirmed_value_is_never_suggested_over(
     add_reading(db, s.front, front_result("Etwas anderes", "JUN 74"))
     add_reading(db, s.back, back_result(names=("Opa",), places=("Breslau",)))
     run(db, s.photo)
-    assert suggestions(db, s.photo, state=None) == []
+    # a different result appears as a suggestion, the value itself stays
+    assert sorted(by_field(db, s.photo)) == ["back_text", "caption", "date", "names", "place"]
     db.refresh(s.photo)
     assert (s.photo.caption, s.photo.back_text, s.photo.back_names) == (
         "Mein Titel",
@@ -280,16 +282,40 @@ def test_an_open_suggestion_is_retired_when_the_field_becomes_confirmed(
     s.photo.back_names = "Opa Hans"
     set_origin(db, s.photo.id, "back_names", "manual", None)
     db.commit()
-    run(db, s.photo)
     db.refresh(names)
-    assert names.state == "replaced"
+    assert names.state == "replaced"  # at once, by the write of a person
+    run(db, s.photo)  # a re-analysis may suggest over it again
+    (again,) = suggestions(db, s.photo, "names")
+    assert again.id != names.id and again.value == "Opa"
 
 
-def test_a_value_without_an_origin_is_not_overwritten(db: Session, settings: Settings) -> None:
+def test_a_persons_write_retires_the_open_suggestions_of_that_field_only(
+    db: Session, settings: Settings
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    add_reading(db, s.front, front_result("Zwei Kinder"))
+    run(db, s.photo)
+    record_person_write(db, s.photo.id, "back_names", "Opa Hans", None)
+    set_origin(db, s.photo.id, "date", "auto", None)  # not a person
+    db.commit()
+    assert sorted(by_field(db, s.photo)) == ["back_text", "caption", "date"]
+    record_person_write(db, s.photo.id, "caption", None, None)  # a person clearing it
+    set_origin(db, s.photo.id, "back_text", "accepted", None)
+    set_origin(db, s.photo.id, "date", "merged", None)
+    db.commit()
+    assert suggestions(db, s.photo) == []
+
+
+def test_a_value_without_an_origin_is_suggested_over_but_not_changed(
+    db: Session, settings: Settings
+) -> None:
     s = make_photo(db, settings, caption="von früher")
     add_reading(db, s.front, front_result("Neu"))
     run(db, s.photo)
-    assert suggestions(db, s.photo, "caption") == []
+    (caption,) = suggestions(db, s.photo, "caption")
+    assert caption.value == "Neu"
+    assert s.photo.caption == "von früher"
 
 
 def test_an_auto_value_may_be_suggested_over_but_not_with_itself(
@@ -400,12 +426,28 @@ def test_two_readers_that_agree_are_recorded(db: Session, settings: Settings) ->
 def test_two_readers_that_differ_are_recorded(db: Session, settings: Settings) -> None:
     s = make_photo(db, settings)
     first = add_reading(db, s.back, back_result(date="14.6.74"))
-    second = add_reading(db, s.back, back_result(date="14.6.75"), slot="reader_2")
+    add_reading(db, s.back, back_result(date="14.6.75"), slot="reader_2")
     run(db, s.photo)
     (found,) = suggestions(db, s.photo, "date")
     assert found.value["agreement"] is False
     assert found.value["value"] == "1974-06-14T12:00:00"  # the first reader's
-    assert found.reading_ids == [str(first.id), str(second.id)]
+    assert found.reading_ids == [str(first.id)]  # only the readings that came to this value
+
+
+def test_the_other_readers_value_is_suggested_when_the_first_was_decided(
+    db: Session, settings: Settings
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(date="14.6.74"))
+    second = add_reading(db, s.back, back_result(date="14.6.75"), slot="reader_2")
+    run(db, s.photo)
+    (first,) = suggestions(db, s.photo, "date")
+    first.state = "ignored"
+    db.commit()
+    run(db, s.photo)
+    (found,) = suggestions(db, s.photo, "date")
+    assert found.value["value"] == "1975-06-14T12:00:00"
+    assert found.reading_ids == [str(second.id)]
 
 
 def test_one_reader_is_no_agreement(db: Session, settings: Settings) -> None:
@@ -413,6 +455,100 @@ def test_one_reader_is_no_agreement(db: Session, settings: Settings) -> None:
     add_reading(db, s.back, back_result())
     run(db, s.photo)
     assert suggestions(db, s.photo, "date")[0].value["agreement"] is False
+
+
+# --- the album period ---------------------------------------------------------------------
+
+
+def period_album(db: Session) -> Album:
+    return make_album(db, date(1974, 6, 1), date(1974, 8, 31), period_text="Sommer 1974")
+
+
+def test_the_album_period_is_suggested_when_no_reading_gives_a_date(
+    db: Session, settings: Settings
+) -> None:
+    album = period_album(db)
+    s = make_photo(db, settings, album=album)
+    add_reading(db, s.back, back_result(date=None))
+    run(db, s.photo)
+    (found,) = suggestions(db, s.photo, "date")
+    assert found.origin == "album_period" and found.state == "open"
+    assert found.reading_ids == [] and found.side_id is None
+    assert found.value["value"] == "1974-06-01T12:00:00"
+    assert (found.value["precision"], found.value["approximate"]) == ("season", True)
+    assert found.value["text"] == "Sommer 1974"
+    assert found.value_key.startswith("period:")
+    run(db, s.photo)
+    assert len(suggestions(db, s.photo, "date", state=None)) == 1
+
+
+def test_the_album_period_is_suggested_for_a_photo_without_readings(
+    db: Session, settings: Settings
+) -> None:
+    s = make_photo(db, settings, album=period_album(db))
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "date")[0].origin == "album_period"
+
+
+def test_a_date_read_from_the_photo_replaces_the_period_suggestion(
+    db: Session, settings: Settings
+) -> None:
+    s = make_photo(db, settings, album=period_album(db))
+    run(db, s.photo)
+    (by_period,) = suggestions(db, s.photo, "date")
+    add_reading(db, s.back, back_result(date="14.6.74"))
+    run(db, s.photo)
+    (by_reading,) = suggestions(db, s.photo, "date")
+    assert by_reading.origin == "model" and by_reading.id != by_period.id
+    db.refresh(by_period)
+    assert by_period.state == "replaced"
+
+
+def test_no_period_suggestion_without_a_period_or_a_context_album(
+    db: Session, settings: Settings
+) -> None:
+    plain = make_photo(db, settings, album=make_album(db))
+    run(db, plain.photo)
+    assert suggestions(db, plain.photo) == []
+    first, second = period_album(db), period_album(db)
+    many = make_photo(db, settings, album=first)
+    many.photo.origin_album_id = None
+    in_albums(db, many, second)
+    run(db, many.photo)
+    assert suggestions(db, many.photo, "date") == []
+
+
+def test_an_ignored_period_suggestion_stays_ignored(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings, album=period_album(db))
+    run(db, s.photo)
+    (found,) = suggestions(db, s.photo, "date")
+    found.state = "ignored"
+    db.commit()
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "date") == []
+
+
+def test_a_period_never_overwrites_a_date(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings, album=period_album(db))
+    set_year(s.photo)
+    set_origin(db, s.photo.id, "date", "manual", None)
+    db.commit()
+    run(db, s.photo)
+    assert s.photo.date_text == "1970"
+    assert suggestions(db, s.photo, "date") == []  # a period only dates what has no date
+
+
+def test_a_new_period_queues_the_photos_of_the_album(db: Session, settings: Settings) -> None:
+    album = period_album(db)
+    s = make_photo(db, settings, album=album)
+    make_photo(db, settings)  # elsewhere
+    make_photo(db, settings, album=album, visible=False)
+    suggest.queue_period(db, album)
+    db.commit()
+    (job,) = jobs(db, "suggest.photo")
+    assert job.payload == {"photo_id": str(s.photo.id)}
+    suggest.queue_period(db, album)
+    assert len(jobs(db, "suggest.photo")) == 1  # the same version: the same job
 
 
 # --- the envelope ----------------------------------------------------------------------------
@@ -423,6 +559,22 @@ def envelope(db: Session, settings: Settings, album: Album) -> PhotoSide:
     album.envelope_side_id = side.id
     db.commit()
     return side
+
+
+def test_the_album_is_locked_before_its_suggestions_are_made(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked: list[str] = []
+    real = lock_rows
+
+    def spy(db: Session, model: Any, ids: Any) -> Any:
+        locked.append(model.__name__)
+        return real(db, model, ids)
+
+    monkeypatch.setattr(suggest, "lock_rows", spy)
+    album = make_album(db)
+    run_album(db, album)
+    assert locked == ["Album"]
 
 
 def test_an_envelope_gives_album_suggestions(
@@ -652,7 +804,8 @@ def test_auto_never_replaces_a_date_a_person_set(db: Session, settings: Settings
     run(db, s.photo)
     db.refresh(s.photo)
     assert s.photo.date_text == "1970"
-    assert suggestions(db, s.photo, "date", state=None) == []
+    (found,) = suggestions(db, s.photo, "date")  # a person decides
+    assert found.value["value"] == "1974-06-14T12:00:00"
 
 
 @pytest.mark.parametrize("origin", ["accepted", "merged"])
@@ -666,6 +819,7 @@ def test_auto_never_replaces_a_confirmed_date(db: Session, settings: Settings, o
     run(db, s.photo)
     db.refresh(s.photo)
     assert s.photo.date_text == "1970"
+    assert len(suggestions(db, s.photo, "date")) == 1
 
 
 def test_auto_does_not_overwrite_a_date_with_no_origin(db: Session, settings: Settings) -> None:
@@ -677,6 +831,72 @@ def test_auto_does_not_overwrite_a_date_with_no_origin(db: Session, settings: Se
     run(db, s.photo)
     db.refresh(s.photo)
     assert s.photo.date_text == "1970"
+
+
+def test_auto_blocks_a_date_a_person_set_and_cleared(
+    db: Session, settings: Settings, make_user: Any
+) -> None:
+    auto_on(db)
+    user = make_user("editor")
+    s = make_photo(db, settings)
+    empty = {"value": None, "precision": None, "approximate": False, "text": None}
+    typed = {"value": "1970-01-01T12:00:00", "precision": "year", "approximate": False}
+    typed |= {"text": "1970"}
+    for old, new in ((empty, typed), (typed, empty)):
+        db.add(
+            ChangeLog(
+                photo_id=s.photo.id, field="date", old_value=old, new_value=new, changed_by=user.id
+            )
+        )
+    db.commit()
+    two_readers(db, s)
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert len(suggestions(db, s.photo, "date")) == 1
+
+
+def test_auto_ignores_what_the_system_wrote_before(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    db.add(
+        ChangeLog(
+            photo_id=s.photo.id, field="date", old_value=None, new_value=None, changed_by=None
+        )
+    )
+    db.commit()
+    two_readers(db, s)
+    run(db, s.photo)
+    assert saved(db, s.photo)
+
+
+def in_albums(db: Session, s: Any, *albums: Album) -> None:
+    for album in albums:
+        db.add(AlbumPhoto(album_id=album.id, photo_id=s.photo.id, position=0))
+    db.commit()
+
+
+def test_auto_needs_the_date_inside_every_album_period(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    both = make_album(db, date(1974, 1, 1), date(1975, 12, 31))
+    elsewhere = make_album(db, date(1980, 1, 1), date(1985, 12, 31))
+    s = make_photo(db, settings)  # no origin album: no single context album
+    in_albums(db, s, both, elsewhere)
+    two_readers(db, s)
+    run(db, s.photo)
+    assert not saved(db, s.photo)
+    assert len(suggestions(db, s.photo, "date")) == 1
+
+
+def test_auto_accepts_a_date_inside_all_album_periods(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    one = make_album(db, date(1974, 1, 1), date(1975, 12, 31))
+    two = make_album(db, date(1970, 1, 1), date(1979, 12, 31))
+    plain = make_album(db)  # no period set
+    s = make_photo(db, settings)
+    in_albums(db, s, one, two, plain)
+    two_readers(db, s)
+    run(db, s.photo)
+    assert saved(db, s.photo)
 
 
 def test_auto_does_not_overwrite_an_earlier_auto_date_but_suggests(
@@ -701,6 +921,15 @@ def test_auto_needs_each_date_text_in_its_own_back_text(db: Session, settings: S
     run(db, s.photo)
     assert not saved(db, s.photo)
     assert len(suggestions(db, s.photo, "date")) == 1
+
+
+def test_the_verbatim_check_needs_whole_words(db: Session, settings: Settings) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    one = back_result("Opa 114.6.745", "14.6.74")
+    two_readers(db, s, one, back_result())
+    run(db, s.photo)
+    assert not saved(db, s.photo)
 
 
 def test_the_verbatim_check_ignores_whitespace(db: Session, settings: Settings) -> None:
