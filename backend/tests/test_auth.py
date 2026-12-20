@@ -37,6 +37,7 @@ def test_setup_flow(client: TestClient) -> None:
         "role": "admin",
         "language": "de",
         "disabled": False,
+        "oidc": False,
     }
     assert client.get("/api/v1/setup").json() == {"needed": False}
     again = client.post("/api/v1/setup", json=SETUP)

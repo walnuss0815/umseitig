@@ -14,6 +14,7 @@ class UserOut(BaseModel):
     role: str
     language: str
     disabled: bool
+    oidc: bool
 
     @classmethod
     def from_user(cls, user: User) -> Self:
@@ -25,4 +26,5 @@ class UserOut(BaseModel):
             role=user.role,
             language=user.language,
             disabled=user.disabled_at is not None,
+            oidc=user.oidc_subject is not None,
         )

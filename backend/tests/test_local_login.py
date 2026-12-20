@@ -57,6 +57,11 @@ def test_keeping_the_last_admin_is_reported_until_the_groups_grant_admin_again(
     assert oidc_client.get(SETTINGS).json()["warnings"] == []
 
 
+def test_the_user_list_marks_oidc_users(oidc_admin: TestClient) -> None:
+    marked = {u["username"]: u["oidc"] for u in oidc_admin.get("/api/v1/users").json()}
+    assert marked == {"root": False, "alice": True}
+
+
 def test_an_oidc_admin_switches_local_login_off(oidc_admin: TestClient) -> None:
     assert switch(oidc_admin, False) == 200
     assert oidc_admin.get(SETTINGS).json()["local_login"] is False

@@ -2375,6 +2375,8 @@ export interface components {
             id: string;
             /** Language */
             language: string;
+            /** Oidc */
+            oidc: boolean;
             /** Role */
             role: string;
             /** Username */
