@@ -1,3 +1,6 @@
+import socket
+import threading
+import time
 from collections.abc import Callable
 
 import pytest
@@ -122,7 +125,12 @@ def test_cloud_models_are_warned_about(admin: TestClient, fake: FakeModel) -> No
         ("https://api.example.com/v1", True),
         ("http://8.8.8.8/v1", True),
         ("http://172.32.0.1/v1", True),
-        ("http://[2001:db8::1]/v1", True),
+        ("http://[2001:db8::1]/v1", False),
+        ("http://100.64.0.1/v1", False),
+        ("http://0.0.0.0:8080/v1", False),
+        ("http://[::ffff:10.0.0.1]/v1", False),
+        ("http://[::ffff:8.8.8.8]/v1", True),
+        ("http://[2606:4700::1111]/v1", True),
     ],
 )
 def test_private_addresses(address: str, external: bool) -> None:
@@ -247,3 +255,109 @@ def test_enabling_a_reader_queues_the_library(
     assert jobs(db) == 2
     assert admin.put(f"{BASE}/reader_1", json={"enabled": True}).status_code == 200
     assert jobs(db) == 2
+
+
+def test_a_name_is_resolved_and_external_when_any_address_is_global(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers = {
+        "models": ["10.0.0.4"],
+        "disguised": ["10.0.0.4", "93.184.216.34"],
+        "gpu.local": ["8.8.8.8"],
+        "api.example.com": ["192.168.1.9"],
+        "unresolvable.example.com": None,
+        "unresolvable": None,
+    }
+    monkeypatch.setattr(readers_config, "resolve_host", lambda host: answers[host])
+    checks = {name: readers_config.is_external(f"http://{name}:1/v1") for name in answers}
+    assert checks == {
+        "models": False,
+        "disguised": True,
+        "gpu.local": True,
+        "api.example.com": False,
+        "unresolvable.example.com": True,  # as the name looks
+        "unresolvable": False,
+    }
+
+
+def test_resolving_gives_up_after_the_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_: release.wait(5) and [])
+    started = time.monotonic()
+    assert readers_config.getaddrinfo_host("slow.example.com", timeout=0.2) is None
+    assert time.monotonic() - started < 2
+    release.set()
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_: [(2, 1, 6, "", ("10.1.2.3", 0)), (10, 1, 6, "", ("::1", 0, 0, 0))],
+    )
+    assert readers_config.getaddrinfo_host("x", timeout=1) == ["10.1.2.3", "::1"]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://user:pass@models:8080/v1",
+        "http://user@models:8080/v1",
+        "http://models:8080/v1?token=x",
+        "http://models:8080/v1#x",
+    ],
+)
+def test_address_with_userinfo_query_or_fragment_is_refused(
+    admin: TestClient, db: Session, fake: FakeModel, address: str
+) -> None:
+    response = admin.put(f"{BASE}/reader_1", json=BODY | {"url": address})
+    assert (response.status_code, response.json()["detail"]) == (422, "invalid_url")
+    assert row(db) is None
+
+
+@pytest.mark.parametrize(
+    "owned_by_or_id",
+    [
+        "gpt-4o",
+        "claude-3",
+        "grok-2",
+        "azure-gpt",
+        "bedrock-x",
+        "vertex-ai",
+        "cerebras-llama",
+        "sambanova-x",
+        "deepinfra-x",
+        "nvidia-nim",
+    ],
+)
+def test_more_cloud_words(owned_by_or_id: str) -> None:
+    assert readers_config.cloud_models([{"id": owned_by_or_id}]) == [owned_by_or_id]
+    assert readers_config.cloud_models([{"id": "x", "owned_by": owned_by_or_id}]) == ["x"]
+    assert readers_config.cloud_models([{"id": "gemma-4-e4b", "owned_by": "llamacpp"}]) == []
+
+
+@pytest.mark.parametrize(
+    ("new", "dropped"),
+    [
+        ("http://other:8080/v1", True),
+        ("http://models:9090/v1", True),
+        ("https://models:8080/v1", True),
+        ("http://MODELS:8080/v1/", False),
+        ("http://models:8080/other/v1", False),
+    ],
+)
+def test_a_new_server_does_not_get_the_old_key(
+    admin: TestClient, db: Session, fake: FakeModel, new: str, dropped: bool
+) -> None:
+    admin.put(f"{BASE}/reader_1", json=BODY | {"api_key": "sekret"})
+    response = admin.put(f"{BASE}/reader_1", json={"url": new, "external_confirmed": True})
+    assert response.status_code == 200, response.text
+    assert response.json()["has_key"] is not dropped
+    assert (row(db).secret is None) is dropped  # type: ignore[union-attr]
+    assert fake.keys[-1] == (None if dropped else "Bearer sekret")
+
+
+def test_a_new_server_with_a_key_sent_again_keeps_it(
+    admin: TestClient, db: Session, fake: FakeModel
+) -> None:
+    admin.put(f"{BASE}/reader_1", json=BODY | {"api_key": "sekret"})
+    body = {"url": "http://other:8080/v1", "api_key": "new"}
+    assert admin.put(f"{BASE}/reader_1", json=body).json()["has_key"] is True
+    assert fake.keys[-1] == "Bearer new"

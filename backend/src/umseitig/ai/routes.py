@@ -109,7 +109,7 @@ def save_reader(slot: Slot, body: ReaderIn, _: Admin, db: DbSession, request: Re
     if not url or not model:
         raise refuse(422, "url_and_model_required")
     url = url.strip().rstrip("/")
-    if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname:
+    if _origin(url) is None:
         raise refuse(422, "invalid_url")
     confirmed = (
         body.external_confirmed
@@ -118,7 +118,7 @@ def save_reader(slot: Slot, body: ReaderIn, _: Admin, db: DbSession, request: Re
     )
     if readers_config.is_external(url) and not confirmed:
         raise refuse(422, "external_confirmation_required")
-    key = _new_key(settings, reader, body)
+    key = _new_key(settings, reader, body, url)
     offered = _offered(url, key)
     ids = [m["id"] for m in offered]
     if model not in ids:
@@ -150,10 +150,27 @@ def save_reader(slot: Slot, body: ReaderIn, _: Admin, db: DbSession, request: Re
     )
 
 
-def _new_key(settings: Settings, reader: AiReader | None, body: ReaderIn) -> str | None:
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """Scheme, host and port of a plain http(s) address; None for anything else, such as an
+    address with a password, a query or a fragment."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None
+    plain = parts.hostname and parts.username is None and parts.password is None
+    if parts.scheme not in ("http", "https") or not plain or parts.query or parts.fragment:
+        return None
+    return parts.scheme, str(parts.hostname).lower(), port
+
+
+def _new_key(settings: Settings, reader: AiReader | None, body: ReaderIn, url: str) -> str | None:
+    """The key to keep: one sent now, else the stored one, but only for the server it was for."""
     if body.api_key is not None:
         return body.api_key or None
-    return readers_config.api_key(settings, reader) if reader else None
+    if reader is None or _origin(reader.url) != _origin(url):
+        return None
+    return readers_config.api_key(settings, reader)
 
 
 def _offered(url: str, key: str | None) -> list[dict[str, Any]]:

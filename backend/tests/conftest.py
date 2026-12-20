@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from tests.oidchelpers import BASE_URL, CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
 from tests.photos.generate import generate
+from umseitig.ai import readers_config
 from umseitig.app import create_app
 from umseitig.auth.oidc import OidcClient
 from umseitig.auth.passwords import hash_password
@@ -64,6 +65,12 @@ def database_url() -> str:
             conn.execute(text(f'CREATE DATABASE "{own.database}"'))
     admin.dispose()
     return own.render_as_string(hide_password=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reader addresses are judged by their name unless a test says what a name resolves to."""
+    monkeypatch.setattr(readers_config, "resolve_host", lambda host: None)
 
 
 @pytest.fixture

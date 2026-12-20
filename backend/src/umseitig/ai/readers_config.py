@@ -1,5 +1,7 @@
 import ipaddress
-from collections.abc import Iterable
+import socket
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -27,26 +29,56 @@ CLOUD_WORDS = (
     "cohere",
     "perplexity",
     "xai",
+    "gpt-",
+    "claude",
+    "grok",
+    "azure",
+    "bedrock",
+    "vertex",
+    "cerebras",
+    "sambanova",
+    "deepinfra",
+    "nvidia",
 )
-PRIVATE_NETWORKS = tuple(
-    ipaddress.ip_network(n)
-    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "169.254.0.0/16")
-)
+
+
+def getaddrinfo_host(host: str, timeout: float = 2.0) -> list[str] | None:
+    """The addresses a name resolves to, or None if it does not in time."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        infos = pool.submit(socket.getaddrinfo, host, None).result(timeout)
+    except OSError:  # no such name, or too slow (TimeoutError)
+        return None
+    finally:
+        pool.shutdown(wait=False)
+    return [str(info[4][0]) for info in infos]
+
+
+# a name for the tests to replace
+resolve_host: Callable[[str], list[str] | None] = getaddrinfo_host
+
+
+def _is_global(address: str) -> bool:
+    ip = ipaddress.ip_address(address.partition("%")[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global
 
 
 def is_external(address: str) -> bool:
-    """Whether the address leaves the local network: not loopback, private, `.local` or a bare
-    host name such as a Compose service. A name is not resolved."""
+    """Whether photos sent to the address leave the local network: it is, or a name resolves to,
+    a global address. A name that does not resolve is judged by how it looks: `.local` and bare
+    host names such as a Compose service are local."""
     host = (urlsplit(address).hostname or "").lower().rstrip(".")
     if not host:
         return True
     try:
-        ip = ipaddress.ip_address(host)
+        return _is_global(host)
     except ValueError:
-        return not (host.endswith((".local", ".localhost")) or "." not in host)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return not (ip.is_loopback or any(ip in net for net in PRIVATE_NETWORKS))
+        pass
+    if resolved := resolve_host(host):
+        return any(_is_global(a) for a in resolved)
+    return not (host.endswith((".local", ".localhost")) or "." not in host)
 
 
 def cloud_models(entries: Iterable[dict[str, Any]]) -> list[str]:
