@@ -178,7 +178,14 @@ test('filters narrow the grid and live in the URL', async () => {
 
 	await page.getByLabel(m.filter_crop_check).check();
 	await expect(page).toHaveURL(/crop_check=1/);
-	await expect(tiles(page)).toHaveCount(40);
+	// the 40 seeded ones, and the scans of earlier specs that the import marked unsure
+	const unsure = (await (
+		await page.request.get('/api/v1/photos?crop_check=1&limit=500')
+	).json()) as {
+		items: unknown[];
+	};
+	expect(unsure.items.length).toBeGreaterThanOrEqual(40);
+	await expect(tiles(page)).toHaveCount(unsure.items.length);
 	await page.getByLabel(m.filter_crop_check).uncheck();
 
 	await page.getByLabel(m.filter_undated).check();

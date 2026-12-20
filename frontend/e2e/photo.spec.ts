@@ -164,8 +164,9 @@ test.afterAll(async () => {
 
 test('photos arrive through an import', async () => {
 	await upload(ALBUM, m.import_mode_scan_order, [
-		scan('front-0.jpg', 'p1.jpg'),
-		scan('back-0.jpg', 'p2.jpg')
+		// a scan the import leaves uncropped: the edits below count versions from 0
+		scan('front-1.png', 'p1.png'),
+		scan('back-1.png', 'p2.png')
 	]);
 	albumId = await albumIdOf(ALBUM);
 	await expect.poll(async () => (await photosOf(albumId)).length, { timeout: 20_000 }).toBe(1);
