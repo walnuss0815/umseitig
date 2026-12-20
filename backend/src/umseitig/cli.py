@@ -80,7 +80,7 @@ def create_admin(username: str, display_name: str, language: str, force: bool = 
 
 def add_local_admin(
     db: Session, username: str, display_name: str, password: str, language: str
-) -> "User | None":
+) -> User | None:
     from umseitig.auth.passwords import hash_password
     from umseitig.models import User
 
