@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tests.modelhelpers import add_reader
 from umseitig.imports import check
 from umseitig.imports.sessions import update_session, update_unsessioned
 from umseitig.models import (
@@ -18,6 +19,7 @@ from umseitig.models import (
     ChangeLog,
     ImportLoad,
     ImportSession,
+    Job,
     Photo,
     PhotoSide,
     PhotoTag,
@@ -603,3 +605,30 @@ def test_two_shifts_race(
     assert first[0] == 200
     assert second == (409, {"detail": "version_conflict"})
     assert len(db.scalars(select(AlbumPhoto)).all()) == len(db.scalars(select(Photo)).all()) == 3
+
+
+def ai_types(db: Session) -> list[str]:
+    db.expire_all()
+    return sorted(db.scalars(select(Job.type).where(Job.type.like("ai.%"))))
+
+
+def test_swap_in_a_closed_session_reads_the_sides_as_what_they_now_are(
+    api: TestClient, db: Session, owner: User
+) -> None:
+    session = seed(db, owner, ["a", "b"])
+    assert db.get_one(ImportSession, session.id).state == "closed"
+    add_reader(db)
+    assert api.post("/api/v1/pairs/swap", json=body(db, "a")).status_code == 200
+    assert ai_types(db) == ["ai.read_back", "ai.read_front"]
+
+
+def test_attach_in_a_closed_session_reads_the_back(
+    api: TestClient, db: Session, owner: User
+) -> None:
+    seed(db, owner, ["a", "b"])
+    add_reader(db)
+    assert api.post("/api/v1/pairs/no-back", json=body(db, "a")).status_code == 200
+    assert ai_types(db) == ["ai.read_front"]
+    attach = {**body(db, "a"), "side_id": str(side(db, "b").id)}
+    assert api.post("/api/v1/pairs/attach", json=attach).status_code == 200
+    assert ai_types(db) == ["ai.read_back", "ai.read_front"]

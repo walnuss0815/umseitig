@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from umseitig.ai.schedule import enqueue_photo_readings
+from umseitig.ai.schedule import enqueue_photo_readings, enqueue_readings
 from umseitig.analysis.schedule import schedule_search
 from umseitig.imports.schemas import (
     BulkIn,
@@ -179,6 +179,8 @@ def _resettle(db: Session, sides: Sequence[PhotoSide]) -> None:
 
 def _finish(db: Session, sides: Sequence[PhotoSide], data_dir: Path) -> SessionOut | CheckOut:
     _resettle(db, sides)
+    # a side that changed kind or photo is read as what it is now, if its photo is shown
+    enqueue_readings(db, [s.id for s in sides])
     first = db.get_one(SourceFile, sides[0].source_file_id)
     if first.session_id is not None:
         return session_out(db, db.get_one(ImportSession, first.session_id), data_dir)
