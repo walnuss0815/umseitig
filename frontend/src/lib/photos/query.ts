@@ -8,9 +8,12 @@ export type PhotoQuery = {
 	// sent to any target or to none; absent shows both
 	exported?: boolean;
 	rescan?: boolean;
+	// photos with suggestions nobody decided yet, and dates that were saved without review
+	open_suggestions?: boolean;
+	auto_dates?: boolean;
 };
 
-const FLAGS = ['undated', 'crop_check', 'rescan'] as const;
+const FLAGS = ['undated', 'crop_check', 'rescan', 'open_suggestions', 'auto_dates'] as const;
 const IDS = ['album_id', 'tag_id'] as const;
 
 export function parseQuery(params: URLSearchParams): PhotoQuery {

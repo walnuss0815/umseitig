@@ -8,6 +8,13 @@ test('the URL query round-trips through the filters', () => {
 	expect(parseQuery(new URLSearchParams(text))).toEqual(query);
 });
 
+test('the suggestion filters survive the URL', () => {
+	const query = { open_suggestions: true, auto_dates: true };
+	expect(queryString(query)).toBe('?open_suggestions=1&auto_dates=1');
+	expect(parseQuery(new URLSearchParams('open_suggestions=1&auto_dates=1'))).toEqual(query);
+	expect(hasFilter({ auto_dates: true })).toBe(true);
+});
+
 test('exported and not exported both survive the URL, anything else is no filter', () => {
 	expect(queryString({ exported: true })).toBe('?exported=1');
 	expect(queryString({ exported: false })).toBe('?exported=0');

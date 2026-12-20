@@ -6,17 +6,20 @@
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { toast } from 'svelte-sonner';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import {
 		api,
 		type AlbumOut,
 		type PhotoOut,
+		type SuggestionOut,
 		type SideEditOut,
 		type TagOut,
 		type UserOut
 	} from '#lib/api/client.js';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ConflictDialog, { type Row } from '#lib/components/ConflictDialog.svelte';
+	import AiActions from '#lib/components/review/AiActions.svelte';
+	import FieldSuggestions from '#lib/components/review/FieldSuggestions.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -36,6 +39,7 @@
 	import type { Neighbours } from '#lib/photos/neighbours.js';
 	import { describeDate, storedReading } from '#lib/photos/dates.js';
 	import { placeProblem } from '#lib/photos/fields.js';
+	import { sortSuggestions } from '#lib/review/format.js';
 	import DateField from './DateField.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
 	import QualityBars from './QualityBars.svelte';
@@ -240,6 +244,59 @@
 		};
 	}
 
+	// What the models suggest for this photo, decided one by one next to the field.
+	let suggestions = $state<SuggestionOut[]>([]);
+	let deciding = $state(false);
+	const forField = (field: string, side?: string) =>
+		suggestions.filter((s) => s.field === field && (side === undefined || s.side_id === side));
+
+	async function loadSuggestions() {
+		if (!isEditor) return;
+		try {
+			const { data } = await api.GET('/suggestions', {
+				params: { query: { photo_id: photo.id, state: 'open' } }
+			});
+			if (data) suggestions = sortSuggestions(data);
+		} catch {
+			// the suggestions are an extra: the page works without them
+		}
+	}
+	onMount(() => void loadSuggestions());
+
+	// Both decisions go through the server; the photo and the suggestions are read again after.
+	async function decide(work: () => Promise<{ error?: unknown; response: Response }>) {
+		deciding = true;
+		try {
+			const { error, response } = await work();
+			if (response.ok) toast.success(m.photopage_saved());
+			else toast.error(errorText(error, response));
+		} catch {
+			toast.error(m.error_unknown());
+		} finally {
+			deciding = false;
+			await reload();
+			await loadSuggestions();
+		}
+	}
+
+	const acceptSuggestion = (s: SuggestionOut, value?: unknown) =>
+		decide(() =>
+			api.POST('/suggestions/{suggestion_id}/accept', {
+				params: { path: { suggestion_id: s.id } },
+				body: { version: photo.version, ...(value === undefined ? {} : { value }) }
+			})
+		);
+
+	const ignoreSuggestion = (s: SuggestionOut) =>
+		decide(() =>
+			api.POST('/suggestions/{suggestion_id}/ignore', {
+				params: { path: { suggestion_id: s.id } }
+			})
+		);
+
+	const undoAuto = () =>
+		decide(() => api.POST('/ai/auto/undo', { body: { photo_ids: [photo.id] } }));
+
 	async function sideStale() {
 		toast.error(m.error_version_conflict_side());
 		await reload();
@@ -267,6 +324,16 @@
 
 	const keep = (path: string) => path + query;
 </script>
+
+{#snippet suggested(field: string, side?: string)}
+	<FieldSuggestions
+		items={forField(field, side)}
+		{photo}
+		busy={deciding}
+		onaccept={acceptSuggestion}
+		onignore={ignoreSuggestion}
+	/>
+{/snippet}
 
 <div
 	class="mx-auto grid max-w-6xl gap-4 p-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
@@ -330,6 +397,7 @@
 				</Button>
 			{/if}
 			{#if canEdit}
+				<AiActions photoId={photo.id} />
 				<Button variant="destructive" onclick={() => (trashing = true)}>
 					<Trash2Icon aria-hidden="true" />
 					{m.photopage_trash()}
@@ -349,6 +417,7 @@
 				onstale={sideStale}
 				ondirty={(dirty: boolean) => (cropsDirty.front = dirty)}
 			/>
+			{#if canEdit}{@render suggested('rotation', photo.front.id)}{/if}
 		{/if}
 		{#if photo.back}
 			<div>
@@ -371,6 +440,7 @@
 					onstale={sideStale}
 					ondirty={(dirty: boolean) => (cropsDirty.back = dirty)}
 				/>
+				{#if canEdit}{@render suggested('rotation', photo.back.id)}{/if}
 			{/if}
 		{:else}
 			<p class="text-sm text-muted-foreground">{m.session_back_missing()}</p>
@@ -395,6 +465,25 @@
 				readonly={!canEdit}
 				bind:rejected={dateRejected}
 			/>
+			{#if photo.origins.date === 'auto'}
+				<div class="flex flex-wrap items-center gap-2 text-sm" data-testid="auto-mark">
+					<span class="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{m.review_auto()}</span>
+					{m.review_auto_text()}
+					{#if canEdit}
+						<Button
+							variant="outline"
+							disabled={deciding}
+							onclick={undoAuto}
+							data-testid="auto-undo"
+						>
+							{m.review_auto_undo()}
+						</Button>
+					{/if}
+				</div>
+			{/if}
+			{#if canEdit}
+				{@render suggested('date')}
+			{/if}
 
 			<div class="grid gap-2">
 				<Label for="own-description">{m.photopage_field_own_description()}</Label>
@@ -403,6 +492,7 @@
 			<div class="grid gap-2">
 				<Label for="back-text">{m.photopage_field_back_text()}</Label>
 				<Textarea id="back-text" bind:value={form.back_text} readonly={!canEdit} />
+				{#if canEdit}{@render suggested('back_text')}{/if}
 			</div>
 			<div class="grid gap-2">
 				<Label for="back-names">{m.photopage_field_back_names()}</Label>
@@ -415,10 +505,12 @@
 				<p id="back-names-hint" class="text-sm text-muted-foreground">
 					{m.photopage_back_names_hint()}
 				</p>
+				{#if canEdit}{@render suggested('names')}{/if}
 			</div>
 			<div class="grid gap-2">
 				<Label for="caption">{m.photopage_field_caption()}</Label>
 				<Textarea id="caption" bind:value={form.caption} readonly={!canEdit} />
+				{#if canEdit}{@render suggested('caption')}{/if}
 			</div>
 
 			<fieldset class="grid gap-2">
@@ -456,6 +548,7 @@
 						{problem === 'pair' ? m.bulk_place_pair() : m.bulk_place_range()}
 					</p>
 				{/if}
+				{#if canEdit}{@render suggested('place')}{/if}
 			</fieldset>
 
 			<TagInput

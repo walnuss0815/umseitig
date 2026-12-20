@@ -12,6 +12,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import FilterBar from '#lib/components/photos/FilterBar.svelte';
 	import PhotoBrowser from '#lib/components/photos/PhotoBrowser.svelte';
 	import { m } from '#lib/paraglide/messages.js';
@@ -55,6 +56,17 @@
 <div class="grid gap-4 p-4">
 	<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.photos_title()}</h1>
 	<FilterBar {query} albums={data.albums} tags={data.tags} editor={canEdit} onchange={filter} />
+	{#if canEdit && query.open_suggestions}
+		<div>
+			<Button
+				variant="outline"
+				href={`${resolve('/review')}${query.album_id ? `?album=${query.album_id}` : ''}`}
+				data-testid="start-review"
+			>
+				{m.review_start()}
+			</Button>
+		</div>
+	{/if}
 	<PhotoBrowser
 		{list}
 		{heading}

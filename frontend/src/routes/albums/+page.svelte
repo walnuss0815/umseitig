@@ -47,7 +47,7 @@
 								{album.period_text ?? m.album_no_period()}
 							</span>
 							<span class="text-sm text-muted-foreground">
-								{countsText(album.photo_count, album.dated_count)}
+								{countsText(album.photo_count, album.dated_count, album.reviewed_count)}
 							</span>
 						</span>
 					</a>

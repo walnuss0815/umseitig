@@ -7,6 +7,8 @@
 	import AlbumCover from '#lib/components/albums/AlbumCover.svelte';
 	import AlbumEditor from '#lib/components/albums/AlbumEditor.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import AiActions from '#lib/components/review/AiActions.svelte';
+	import PeriodApply from '#lib/components/review/PeriodApply.svelte';
 	import PhotoBrowser from '#lib/components/photos/PhotoBrowser.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -67,7 +69,7 @@
 			<div class="grid content-start gap-2">
 				<h1 class="text-xl font-semibold break-words">{album.name}</h1>
 				<p class="text-sm text-muted-foreground">
-					{countsText(album.photo_count, album.dated_count)}
+					{countsText(album.photo_count, album.dated_count, album.reviewed_count)}
 				</p>
 				{#if album.period_text}
 					<p class="text-sm" data-testid="album-period">
@@ -102,6 +104,17 @@
 							{m.album_delete()}
 						</Button>
 					</div>
+					<AiActions albumId={album.id} onchanged={refresh} />
+					{#if album.period_text}
+						<div>
+							<PeriodApply
+								albumId={album.id}
+								version={album.version}
+								period={album.period_text}
+								onchanged={refresh}
+							/>
+						</div>
+					{/if}
 				{/if}
 			</div>
 		</header>

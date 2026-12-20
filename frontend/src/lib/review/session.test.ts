@@ -1,0 +1,227 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+import type { SuggestionOut } from '#lib/api/client.js';
+
+type Call = {
+	params: { path: Record<string, string>; query?: Record<string, string> };
+	body: { version: number; value?: unknown };
+};
+type Answer = { data?: unknown; error?: unknown; response: { ok: boolean; status: number } };
+const get = vi.hoisted(() => vi.fn<(path: string, call: Call) => Promise<Answer>>());
+const post = vi.hoisted(() => vi.fn<(path: string, call: Call) => Promise<Answer>>());
+vi.mock('#lib/api/client.js', () => ({ api: { GET: get, POST: post } }));
+vi.mock('svelte-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+
+import { ReviewSession } from './session.svelte.js';
+
+const sug = (id: string, photo: string, field = 'caption', value: unknown = 'A lake') =>
+	({
+		id,
+		photo_id: photo,
+		album_id: null,
+		side_id: null,
+		field,
+		value,
+		origin: 'model',
+		sources: [],
+		over_confirmed: false,
+		created_at: `2026-01-01T00:00:0${id.length}Z`
+	}) as unknown as SuggestionOut;
+
+const photo = (id: string, version = 1, caption: string | null = null) => ({
+	id,
+	version,
+	caption,
+	albums: [],
+	front: { id: `f${id}`, rotation: 0, edit_version: 0 },
+	back: null
+});
+
+// what the server holds: open suggestions by photo, and the photos
+let open: Record<string, SuggestionOut[]>;
+let versions: Record<string, number>;
+
+const ok = (data: unknown): Promise<Answer> =>
+	Promise.resolve({ data, response: { ok: true, status: 200 } });
+const refused = (error: unknown): Promise<Answer> =>
+	Promise.resolve({ error, response: { ok: false, status: 409 } });
+
+beforeEach(() => {
+	get.mockReset();
+	post.mockReset();
+	open = { p1: [sug('s1', 'p1')], p2: [sug('s2', 'p2'), sug('s3', 'p2', 'names', 'Anna')] };
+	versions = { p1: 1, p2: 1 };
+	get.mockImplementation((path, options) => {
+		const query = options.params.query ?? {};
+		if (path === '/photos') {
+			return ok({ items: [{ id: 'p1' }, { id: 'p2' }], next_cursor: null });
+		}
+		if (path === '/suggestions') {
+			const ids = query.photo_id ? [query.photo_id] : Object.keys(open);
+			return ok(ids.flatMap((id) => open[id] ?? []));
+		}
+		if (path === '/photos/{photo_id}') {
+			const id = options.params.path.photo_id;
+			return ok(photo(id, versions[id]));
+		}
+		throw new Error(path);
+	});
+});
+
+const accepted = (id: string, photoId: string) => {
+	open[photoId] = open[photoId].filter((s) => s.id !== id);
+	versions[photoId] += 1;
+};
+
+test('the queue holds the photos with open suggestions and shows the first', async () => {
+	const session = new ReviewSession();
+	await session.load(null);
+	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2']);
+	expect(session.photo?.id).toBe('p1');
+	expect(session.reviewed).toBe(0);
+});
+
+test('moving along the queue never saves anything', async () => {
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.next();
+	await session.next();
+	await session.previous();
+	await session.previous();
+	await session.previous();
+	expect(session.index).toBe(0);
+	expect(post).not.toHaveBeenCalled();
+});
+
+test('accepting sends the photo version and moves on when the photo is done', async () => {
+	post.mockImplementation(() => {
+		accepted('s1', 'p1');
+		return ok({ id: 's1' });
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.accept(session.open[0]);
+	expect(post).toHaveBeenCalledWith(
+		'/suggestions/{suggestion_id}/accept',
+		expect.objectContaining({ body: { version: 1 } })
+	);
+	expect(session.reviewed).toBe(1);
+	expect(session.entry?.key).toBe('p2');
+	expect(session.notice).toContain('Saved');
+});
+
+test('a photo with suggestions left stays on screen', async () => {
+	post.mockImplementation(() => {
+		accepted('s2', 'p2');
+		return ok({ id: 's2' });
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.go(1);
+	await session.accept(session.open[0], 'edited');
+	expect(session.entry?.key).toBe('p2');
+	expect(session.open.map((s) => s.id)).toEqual(['s3']);
+	expect(post.mock.calls[0][1].body).toEqual({ version: 1, value: 'edited' });
+});
+
+test('somebody changed another field: the accept is repeated on the new version', async () => {
+	let calls = 0;
+	post.mockImplementation(() => {
+		calls += 1;
+		if (calls === 1) {
+			return refused({ detail: 'version_conflict', current: photo('p1', 2) });
+		}
+		accepted('s1', 'p1');
+		return ok({ id: 's1' });
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.accept(session.open[0]);
+	expect(post.mock.calls.map((c) => c[1].body.version)).toEqual([1, 2]);
+	expect(session.conflict).toBeNull();
+	expect(session.reviewed).toBe(1);
+});
+
+test('somebody changed the same field: both values are shown, keeping mine saves it', async () => {
+	let calls = 0;
+	post.mockImplementation(() => {
+		calls += 1;
+		if (calls === 1) {
+			return refused({ detail: 'version_conflict', current: photo('p1', 2, 'Their caption') });
+		}
+		accepted('s1', 'p1');
+		return ok({ id: 's1' });
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.accept(session.open[0]);
+	expect(session.conflict).toMatchObject({ theirs: 'Their caption' });
+	expect(calls).toBe(1);
+	await session.resolve(true);
+	expect(post.mock.calls[1][1].body.version).toBe(2);
+	expect(session.reviewed).toBe(1);
+});
+
+test('taking theirs saves nothing', async () => {
+	post.mockReturnValueOnce(
+		refused({ detail: 'version_conflict', current: photo('p1', 2, 'Their caption') })
+	);
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.accept(session.open[0]);
+	await session.resolve(false);
+	expect(post).toHaveBeenCalledTimes(1);
+	expect(session.conflict).toBeNull();
+	expect(session.reviewed).toBe(0);
+});
+
+test('a suggestion decided elsewhere is reloaded and said so', async () => {
+	post.mockImplementation(() => {
+		open.p1 = [];
+		return refused({ detail: 'not_open' });
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.accept(session.open[0]);
+	expect(session.notice).toMatch(/decided in the meantime/);
+	expect(session.reviewed).toBe(1);
+});
+
+test('accept all keeps what would replace a confirmed value open', async () => {
+	post.mockImplementation(() => {
+		open.p2 = [{ ...open.p2[1], over_confirmed: true }];
+		versions.p2 += 1;
+		return ok(photo('p2', 2));
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.go(1);
+	await session.acceptAll();
+	expect(post.mock.calls[0][0]).toBe('/photos/{photo_id}/suggestions/accept-all');
+	expect(session.entry?.key).toBe('p2');
+	expect(session.open).toHaveLength(1);
+	expect(session.reviewed).toBe(0);
+});
+
+test('ignore all ignores each suggestion of the photo and moves on', async () => {
+	post.mockImplementation((_path, options) => {
+		const id = options.params.path.suggestion_id;
+		for (const photoId of Object.keys(open))
+			open[photoId] = open[photoId].filter((s) => s.id !== id);
+		return ok({ id });
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.go(1);
+	await session.ignoreAll();
+	expect(post).toHaveBeenCalledTimes(2);
+	expect(session.entry?.key).toBe('p1');
+	expect(session.reviewed).toBe(1);
+});
+
+test('a library review leaves out the suggestions of albums', async () => {
+	const album = { ...sug('a1', 'p1', 'period', { text: 'x' }), photo_id: null, album_id: 'al' };
+	open.album = [album];
+	const session = new ReviewSession();
+	await session.load(null);
+	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2']);
+});

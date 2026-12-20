@@ -111,6 +111,8 @@ export function periodText(start: string | null, end: string | null, locale = ge
 	return !end || end === start ? first : `${first} – ${formatDay(end, locale)}`;
 }
 
-// "12 photos · 7 dated"
-export const countsText = (photos: number, dated: number) =>
-	photos === 1 ? m.album_counts_one({ dated }) : m.album_counts({ photos, dated });
+// "12 photos · 7 dated · 3 reviewed"
+export const countsText = (photos: number, dated: number, reviewed: number) =>
+	photos === 1
+		? m.album_counts_one({ dated, reviewed })
+		: m.album_counts({ photos, dated, reviewed });

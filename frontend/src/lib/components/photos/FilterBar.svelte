@@ -41,7 +41,7 @@
 <form
 	aria-label={m.filter_label()}
 	class="grid gap-3 sm:grid-cols-2 {editor
-		? 'lg:grid-cols-[1fr_1fr_1fr_auto_auto_auto_auto]'
+		? 'lg:grid-cols-[1fr_1fr_1fr_auto_auto_auto_auto_auto_auto]'
 		: 'lg:grid-cols-[1fr_1fr_1fr_auto_auto_auto]'} lg:items-end"
 	onsubmit={(event) => event.preventDefault()}
 >
@@ -91,6 +91,24 @@
 				onchange={(event) => onchange({ ...query, rescan: event.currentTarget.checked })}
 			/>
 			{m.filter_rescan()}
+		</label>
+		<label class="flex min-h-11 items-center gap-2 text-sm">
+			<input
+				type="checkbox"
+				class="size-5 shrink-0"
+				checked={query.open_suggestions ?? false}
+				onchange={(event) => onchange({ ...query, open_suggestions: event.currentTarget.checked })}
+			/>
+			{m.filter_open_suggestions()}
+		</label>
+		<label class="flex min-h-11 items-center gap-2 text-sm">
+			<input
+				type="checkbox"
+				class="size-5 shrink-0"
+				checked={query.auto_dates ?? false}
+				onchange={(event) => onchange({ ...query, auto_dates: event.currentTarget.checked })}
+			/>
+			{m.filter_auto_dates()}
 		</label>
 	{/if}
 	{#if hasFilter(query)}

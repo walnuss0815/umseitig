@@ -97,6 +97,6 @@ test('a period reads as start to end, one day alone', () => {
 });
 
 test('the counts say one photo in the singular', () => {
-	expect(countsText(12, 7)).toBe('12 photos · 7 dated');
-	expect(countsText(1, 0)).toBe('1 photo · 0 dated');
+	expect(countsText(12, 7, 3)).toBe('12 photos · 7 dated · 3 reviewed');
+	expect(countsText(1, 0, 0)).toBe('1 photo · 0 dated · 0 reviewed');
 });

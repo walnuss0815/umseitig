@@ -1,0 +1,89 @@
+import { m } from '#lib/paraglide/messages.js';
+
+// Every keyboard shortcut of the review screen and of the photo editor, in one place: the key
+// handling, the `?` help and the editor of M9 read this list, so a key means the same everywhere.
+// `scopes` says where a key works; the editor keys without `review` are reserved for M9 and not
+// handled yet, but the review must not use them for something else.
+
+export type Scope = 'review' | 'editor';
+
+export type KeyDef = {
+	id: string;
+	// what is shown in the help, one entry per alternative
+	keys: string[];
+	label: () => string;
+	scopes: Scope[];
+};
+
+export const KEYS: KeyDef[] = [
+	{ id: 'accept_all', keys: ['A'], label: () => m.key_accept_all(), scopes: ['review'] },
+	{ id: 'ignore_all', keys: ['I'], label: () => m.key_ignore_all(), scopes: ['review'] },
+	{ id: 'accept', keys: ['1 – 9'], label: () => m.key_accept(), scopes: ['review', 'editor'] },
+	{ id: 'ignore', keys: ['Shift + 1 – 9'], label: () => m.key_ignore(), scopes: ['review'] },
+	{ id: 'edit', keys: ['E'], label: () => m.key_edit(), scopes: ['review'] },
+	{ id: 'next', keys: ['J', '→'], label: () => m.key_next(), scopes: ['review', 'editor'] },
+	{ id: 'previous', keys: ['K', '←'], label: () => m.key_previous(), scopes: ['review', 'editor'] },
+	{ id: 'leave', keys: ['Esc'], label: () => m.key_leave(), scopes: ['review', 'editor'] },
+	{ id: 'help', keys: ['?'], label: () => m.key_help(), scopes: ['review', 'editor'] },
+	{ id: 'flip', keys: ['B'], label: () => m.key_flip(), scopes: ['editor'] },
+	{ id: 'rotate', keys: ['R', 'Shift + R'], label: () => m.key_rotate(), scopes: ['editor'] },
+	{ id: 'crop', keys: ['C'], label: () => m.key_crop(), scopes: ['editor'] }
+];
+
+export const keysOf = (scope: Scope) => KEYS.filter((key) => key.scopes.includes(scope));
+
+export type ReviewAction =
+	| { type: 'accept_all' }
+	| { type: 'ignore_all' }
+	| { type: 'accept'; n: number }
+	| { type: 'ignore'; n: number }
+	| { type: 'edit' }
+	| { type: 'next' }
+	| { type: 'previous' }
+	| { type: 'leave' }
+	| { type: 'help' };
+
+export type KeyInput = {
+	key: string;
+	code: string;
+	shiftKey: boolean;
+	ctrlKey: boolean;
+	metaKey: boolean;
+	altKey: boolean;
+	// the key was pressed while typing into a field
+	editable: boolean;
+};
+
+const LETTERS: Record<string, ReviewAction> = {
+	a: { type: 'accept_all' },
+	i: { type: 'ignore_all' },
+	e: { type: 'edit' },
+	j: { type: 'next' },
+	k: { type: 'previous' }
+};
+
+const ARROWS: Record<string, ReviewAction> = {
+	ArrowRight: { type: 'next' },
+	ArrowLeft: { type: 'previous' },
+	Escape: { type: 'leave' }
+};
+
+export function reviewAction(input: KeyInput): ReviewAction | null {
+	if (input.editable || input.ctrlKey || input.metaKey || input.altKey) return null;
+	// the digit row and the number pad; `code` because Shift changes what `key` says
+	const digit = /^(?:Digit|Numpad)([1-9])$/.exec(input.code);
+	if (digit) return { type: input.shiftKey ? 'ignore' : 'accept', n: Number(digit[1]) };
+	if (input.key === '?') return { type: 'help' };
+	return ARROWS[input.key] ?? LETTERS[input.key.toLowerCase()] ?? null;
+}
+
+// Whether a key event comes from something the person types into.
+export function isEditable(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	return (
+		target.isContentEditable ||
+		['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+		target.getAttribute('role') === 'textbox' ||
+		target.getAttribute('role') === 'radio'
+	);
+}
