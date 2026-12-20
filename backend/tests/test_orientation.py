@@ -597,6 +597,12 @@ def test_the_dockerfile_pins_the_model_the_code_expects() -> None:
     assert str(Settings(secret_key="t" * 32).orientation_model) == "/app/models/orientation.onnx"
 
 
+def test_the_notice_credits_the_pinned_model() -> None:
+    text = (REPO / "NOTICE").read_text()
+    assert orientation_model.MODEL_NAME in text and orientation_model.MODEL_REVISION in text
+    assert "Apache-2.0" in text and "onnxruntime" in text
+
+
 def test_the_ci_workflow_caches_and_requires_the_model() -> None:
     text = (REPO / ".github/workflows/ci.yaml").read_text()
     assert f"orientation-model-{orientation_model.MODEL_SHA256}" in text

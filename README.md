@@ -31,7 +31,7 @@ Open the base URL (by default http://localhost:8080) and create the first admin 
 
 Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address. Without it every client shares the proxy's address, so failed logins from anyone slow down logins for everyone.
 
-To update: `git pull && docker compose pull && docker compose up -d` (or `docker compose up -d --build` to build from source).
+To update: `git pull && docker compose pull && docker compose up -d` (or `docker compose up -d --build` to build from source). Building the image needs BuildKit (the default in current Docker, and in `docker buildx`) and internet access: the build downloads and checks the rotation model from huggingface.co.
 
 The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) with a read-only root filesystem. `data` holds the database and photos, `import` is the folder scanned photos are read from, `export` is the folder that folder targets write to. All settings are listed in `.env.example`.
 

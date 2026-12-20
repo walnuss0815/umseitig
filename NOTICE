@@ -1,2 +1,18 @@
 Umseitig
 Copyright 2026 The Umseitig authors
+
+Third-party material in the container image:
+
+Image orientation model
+  tinylens/image-orientation-small, revision dfe36fa8bc66cd6242cde1fc85baba2053c60763,
+  the int8 ONNX file onnx/model_quantized.onnx, unchanged.
+  https://huggingface.co/tinylens/image-orientation-small
+  License: Apache-2.0. Backbone: DINOv2 ViT-S/14 (Oquab et al., 2023, Apache-2.0) via timm.
+  The model card credits its training data: Open Images V7 (images CC BY 2.0 by their Flickr
+  authors, annotations CC BY 4.0), DocLayNet (CDLA-Permissive-1.0, IBM Research), DiffusionDB
+  (CC0 1.0, Wang et al., ACL 2023) and Manga109-s (Aizawa et al., IEEE MultiMedia 27(2), 2020;
+  Matsui et al., Multimedia Tools and Applications 76(20), 2017).
+
+ONNX Runtime
+  onnxruntime, Copyright (c) Microsoft Corporation, MIT License.
+  https://github.com/microsoft/onnxruntime
