@@ -10,7 +10,14 @@ export const load: LayoutLoad = async ({ url }) => {
 	const { user, setupNeeded } = await loadSession();
 	const path = url.pathname;
 
-	if (setupNeeded && path !== resolve('/setup')) redirect(307, resolve('/setup'));
+	if (setupNeeded && path !== resolve('/setup')) {
+		// a refused first sign-in with OIDC comes back to /login with its reason
+		const reason = url.searchParams.get('oidc_error');
+		redirect(
+			307,
+			`${resolve('/setup')}${reason ? `?oidc_error=${encodeURIComponent(reason)}` : ''}`
+		);
+	}
 	if (!setupNeeded && !user && path !== resolve('/login')) {
 		const next =
 			path === resolve('/') || path === resolve('/setup')

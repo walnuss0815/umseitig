@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { codeText, errorText, USERNAME_PATTERN } from './errors.js';
+import { codeText, errorText, oidcErrorText, USERNAME_PATTERN } from './errors.js';
 import { m } from './paraglide/messages.js';
 
 const unprocessable = new Response(null, { status: 422 });
@@ -50,4 +50,38 @@ test('the reasons Immich gives are shown with one text', () => {
 
 test('a code nobody translated is shown as it is', () => {
 	expect(codeText('immich_something')).toBe('immich_something');
+});
+
+// every code the OIDC callback can send to /login (backend auth/oidc*.py)
+const OIDC_CODES = [
+	'invalid_state',
+	'provider_error',
+	'token_exchange',
+	'invalid_token',
+	'unavailable',
+	'no_group',
+	'no_admin_yet',
+	'disabled',
+	'conflict',
+	'rate_limited'
+];
+
+test.each(OIDC_CODES)('the OIDC sign-in error %s has its own text', (code) => {
+	expect(oidcErrorText(code)).not.toBe(m.error_unknown());
+});
+
+test('an unknown OIDC sign-in error is the generic text', () => {
+	expect(oidcErrorText('something_new')).toBe(m.error_unknown());
+});
+
+test('the refusals of the sign-in settings have texts', () => {
+	for (const code of [
+		'oidc_not_enabled',
+		'not_oidc_session',
+		'local_login_disabled',
+		'oidc_user'
+	]) {
+		const status = new Response(null, { status: 409 });
+		expect(errorText({ detail: code }, status)).not.toBe(m.error_unknown());
+	}
 });

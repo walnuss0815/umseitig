@@ -45,6 +45,9 @@
 		<form class="grid gap-4" onsubmit={submit}>
 			<Field label={m.field_display_name()} bind:value={displayName} required maxlength={100} />
 			<OptionSelect label={m.field_role()} options={roleOptions()} bind:value={role} />
+			{#if user.oidc}
+				<p class="text-sm text-muted-foreground">{m.users_oidc_hint()}</p>
+			{/if}
 			<div class="flex items-center gap-2">
 				<Switch id="user-disabled" bind:checked={disabled} />
 				<!-- the whole row is tappable: 44 px high on phones -->

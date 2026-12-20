@@ -55,6 +55,9 @@
 						<Badge variant={user.disabled ? 'secondary' : 'outline'}>
 							{user.disabled ? m.users_disabled() : m.users_active()}
 						</Badge>
+						{#if user.oidc}
+							<Badge variant="secondary">{m.users_oidc()}</Badge>
+						{/if}
 					</Table.Cell>
 					<Table.Cell class="text-right whitespace-nowrap">
 						<Button
@@ -65,14 +68,16 @@
 						>
 							<PencilIcon aria-hidden="true" />
 						</Button>
-						<Button
-							variant="ghost"
-							size="icon"
-							aria-label="{m.users_reset_password()}: {user.username}"
-							onclick={() => (dialog = { kind: 'password', user })}
-						>
-							<KeyRoundIcon aria-hidden="true" />
-						</Button>
+						{#if !user.oidc}
+							<Button
+								variant="ghost"
+								size="icon"
+								aria-label="{m.users_reset_password()}: {user.username}"
+								onclick={() => (dialog = { kind: 'password', user })}
+							>
+								<KeyRoundIcon aria-hidden="true" />
+							</Button>
+						{/if}
 					</Table.Cell>
 				</Table.Row>
 			{/each}

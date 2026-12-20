@@ -2,6 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { api } from '#lib/api/client.js';
+	import AuthWarnings from '#lib/components/auth/AuthWarnings.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -90,6 +91,8 @@
 <div class="mx-auto grid max-w-xl gap-4 p-4">
 	<h1 class="text-xl font-semibold">{m.settings_title()}</h1>
 
+	<AuthWarnings warnings={data.warnings} link />
+
 	<Card.Root>
 		<Card.Header><Card.Title><h2>{m.settings_profile()}</h2></Card.Title></Card.Header>
 		<Card.Content>
@@ -158,6 +161,9 @@
 	{#if user?.role === 'admin'}
 		<Button variant="outline" href={resolve('/settings/users')} class="justify-self-start">
 			{m.nav_users()}
+		</Button>
+		<Button variant="outline" href={resolve('/settings/signin')} class="justify-self-start">
+			{m.settings_signin()}
 		</Button>
 		<Button variant="outline" href={resolve('/settings/targets')} class="justify-self-start">
 			{m.targets_title()}

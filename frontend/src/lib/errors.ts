@@ -33,6 +33,12 @@ export function codeText(code: string): string {
 	return message ? message({ seconds: '' }) : code;
 }
 
+// The text for `/login?oidc_error=<code>`; a code nobody translated is a generic error.
+export function oidcErrorText(code: string): string {
+	const message = (m as unknown as Record<string, Message | undefined>)[`oidc_error_${code}`];
+	return (message ?? m.error_unknown)({ seconds: '' });
+}
+
 function isUsernameError(item: unknown): boolean {
 	return (item as { loc?: unknown[] } | null)?.loc?.includes('username') === true;
 }

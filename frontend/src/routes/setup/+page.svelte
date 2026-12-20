@@ -1,15 +1,21 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { api } from '#lib/api/client.js';
+	import OidcButton from '#lib/components/auth/OidcButton.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { errorText, USERNAME_PATTERN } from '#lib/errors.js';
+	import { errorText, oidcErrorText, USERNAME_PATTERN } from '#lib/errors.js';
 	import { languageOptions } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+	const oidcError = $derived(page.url.searchParams.get('oidc_error'));
 
 	let username = $state('');
 	let displayName = $state('');
@@ -51,50 +57,64 @@
 			<Card.Title><h1>{m.setup_title()}</h1></Card.Title>
 			<Card.Description>{m.setup_intro()}</Card.Description>
 		</Card.Header>
-		<Card.Content>
-			<form class="grid gap-4" onsubmit={submit}>
-				<Field
-					label={m.field_username()}
-					bind:value={username}
-					required
-					hint={m.field_username_hint()}
-					pattern={USERNAME_PATTERN}
-					maxlength={32}
-					autocomplete="username"
-					autocapitalize="none"
-				/>
-				<Field
-					label={m.field_display_name()}
-					bind:value={displayName}
-					required
-					maxlength={100}
-					autocomplete="name"
-				/>
-				<Field
-					label={m.field_password()}
-					type="password"
-					bind:value={password}
-					required
-					minlength={8}
-					autocomplete="new-password"
-				/>
-				<Field
-					label={m.field_password_repeat()}
-					type="password"
-					bind:value={repeat}
-					required
-					autocomplete="new-password"
-				/>
-				<OptionSelect
-					label={m.field_language()}
-					options={languageOptions()}
-					bind:value={language}
-				/>
-				{#if error}
-					<p role="alert" class="text-sm text-destructive">{error}</p>
-				{/if}
-				<Button type="submit" disabled={busy}>{m.setup_submit()}</Button>
-			</form>
+		<Card.Content class="grid gap-4">
+			{#if oidcError}
+				<p role="alert" class="text-sm text-destructive">{oidcErrorText(oidcError)}</p>
+			{/if}
+			{#if data.auth.oidc_enabled}
+				<p class="text-sm text-muted-foreground">{m.setup_oidc_hint()}</p>
+				<OidcButton label={data.auth.button_label} next={null} />
+			{/if}
+			{#if data.auth.oidc_enabled && data.auth.local_login}
+				<p class="text-center text-sm text-muted-foreground">{m.login_or()}</p>
+			{/if}
+			{#if data.auth.local_login}
+				<form class="grid gap-4" onsubmit={submit}>
+					<Field
+						label={m.field_username()}
+						bind:value={username}
+						required
+						hint={m.field_username_hint()}
+						pattern={USERNAME_PATTERN}
+						maxlength={32}
+						autocomplete="username"
+						autocapitalize="none"
+					/>
+					<Field
+						label={m.field_display_name()}
+						bind:value={displayName}
+						required
+						maxlength={100}
+						autocomplete="name"
+					/>
+					<Field
+						label={m.field_password()}
+						type="password"
+						bind:value={password}
+						required
+						minlength={8}
+						autocomplete="new-password"
+					/>
+					<Field
+						label={m.field_password_repeat()}
+						type="password"
+						bind:value={repeat}
+						required
+						autocomplete="new-password"
+					/>
+					<OptionSelect
+						label={m.field_language()}
+						options={languageOptions()}
+						bind:value={language}
+					/>
+					{#if error}
+						<p role="alert" class="text-sm text-destructive">{error}</p>
+					{/if}
+					<Button type="submit" disabled={busy}>{m.setup_submit()}</Button>
+				</form>
+			{:else}
+				<p class="text-sm text-muted-foreground">{m.setup_local_off()}</p>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 </main>

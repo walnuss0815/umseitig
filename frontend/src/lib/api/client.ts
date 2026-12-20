@@ -59,3 +59,5 @@ export type DuplicatePage = components['schemas']['DuplicatePage'];
 export type MergeIn = components['schemas']['MergeIn'];
 export type QualityOut = components['schemas']['QualityOut'];
 export type KeptChange = components['schemas']['KeptChange'];
+export type AuthConfig = components['schemas']['AuthConfig'];
+export type AuthSettings = components['schemas']['AuthSettings'];
