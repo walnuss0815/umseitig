@@ -193,7 +193,9 @@ def vision_check(slot: Slot, _: Admin, db: DbSession, request: Request) -> dict[
         raise refuse(404, "not_found")
     checked = (reader.url, reader.model, reader.secret)
     key = readers_config.api_key(settings, reader)
-    db.rollback()  # the reader is expired now: use the copies, or reading it starts a transaction
+    # commit, not roll back: the login renewal of this request goes with it. The reader is
+    # expired now, so use the copies; reading it would start a transaction
+    db.commit()
     word = vision.new_word()
     try:
         answer = client.say(checked[0], key, checked[1], vision.image_of(word), vision.QUESTION)

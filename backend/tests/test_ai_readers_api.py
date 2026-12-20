@@ -2,17 +2,19 @@ import socket
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from tests.modelhelpers import MODEL, URL, VISION_ANSWER, FakeModel, add_photo, add_reader
 from umseitig.ai import client, readers_config
 from umseitig.config import Settings
 from umseitig.export import secrets
-from umseitig.models import AiReader, Job
+from umseitig.models import AiReader, Job, LoginSession
 
 BASE = "/api/v1/ai/readers"
 BODY = {"url": URL, "model": MODEL}
@@ -432,3 +434,16 @@ def test_vision_check_of_the_configured_reader_stores_it(
     assert admin.post(f"{BASE}/reader_1/vision-check").json()["stored"] is True
     stored = row(db)
     assert stored is not None and stored.from_config and stored.vision_ok_at is not None
+
+
+def test_vision_check_keeps_the_login_renewal(
+    admin: TestClient, db: Session, fake: FakeModel
+) -> None:
+    admin.put(f"{BASE}/reader_1", json=BODY)
+    old = datetime.now(UTC) - timedelta(hours=1)
+    db.execute(update(LoginSession).values(last_used_at=old))
+    db.commit()
+    fake.answers = [VISION_ANSWER]
+    assert admin.post(f"{BASE}/reader_1/vision-check").status_code == 200
+    db.expire_all()
+    assert db.query(LoginSession).one().last_used_at > old + timedelta(minutes=30)
