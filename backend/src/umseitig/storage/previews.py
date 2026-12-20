@@ -218,10 +218,17 @@ def drop_queued_renders(db: Session, side_ids: Collection[UUID]) -> None:
     )
 
 
-def rerender(db: Session, side: PhotoSide, *, crop_changed: bool = False) -> None:
-    """After a rotation or crop change: a new edit version and its render."""
+def rerender(
+    db: Session, side: PhotoSide, *, crop_changed: bool = False, turned: bool = False
+) -> None:
+    """After a rotation or crop change: a new edit version and its render.
+
+    `turned` is for a rotation alone: the analysis sees the front upright, so it stays valid.
+    """
     if crop_changed:
         side.crop_origin = "manual"
+    if turned and side.analysed_version == side.edit_version:
+        side.analysed_version += 1
     side.edit_version += 1
     enqueue_render(db, side)
 
@@ -258,7 +265,10 @@ def render_job(payload: dict[str, Any]) -> None:
             delete_unreferenced_files(db, settings.data_dir, set(), {side_id})
         with Session(engine) as db, db.begin():
             # a side that is not a front yet is queued by the search, once its photo is visible
-            if db.scalar(select(PhotoSide.kind).where(PhotoSide.id == side_id)) == "front":
+            kind, analysed = db.execute(
+                select(PhotoSide.kind, PhotoSide.analysed_version).where(PhotoSide.id == side_id)
+            ).one_or_none() or (None, None)
+            if kind == "front" and analysed != payload["edit_version"]:
                 enqueue_analysis(db, side_id, payload["edit_version"])
     finally:
         engine.dispose()

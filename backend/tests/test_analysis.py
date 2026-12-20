@@ -987,3 +987,58 @@ def test_a_viewer_cannot_use_the_rescan_filter(
 
     assert listed(login_as("editor"), rescan=True) == [str(weak.id)]
     assert sorted(listed(login_as("viewer"), rescan=True)) == sorted([str(weak.id), str(fine.id)])
+
+
+def test_turning_a_front_keeps_its_analysis_and_a_new_crop_drops_it(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    photo = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    analyse(db, photo)
+    side = front_of(db, photo)
+    file = db.get_one(SourceFile, side.source_file_id)
+
+    previews.rerender(db, side, turned=True)
+    db.commit()
+    side = front_of(db, photo)
+    assert (side.edit_version, side.analysed_version) == (1, 1)
+    previews.render_job(
+        {
+            "relpath": file.stored_relpath,
+            "side_id": str(side.id),
+            "edit_version": 1,
+            "media_type": file.media_type,
+        }
+    )
+    assert db.scalars(select(Job).where(Job.type == "analysis.front")).all() == []
+
+    previews.rerender(db, side, crop_changed=True)
+    db.commit()
+    side = front_of(db, photo)
+    assert (side.edit_version, side.analysed_version) == (2, 1)
+
+
+def test_turning_a_side_through_the_api_keeps_the_analysis_a_crop_does_not(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    login_as: Callable[[str], TestClient],
+) -> None:
+    api = login_as("editor")
+    photo = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    analyse(db, photo)
+    side_id = front_of(db, photo).id
+
+    turn = api.patch(f"/api/v1/sides/{side_id}", json={"rotation": 90, "version": photo.version})
+    assert turn.status_code == 200
+    side = front_of(db, photo)
+    assert (side.edit_version, side.analysed_version) == (1, 1)
+
+    quad = [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]]
+    crop = api.patch(
+        f"/api/v1/sides/{side_id}",
+        json={"crop": quad, "version": db.get_one(Photo, photo.id).version},
+    )
+    assert crop.status_code == 200
+    side = front_of(db, photo)
+    assert (side.edit_version, side.analysed_version) == (2, 1)

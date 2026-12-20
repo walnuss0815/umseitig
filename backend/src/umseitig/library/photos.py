@@ -361,7 +361,7 @@ def edit_photo(
         if front is not None:
             turned = (front.rotation + edits["rotation_delta"]) % 360
             if write_field(db, photo, "front.rotation", turned, user.id, batch):
-                rerender(db, front)
+                rerender(db, front, turned=True)
                 changed = True
     if edits.get("trash"):
         photo.deleted_at, photo.deleted_by = utcnow(), user.id
@@ -474,7 +474,7 @@ def _undo(
         if attribute:
             side = side_of(photo, kind)
             if side is not None:
-                rerender(db, side, crop_changed=attribute == "crop")
+                rerender(db, side, crop_changed=attribute == "crop", turned=attribute == "rotation")
     if failed:
         raise refuse(409, "changed_since", photo_ids=_ids(failed))
     for photo_id in undone:

@@ -132,7 +132,7 @@ def edit_side(side_id: uuid.UUID, body: SideEditIn, user: Editor, db: DbSession)
             setattr(side, attribute, new)
         photo.version += 1
         if changes:
-            rerender(db, side, crop_changed="crop" in changes)
+            rerender(db, side, crop_changed="crop" in changes, turned="crop" not in changes)
         if confirmed:
             side.crop_origin = "manual"
     return SideEditOut(
