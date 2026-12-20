@@ -159,7 +159,7 @@ def enqueue_orientation(db: Session, side: PhotoSide, model: Path) -> None:
             db,
             "orientation.detect",
             {"side_id": str(side.id), "edit_version": side.edit_version},
-            priority=Priority.ANALYSIS,
+            priority=Priority.AI,
             dedupe_key=key,
         )
 

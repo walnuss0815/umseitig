@@ -292,8 +292,8 @@ def test_a_front_and_a_back_of_a_visible_photo_are_queued_once(
         f"orientation:{side.id}:0",
         f"orientation:{back.id}:0",
     }
-    assert {j.priority for j in found} == {Priority.ANALYSIS}
-    assert Priority.ANALYSIS > Priority.PREVIEW
+    assert {j.priority for j in found} == {Priority.AI}
+    assert {j.type for j in found} == {"orientation.detect"}  # no `ai.` prefix: the main loop
     assert {j.payload["side_id"] for j in found} == {str(side.id), str(back.id)}
     assert all(j.payload["edit_version"] == 0 for j in found)
 
