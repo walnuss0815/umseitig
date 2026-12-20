@@ -73,7 +73,8 @@ The container image contains ExifTool, which writes the metadata of exported pho
 
 - `GET /health/live`: the process is up. `GET /health/ready`: the database is reachable and at the head revision, and `data/tmp` is writable.
 - The worker writes a heartbeat every 15 seconds. `umseitig worker --check-heartbeat` exits 0 if a worker on this host wrote one in the last 2 minutes, for an exec liveness probe.
-- `GET /metrics` serves Prometheus metrics: requests by method, route template and status class, request durations, jobs by type and state, age of the oldest queued job, photos (total, visible, trashed), sides by kind, import sessions and export items by state, and the worker heartbeat age. They contain no names, texts, file names, user names or ids. Set `UMSEITIG_METRICS_TOKEN` to require `Authorization: Bearer <token>`; without it `/metrics` is open, so restrict it at the network level (do not expose it through the reverse proxy).
+- `GET /metrics` serves Prometheus metrics, but only when `UMSEITIG_METRICS_TOKEN` is set: without a token it answers 404 (disabled); with one it requires `Authorization: Bearer <token>`. It reports requests by method, route template and status class, request durations, jobs by type and state (types the code does not know are grouped as `other`), age of the oldest queued job, photos (total, visible, trashed), sides by kind, import sessions and export items by state, and the worker heartbeat age. They contain no names, texts, file names, user names or ids. Scraping runs a few `COUNT` queries each time; keep the scrape interval at 30 s or more on large libraries.
+- Alert suggestion: `umseitig_job_oldest_queued_age_seconds > 600` for 10 minutes means the worker is down or stuck (a due job has been waiting for over 10 minutes).
 
 ### Single sign-on (OIDC)
 

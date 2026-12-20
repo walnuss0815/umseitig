@@ -6,27 +6,20 @@ import signal
 import sys
 import threading
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from umseitig.auth.local_login import set_local_login
-from umseitig.auth.passwords import (
-    PASSWORD_MIN,
-    hash_password,
-    normalise_username,
-    valid_username,
-)
-from umseitig.auth.sessions import end_user_sessions
-from umseitig.auth.setup import create_first_admin
 from umseitig.config import Settings, get_settings
-from umseitig.db import make_engine, migrate, wait_for_head
-from umseitig.jobs import heartbeat
-from umseitig.jobs.worker import run_worker
-from umseitig.models import User
-from umseitig.serve import serve
+from umseitig.db import make_engine, migrate
+
+if TYPE_CHECKING:
+    from umseitig.models import User
+
+# The commands import what they need inside their branch: `worker --check-heartbeat` runs as an
+# exec probe every few seconds and must not load the app, the worker or the image libraries.
 
 
 def fail(message: str) -> int:
@@ -36,6 +29,8 @@ def fail(message: str) -> int:
 
 def read_password() -> str | None:
     """From UMSEITIG_ADMIN_PASSWORD or asked for twice; None after printing why it is unusable."""
+    from umseitig.auth.passwords import PASSWORD_MIN
+
     password = os.environ.get("UMSEITIG_ADMIN_PASSWORD")
     if password is None:
         password = getpass.getpass("Password: ")
@@ -49,6 +44,9 @@ def read_password() -> str | None:
 
 
 def create_admin(username: str, display_name: str, language: str, force: bool = False) -> int:
+    from umseitig.auth.passwords import normalise_username, valid_username
+    from umseitig.auth.setup import create_first_admin
+
     username = normalise_username(username)
     if not valid_username(username):
         return fail("Invalid username: use 1-32 characters from a-z, 0-9, _ and -.")
@@ -82,7 +80,10 @@ def create_admin(username: str, display_name: str, language: str, force: bool = 
 
 def add_local_admin(
     db: Session, username: str, display_name: str, password: str, language: str
-) -> User | None:
+) -> "User | None":
+    from umseitig.auth.passwords import hash_password
+    from umseitig.models import User
+
     user = User(
         username=username,
         display_name=display_name,
@@ -99,6 +100,12 @@ def add_local_admin(
 
 
 def reset_password(username: str) -> int:
+    from sqlalchemy import select
+
+    from umseitig.auth.passwords import hash_password, normalise_username
+    from umseitig.auth.sessions import end_user_sessions
+    from umseitig.models import User
+
     username = normalise_username(username)
     password = read_password()
     if password is None:
@@ -121,6 +128,8 @@ def reset_password(username: str) -> int:
 
 
 def enable_local_login() -> int:
+    from umseitig.auth.local_login import set_local_login
+
     engine = make_engine(get_settings().database_url)
     try:
         with Session(engine) as db:
@@ -134,8 +143,13 @@ def enable_local_login() -> int:
 
 def check_heartbeat(settings: Settings) -> int:
     """Exit code for an exec liveness probe: 0 if a worker on this host has a fresh heartbeat."""
+    from umseitig.db import check_migrations
+    from umseitig.jobs import heartbeat
+
     engine = make_engine(settings.database_url)
     try:
+        if not check_migrations(engine):
+            return 0  # the worker waits for the migrations and has not started beating yet
         alive = heartbeat.host_is_alive(engine, datetime.now(UTC))
     except SQLAlchemyError as error:
         return fail(f"Cannot read the worker heartbeat: {type(error).__name__}")
@@ -194,13 +208,19 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.command == "worker":
         logging.basicConfig(level=logging.INFO)
-        # like serve's worker process: finish or release the current job, then exit
+        # stops after the current job; a job that outlives the grace period is retried after
+        # its lease expires
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
         # nothing touches the database before it is at head (a migration Job may still run)
+        from umseitig.db import wait_for_head
+        from umseitig.jobs.worker import run_worker
+
         if wait_for_head(settings.database_url, sleep=stop.wait, stop=stop):
             run_worker(settings, stop=stop, watch_folders=True)
         return 0
+    from umseitig.serve import serve
+
     serve(settings, host=args.host, port=args.port, with_worker=not args.no_worker)
     return 0

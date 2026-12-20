@@ -16,3 +16,7 @@ def register(type: str) -> Callable[[Handler], Handler]:
 
 def get(type: str) -> Handler:
     return _handlers[type]
+
+
+def types() -> frozenset[str]:
+    return frozenset(_handlers)

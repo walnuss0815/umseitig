@@ -1,5 +1,7 @@
 import os
 import signal
+import subprocess
+import sys
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,9 +10,12 @@ import pytest
 from sqlalchemy import Engine
 
 from umseitig import cli
+from umseitig import db as db_module
+from umseitig import serve as serve_module
 from umseitig.config import Settings
 from umseitig.db import migrate, wait_for_head
 from umseitig.jobs import heartbeat
+from umseitig.jobs import worker as worker_module
 
 POSTGRES_URL = "postgresql+psycopg://u:p@localhost/db"
 
@@ -30,8 +35,8 @@ def test_separate_modes_refuse_sqlite(
 ) -> None:
     use(monkeypatch, settings, database_url=f"sqlite:///{settings.data_dir}/u.db")
     started: list[str] = []
-    monkeypatch.setattr(cli, "serve", lambda *a, **k: started.append("serve"))
-    monkeypatch.setattr(cli, "run_worker", lambda *a, **k: started.append("worker"))
+    monkeypatch.setattr(serve_module, "serve", lambda *a, **k: started.append("serve"))
+    monkeypatch.setattr(worker_module, "run_worker", lambda *a, **k: started.append("worker"))
     assert cli.main(argv) == 2
     assert started == []
     assert "PostgreSQL" in capsys.readouterr().err
@@ -40,7 +45,7 @@ def test_separate_modes_refuse_sqlite(
 def test_combined_serve_accepts_sqlite(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     use(monkeypatch, settings, database_url=f"sqlite:///{settings.data_dir}/u.db")
     started: list[object] = []
-    monkeypatch.setattr(cli, "serve", lambda *a, **k: started.append(k))
+    monkeypatch.setattr(serve_module, "serve", lambda *a, **k: started.append(k))
     assert cli.main(["serve"]) == 0
     assert len(started) == 1
 
@@ -50,7 +55,7 @@ def test_no_worker_serve_accepts_postgres(
 ) -> None:
     use(monkeypatch, settings, database_url=POSTGRES_URL)
     started: list[object] = []
-    monkeypatch.setattr(cli, "serve", lambda *a, **k: started.append(k))
+    monkeypatch.setattr(serve_module, "serve", lambda *a, **k: started.append(k))
     assert cli.main(["serve", "--no-worker"]) == 0
     assert len(started) == 1
 
@@ -65,8 +70,8 @@ def test_worker_waits_for_head_before_running(
         calls.append("wait")
         return True
 
-    monkeypatch.setattr(cli, "wait_for_head", wait)
-    monkeypatch.setattr(cli, "run_worker", lambda *a, **k: calls.append("run"))
+    monkeypatch.setattr(db_module, "wait_for_head", wait)
+    monkeypatch.setattr(worker_module, "run_worker", lambda *a, **k: calls.append("run"))
     assert cli.main(["worker"]) == 0
     assert calls == ["wait", "run"]
 
@@ -120,12 +125,55 @@ def test_check_heartbeat_exit_codes(
     assert cli.main(["worker", "--check-heartbeat"]) == 1
 
 
-def test_check_heartbeat_does_not_need_migrations(
+def test_check_heartbeat_passes_while_the_worker_waits_for_head(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    url = f"sqlite:///{tmp_path}/empty.db"
-    use(monkeypatch, settings, database_url=url)
+    use(monkeypatch, settings, database_url=f"sqlite:///{tmp_path}/empty.db")
+    assert cli.main(["worker", "--check-heartbeat"]) == 0
+
+
+def test_check_heartbeat_fails_when_the_database_is_unreachable(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    use(monkeypatch, settings, database_url=f"sqlite:///{tmp_path}/missing/x.db")
     assert cli.main(["worker", "--check-heartbeat"]) == 1
+
+
+def test_wait_for_head_logs_the_last_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    url = f"sqlite:///{tmp_path}/missing/w.db"
+
+    def sleep(_: float) -> None:
+        (tmp_path / "missing").mkdir(exist_ok=True)
+        migrate(url)
+
+    with caplog.at_level("INFO"):
+        wait_for_head(url, poll=0.5, sleep=sleep)
+    assert "OperationalError" in caplog.text
+
+
+def test_probe_does_not_import_the_app_or_the_worker(tmp_path: Path) -> None:
+    url = f"sqlite:///{tmp_path}/probe.db"
+    migrate(url)
+    code = (
+        "import sys\n"
+        "from umseitig import cli\n"
+        "assert cli.main(['worker', '--check-heartbeat']) == 1\n"
+        "heavy = ['PIL', 'numpy', 'cv2', 'pypdfium2', 'uvicorn', 'argon2', 'umseitig.app',\n"
+        "         'umseitig.serve', 'umseitig.jobs.worker']\n"
+        "loaded = [m for m in heavy if m in sys.modules]\n"
+        "assert not loaded, loaded\n"
+    )
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith("UMSEITIG_")},
+        "UMSEITIG_SECRET_KEY": "t" * 32,
+        "UMSEITIG_DATABASE_URL": url,
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
@@ -133,7 +181,7 @@ def test_worker_stops_on_signals(
     sig: signal.Signals, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     use(monkeypatch, settings, database_url=POSTGRES_URL)
-    monkeypatch.setattr(cli, "wait_for_head", lambda url, **kw: True)
+    monkeypatch.setattr(db_module, "wait_for_head", lambda url, **kw: True)
     stops: list[threading.Event] = []
 
     def fake_worker(_settings: Settings, *, stop: threading.Event, **_: object) -> None:
@@ -141,7 +189,7 @@ def test_worker_stops_on_signals(
         os.kill(os.getpid(), sig)
         stops.append(stop)
 
-    monkeypatch.setattr(cli, "run_worker", fake_worker)
+    monkeypatch.setattr(worker_module, "run_worker", fake_worker)
     saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
     try:
         assert cli.main(["worker"]) == 0

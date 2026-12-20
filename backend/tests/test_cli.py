@@ -1,6 +1,7 @@
 import pytest
 
 from umseitig import cli
+from umseitig import serve as serve_module
 from umseitig.config import Settings
 
 
@@ -24,6 +25,6 @@ def test_serve_command(
     # the separate mode refuses SQLite
     settings = settings.model_copy(update={"database_url": "postgresql+psycopg://u:p@db/umseitig"})
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
-    monkeypatch.setattr(cli, "serve", lambda s, **kw: calls.append((s, kw)))
+    monkeypatch.setattr(serve_module, "serve", lambda s, **kw: calls.append((s, kw)))
     assert cli.main(argv) == 0
     assert calls == [(settings, expected)]

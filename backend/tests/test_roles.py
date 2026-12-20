@@ -141,7 +141,8 @@ def test_every_route_declares_access(settings: Settings) -> None:
 
 def test_public_routes(client: TestClient) -> None:
     assert client.get("/health/live").status_code == 200
-    assert client.get("/metrics").status_code == 200  # protected by its own token, not a login
+    # /metrics needs no login: it is off without a token and guarded by the token with one
+    assert client.get("/metrics").status_code == 404
     assert client.get("/api/v1/setup").status_code == 200
     assert client.get("/api/v1/auth/config").status_code == 200
     assert client.get("/api/v1/auth/oidc/start", follow_redirects=False).status_code == 404

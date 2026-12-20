@@ -7,7 +7,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 
 log = logging.getLogger(__name__)
 
-API_PREFIXES = ("api/", "health/", "metrics")
+API_PREFIXES = ("api/", "health/", "metrics/")
 ASSET_PREFIX = "_app/"
 
 
@@ -24,7 +24,7 @@ def mount_spa(app: FastAPI, static_dir: Path) -> None:
 
     def serve_spa(request: Request) -> Response:
         path = request.path_params["path"]
-        if path.startswith(API_PREFIXES):
+        if path.startswith(API_PREFIXES) or path == "metrics":
             return JSONResponse({"detail": "Not Found"}, status_code=404)
         if "\x00" in path:
             return FileResponse(root / "index.html")

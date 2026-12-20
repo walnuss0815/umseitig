@@ -26,7 +26,8 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from umseitig.auth.deps import public
-from umseitig.jobs import heartbeat
+from umseitig.jobs import heartbeat, registry
+from umseitig.jobs import worker as _worker  # noqa: F401  (registers every job handler)
 from umseitig.models import ExportItem, ImportSession, Job, Photo, PhotoSide
 
 log = logging.getLogger(__name__)
@@ -58,24 +59,32 @@ class DatabaseCollector(Collector):
         self.engine = engine
 
     def collect(self) -> Iterator[GaugeMetricFamily]:
-        up = GaugeMetricFamily("umseitig_database_up", "1 if the database answered", value=1)
+        families: list[GaugeMetricFamily] = []
         try:
             families = self._query()
+            answered = 1
         except SQLAlchemyError:
             log.exception("metrics: database query failed")
-            up.add_metric([], 0)
-            yield up
-            return
+            answered = 0
+        up = GaugeMetricFamily("umseitig_database_up", "1 if the database answered")
+        up.add_metric([], answered)
         yield up
         yield from families
 
     def _query(self) -> list[GaugeMetricFamily]:
         now = datetime.now(UTC)
+        # shortcut: counts are not cached, each scrape runs a few GROUP BY queries; cache them
+        # once photo_side passes about a million rows
         with self.engine.connect() as conn:
             jobs = conn.execute(
                 select(Job.type, Job.state, func.count()).group_by(Job.type, Job.state)
             )
-            by_job = {(t, s): n for t, s, n in jobs}
+            known = registry.types()
+            by_job: dict[tuple[str, str], int] = {}
+            for job_type, state, count in jobs:
+                # an unregistered type could be anything: it must not become a label
+                key = (job_type if job_type in known else "other", state)
+                by_job[key] = by_job.get(key, 0) + count
             oldest = conn.execute(
                 select(func.min(Job.run_after)).where(Job.state == "queued", Job.run_after <= now)
             ).scalar()
@@ -178,10 +187,12 @@ router = APIRouter(dependencies=[Depends(public)])
 @router.get("/metrics", include_in_schema=False)
 def metrics(request: Request) -> Response:
     token = request.app.state.settings.metrics_token
-    if token is not None and (secret := token.get_secret_value()):
-        scheme, _, given = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(given.encode(), secret.encode()):
-            raise HTTPException(401, "not_authenticated", headers={"WWW-Authenticate": "Bearer"})
+    secret = token.get_secret_value() if token is not None else ""
+    if not secret:
+        raise HTTPException(404, "Not Found")  # disabled until a token is configured
+    scheme, _, given = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(given.encode(), secret.encode()):
+        raise HTTPException(401, "not_authenticated", headers={"WWW-Authenticate": "Bearer"})
     return Response(
         generate_latest(request.app.state.metrics.registry), media_type=CONTENT_TYPE_LATEST
     )

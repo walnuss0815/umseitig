@@ -45,6 +45,7 @@ def test_old_stale_rows_are_forgotten(engine: Engine, db: Session) -> None:
     start = now()
     heartbeat.beat(engine, "gone:1", start)
     heartbeat.beat(engine, "host:1", start + timedelta(days=2))
+    heartbeat.forget_old(engine, start + timedelta(days=2))
     assert list(db.scalars(select(WorkerLock.name))) == ["heartbeat:host:1"]
 
 
@@ -69,3 +70,18 @@ def test_worker_writes_a_heartbeat_and_removes_it_on_exit(
     assert seen
     assert list(seen[0]) == ["heartbeat:w:1"]
     assert heartbeat.ages(engine, now()) == {}
+
+
+def test_old_rows_are_cleaned_hourly_not_on_every_beat(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cleanups: list[datetime] = []
+    monkeypatch.setattr(heartbeat, "INTERVAL", 0.01)
+    monkeypatch.setattr(heartbeat, "forget_old", lambda _engine, at: cleanups.append(at))
+    done = threading.Event()
+    thread = threading.Thread(target=heartbeat.run, args=(engine, "w:1", done))
+    thread.start()
+    time.sleep(0.5)
+    done.set()
+    thread.join(5)
+    assert len(cleanups) == 1

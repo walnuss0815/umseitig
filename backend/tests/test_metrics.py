@@ -41,14 +41,24 @@ SECRETS = [
     "TARGET-SECRET",
     "ERROR-SECRET",
     "PAYLOAD-SECRET",
+    "ODD-SECRET-TYPE",
     "quentin-secret",
     "Quentin Secret",
     "quentin@secret.example",
 ]
 
 
+TOKEN = "test-metrics-token"  # noqa: S105
+BEARER = {"Authorization": f"Bearer {TOKEN}"}
+
+
+@pytest.fixture(autouse=True)
+def _token(settings: Settings) -> None:
+    settings.metrics_token = SecretStr(TOKEN)
+
+
 def scrape(client: TestClient, headers: dict[str, str] | None = None) -> str:
-    response = client.get("/metrics", headers=headers)
+    response = client.get("/metrics", headers=headers or BEARER)
     assert response.status_code == 200
     return response.text
 
@@ -147,14 +157,16 @@ def seed(db: Session, tmp_path: Path) -> list[Photo]:
     db.add_all(
         [
             Job(
-                type="test.a",
+                type="import.file",
                 payload={"x": "PAYLOAD-SECRET"},
                 run_after=now - timedelta(seconds=100),
             ),
-            Job(type="test.a", payload={}),
-            Job(type="test.a", state="running", error="ERROR-SECRET"),
-            Job(type="test.b", state="done"),
-            Job(type="test.b", run_after=now + timedelta(hours=1)),
+            Job(type="import.file", payload={}),
+            Job(type="import.file", state="running", error="ERROR-SECRET"),
+            Job(type="previews.render", state="done"),
+            Job(type="previews.render", run_after=now + timedelta(hours=1)),
+            Job(type="ODD-SECRET-TYPE"),
+            Job(type="ODD-SECRET-TYPE-2", state="running"),
         ]
     )
     target = ExportTarget(name="TARGET-SECRET", type="folder", settings={})
@@ -180,7 +192,7 @@ def seed(db: Session, tmp_path: Path) -> list[Photo]:
 
 
 def test_prometheus_text_format(client: TestClient) -> None:
-    response = client.get("/metrics")
+    response = client.get("/metrics", headers=BEARER)
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain")
     assert "# TYPE umseitig_photos gauge" in response.text
@@ -190,11 +202,14 @@ def test_counts_from_the_database(client: TestClient, db: Session, tmp_path: Pat
     seed(db, tmp_path)
     s = parse(scrape(client))
     assert value(s, "umseitig_database_up") == 1
-    assert value(s, "umseitig_jobs", type="test.a", state="queued") == 2
-    assert value(s, "umseitig_jobs", type="test.a", state="running") == 1
-    assert value(s, "umseitig_jobs", type="test.a", state="done") == 0
-    assert value(s, "umseitig_jobs", type="test.b", state="done") == 1
-    assert value(s, "umseitig_jobs", type="test.b", state="queued") == 1
+    assert value(s, "umseitig_jobs", type="import.file", state="queued") == 2
+    assert value(s, "umseitig_jobs", type="import.file", state="running") == 1
+    assert value(s, "umseitig_jobs", type="import.file", state="done") == 0
+    assert value(s, "umseitig_jobs", type="previews.render", state="done") == 1
+    assert value(s, "umseitig_jobs", type="previews.render", state="queued") == 1
+    # types the code does not register (they could be anything) share one label
+    assert value(s, "umseitig_jobs", type="other", state="queued") == 1
+    assert value(s, "umseitig_jobs", type="other", state="running") == 1
     # only jobs that are due count, and the age runs from the time they became due
     assert value(s, "umseitig_job_oldest_queued_age_seconds") == pytest.approx(100, abs=30)
     assert value(s, "umseitig_photos", state="total") == 3
@@ -213,7 +228,11 @@ def test_counts_from_the_database(client: TestClient, db: Session, tmp_path: Pat
 
 
 def test_empty_database(client: TestClient) -> None:
-    s = parse(scrape(client))
+    text = scrape(client)
+    assert [line for line in text.splitlines() if line.startswith("umseitig_database_up")] == [
+        "umseitig_database_up 1.0"
+    ]
+    s = parse(text)
     assert value(s, "umseitig_job_oldest_queued_age_seconds") == 0
     assert value(s, "umseitig_photos", state="total") == 0
     assert not [name for name, _ in s if name == "umseitig_jobs"]
@@ -230,8 +249,11 @@ def test_worker_heartbeat_age(client: TestClient, engine: Engine) -> None:
 
 def test_database_down_is_reported_not_raised(settings: Settings, tmp_path: Path) -> None:
     empty = settings.model_copy(update={"database_url": f"sqlite:///{tmp_path}/empty.db"})
-    s = parse(scrape(TestClient(create_app(empty))))
-    assert value(s, "umseitig_database_up") == 0
+    text = scrape(TestClient(create_app(empty)))
+    assert value(parse(text), "umseitig_database_up") == 0
+    assert [line for line in text.splitlines() if line.startswith("umseitig_database_up")] == [
+        "umseitig_database_up 0.0"
+    ]
 
 
 def test_request_metrics_use_the_route_template(
@@ -286,20 +308,25 @@ def test_no_personal_data(
     assert "viewer" not in text
 
 
-def test_token_protects_metrics(client: TestClient, settings: Settings) -> None:
-    settings.metrics_token = SecretStr("s3cret-token")
+def test_token_protects_metrics(client: TestClient) -> None:
     anonymous = client.get("/metrics")
     assert anonymous.status_code == 401
     assert anonymous.headers["www-authenticate"] == "Bearer"
     assert client.get("/metrics", headers={"Authorization": "Bearer nope"}).status_code == 401
-    assert client.get("/metrics", headers={"Authorization": "s3cret-token"}).status_code == 401
-    assert client.get("/metrics", params={"token": "s3cret-token"}).status_code == 401
-    scrape(client, {"Authorization": "Bearer s3cret-token"})
+    assert client.get("/metrics", headers={"Authorization": TOKEN}).status_code == 401
+    assert client.get("/metrics", params={"token": TOKEN}).status_code == 401
+    scrape(client, BEARER)
 
 
-def test_empty_token_means_open(client: TestClient, settings: Settings) -> None:
-    settings.metrics_token = SecretStr("")
-    scrape(client)
+@pytest.mark.parametrize("token", [None, SecretStr("")])
+def test_metrics_are_disabled_without_a_token(
+    client: TestClient, settings: Settings, token: SecretStr | None
+) -> None:
+    settings.metrics_token = token
+    for headers in ({}, BEARER, {"Authorization": "Bearer "}):
+        response = client.get("/metrics", headers=headers)
+        assert response.status_code == 404
+        assert "umseitig" not in response.text
 
 
 def test_token_file_variant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -310,7 +337,7 @@ def test_token_file_variant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert Settings().metrics_token == SecretStr("from-file")
 
 
-def test_metrics_is_not_served_by_the_spa(tmp_path: Path, settings: Settings) -> None:
+def test_metrics_paths_are_not_served_by_the_spa(tmp_path: Path, settings: Settings) -> None:
     static = tmp_path / "static"
     static.mkdir()
     (static / "index.html").write_text("<html>spa</html>")
@@ -319,3 +346,5 @@ def test_metrics_is_not_served_by_the_spa(tmp_path: Path, settings: Settings) ->
     assert "spa" not in client.get("/metrics").text
     assert client.get("/metrics/x").status_code == 404
     assert client.get("/metrics/x").headers["content-type"].startswith("application/json")
+    # only the exact name and the folder are reserved: a client route may start with the letters
+    assert "spa" in client.get("/metricsfoo").text

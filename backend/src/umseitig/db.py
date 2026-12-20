@@ -108,16 +108,21 @@ def wait_for_head(
     engine = make_engine(url)
     try:
         attempt = 0
+        last_error = "none yet"
         while True:
             if stop is not None and stop.is_set():
                 return False
             try:
                 if check_migrations(engine):
                     return True
-            except SQLAlchemyError:
-                pass  # not reachable yet
+            except SQLAlchemyError as error:
+                last_error = type(error).__name__  # not reachable yet
             if attempt % 12 == 0:
-                log.info("waiting for the database migrations to reach the head revision")
+                log.info(
+                    "waiting for the database migrations to reach the head revision "
+                    "(last error: %s)",
+                    last_error,
+                )
             sleep(poll)
             attempt += 1
     finally:
