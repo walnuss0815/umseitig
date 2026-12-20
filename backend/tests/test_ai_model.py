@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from alembic import command
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, inspect, select
 from sqlalchemy.exc import IntegrityError
@@ -88,6 +89,12 @@ def test_new_tables_and_indexes_exist(engine: Engine) -> None:
         "ix_suggestion_album_id_state",
     }
     assert {i["name"] for i in names.get_indexes("reading")} == {"ix_reading_side_id_task"}
+
+
+def test_the_ai_migration_follows_the_duplicates_one_on_a_single_head() -> None:
+    script = ScriptDirectory.from_config(_config())
+    assert script.get_heads() == ["0008"]
+    assert [r.down_revision for r in script.walk_revisions()][:2] == ["0007", "0006"]
 
 
 def test_reader_defaults_and_slot_rules(db: Session) -> None:
