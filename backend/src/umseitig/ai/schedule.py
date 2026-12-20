@@ -13,7 +13,6 @@ from umseitig.jobs.queue import READER_KEY, Priority, enqueue
 from umseitig.models import AiReader, Album, FieldOrigin, Job, Photo, PhotoSide, Reading
 
 CHUNK = 500
-SIDE_KINDS = ("front", "back")
 
 
 def readable() -> ColumnElement[bool]:
@@ -149,6 +148,19 @@ def enqueue_photo_readings(db: Session, photo_ids: Collection[UUID]) -> int:
     return enqueue_readings(db, ids)
 
 
+def enqueue_all(db: Session) -> int:
+    """After a reader starts reading or changes its model: queues the readings of the library."""
+    # shortcut: every job is inserted inside the caller's request or transaction, move this into
+    # a job of its own when a library has so many sides that saving a reader takes seconds
+    ids = db.scalars(select(PhotoSide.id).where(PhotoSide.kind.in_(("front", "back", "envelope"))))
+    return enqueue_readings(db, ids)
+
+
+# --- rotation checks (the local classifier, no reader) ----------------------------------------
+
+SIDE_KINDS = ("front", "back")
+
+
 def enqueue_orientation(db: Session, side: PhotoSide, model: Path) -> None:
     """Queues the rotation check of a side, once per edit version and model revision.
 
@@ -215,9 +227,3 @@ def enqueue_missing_orientations(db: Session, model: Path) -> None:
     ).all()
     for side in sides:
         enqueue_orientation(db, side, model)
-
-
-def enqueue_all(db: Session) -> int:
-    """After a reader starts reading or changes its model: queues the readings of the library."""
-    ids = db.scalars(select(PhotoSide.id).where(PhotoSide.kind.in_(("front", "back", "envelope"))))
-    return enqueue_readings(db, ids)
