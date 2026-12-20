@@ -417,6 +417,29 @@ def test_the_search_queues_the_sides_that_lack_a_reading(
     ]
 
 
+def test_the_search_leaves_confirmed_rotations_out_of_its_query(
+    db: Session, side: PhotoSide, settings: Settings, model: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert side.photo_id is not None
+    back = back_of(db, side)
+    set_origin(db, side.photo_id, "front.rotation", "manual", None)
+    db.commit()
+    asked: list[UUID] = []
+    monkeypatch.setattr(
+        schedule, "enqueue_orientation", lambda db, side, model: asked.append(side.id)
+    )
+
+    schedule.enqueue_missing_orientations(db, model)
+    assert asked == [back.id]  # the front is not even looked at
+
+    set_origin(db, side.photo_id, "front.rotation", "auto", None)
+    set_origin(db, side.photo_id, "back.rotation", "merged", None)
+    db.commit()
+    asked.clear()
+    schedule.enqueue_missing_orientations(db, model)
+    assert asked == [side.id]
+
+
 def test_the_search_does_not_queue_without_a_model_file(db: Session, side: PhotoSide) -> None:
     pairs.search_job({})
     assert jobs(db) == []

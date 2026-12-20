@@ -10,7 +10,7 @@ from umseitig.ai import prompts
 from umseitig.ai.orientation_model import MODEL_REVISION
 from umseitig.ai.origin import is_confirmed, origin_field
 from umseitig.jobs.queue import READER_KEY, Priority, enqueue
-from umseitig.models import AiReader, Album, Job, Photo, PhotoSide, Reading
+from umseitig.models import AiReader, Album, FieldOrigin, Job, Photo, PhotoSide, Reading
 
 CHUNK = 500
 SIDE_KINDS = ("front", "back")
@@ -176,6 +176,11 @@ def enqueue_missing_orientations(db: Session, model: Path) -> None:
         Reading.edit_version == PhotoSide.edit_version,
         Reading.model_version == MODEL_REVISION,
     )
+    confirmed = exists().where(
+        FieldOrigin.photo_id == PhotoSide.photo_id,
+        FieldOrigin.field == PhotoSide.kind + ".rotation",
+        FieldOrigin.origin != "auto",
+    )
     sides = db.scalars(
         select(PhotoSide)
         .join(Photo, Photo.id == PhotoSide.photo_id)
@@ -184,6 +189,7 @@ def enqueue_missing_orientations(db: Session, model: Path) -> None:
             Photo.deleted_at.is_(None),
             PhotoSide.kind.in_(SIDE_KINDS),
             ~done,
+            ~confirmed,
         )
     ).all()
     for side in sides:
