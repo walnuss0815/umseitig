@@ -278,6 +278,61 @@ def test_analysis_applies_the_crop(
     assert (pair.kind, pair.rotation) == ("similar", 0)
 
 
+def framed_pair(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> tuple[Photo, Photo]:
+    original = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    margin = Image.new("RGB", (fronts[1].width + 400, fronts[1].height + 400), (230, 230, 230))
+    margin.paste(fronts[1], (200, 200))
+    framed = add_photo(db, settings, save(margin, tmp_path, "b.png"))
+    w, h = margin.size
+    left, top = 200 / w, 200 / h
+    right, bottom = (200 + fronts[1].width) / w, (200 + fronts[1].height) / h
+    front_of(db, framed).crop = [[left, top], [right, top], [right, bottom], [left, bottom]]
+    db.commit()
+    analyse(db, original, framed)
+    assert find_pairs(db) == 1
+    return original, framed
+
+
+def recrop(db: Session, photo: Photo) -> None:
+    side = front_of(db, photo)
+    side.crop = [[0.0, 0.0], [0.3, 0.0], [0.3, 0.3], [0.0, 0.3]]
+    side.edit_version += 1
+    db.commit()
+
+
+def test_an_open_similar_pair_goes_when_a_new_crop_makes_the_photos_differ(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    original, framed = framed_pair(db, settings, fronts, tmp_path)
+
+    recrop(db, framed)
+    find_pairs(db)
+    assert pair_of(db, original, framed) is not None  # the new crop is not analysed yet
+
+    analyse(db, framed)
+    find_pairs(db)
+
+    assert all_pairs(db) == []
+
+
+def test_a_decided_pair_stays_when_a_new_crop_makes_the_photos_differ(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    original, framed = framed_pair(db, settings, fronts, tmp_path)
+    (pair,) = all_pairs(db)
+    pair.state = "not_duplicate"
+    db.commit()
+
+    recrop(db, framed)
+    analyse(db, framed)
+    find_pairs(db)
+
+    (pair,) = all_pairs(db)
+    assert pair.state == "not_duplicate"
+
+
 def test_the_search_finds_every_kind_of_copy_and_nothing_else(
     db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
 ) -> None:

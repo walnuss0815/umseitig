@@ -136,7 +136,8 @@ def store(db: Session, found: list[Candidate], pairs: Found) -> int:
     """Inserts the pairs that are not there yet and returns how many were new.
 
     A pair that exists in any state, or appears meanwhile, stays as it is; pairs of photos that
-    are gone by now are dropped.
+    are gone by now are dropped. An open pair of similar photos goes when both have a current
+    analysis and no longer look alike.
     """
     by_id = {c.photo_id: c for c in found}
     ids = sorted({i for key in pairs for i in key})
@@ -179,7 +180,12 @@ def store(db: Session, found: list[Candidate], pairs: Found) -> int:
     )
     for pair in db.scalars(open_pairs):
         if pair.photo_a in by_id and pair.photo_b in by_id:  # new analysis may change the pick
-            pair.suggested_keep = suggested_keep(by_id[pair.photo_a], by_id[pair.photo_b])
+            one, two = by_id[pair.photo_a], by_id[pair.photo_b]
+            # a new crop, also an automatic one that came late, may have parted the photos
+            if pair.kind == "similar" and one.hashes and two.hashes and not compare([one, two]):
+                db.delete(pair)
+                continue
+            pair.suggested_keep = suggested_keep(one, two)
     db.commit()
     return added
 
