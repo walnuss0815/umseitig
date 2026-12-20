@@ -26,3 +26,6 @@ frontend/.svelte-kit/
 # Test output
 test-results/
 playwright-report/
+
+# direnv
+.direnv/
