@@ -1,4 +1,5 @@
 import logging
+import uuid
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
@@ -29,12 +30,17 @@ class AuthConfig(BaseModel):
     local_login: bool
 
 
+class AuthWarning(BaseModel):
+    code: str
+    user: str
+
+
 class AuthSettings(BaseModel):
     local_login: bool
     oidc_enabled: bool
     issuer: str
     can_disable: bool
-    warnings: list[str]
+    warnings: list[AuthWarning]
 
 
 class AuthSettingsIn(BaseModel):
@@ -125,13 +131,26 @@ def auth_config(request: Request, db: DbSession) -> AuthConfig:
     )
 
 
+def _warnings(db: DbSession) -> list[AuthWarning]:
+    row = db.get(AppSetting, KEPT_ADMIN_KEY, populate_existing=True)
+    kept = (
+        db.get(User, uuid.UUID(row.value))
+        if row is not None and isinstance(row.value, str)
+        else None
+    )
+    # a kept admin who is none any more is a solved problem, whatever the flag still says
+    if kept is None or kept.role != Role.admin or kept.disabled_at is not None:
+        return []
+    return [AuthWarning(code="last_admin_kept", user=kept.display_name)]
+
+
 def _current(db: DbSession, settings: Settings, user: User) -> AuthSettings:
     return AuthSettings(
         local_login=local_login_enabled(db, settings),
         oidc_enabled=settings.oidc_enabled,
         issuer=settings.oidc_issuer if settings.oidc_enabled else "",
         can_disable=is_oidc_user(user, settings),
-        warnings=["last_admin_kept"] if db.get(AppSetting, KEPT_ADMIN_KEY) else [],
+        warnings=_warnings(db),
     )
 
 
@@ -155,3 +174,10 @@ def put_auth_settings(
     set_local_login(db, body.local_login, user.id)
     db.flush()
     return _current(db, settings, user)
+
+
+@router.delete("/settings/auth/warnings/last_admin_kept", status_code=204)
+def dismiss_last_admin_kept(user: Admin, db: DbSession) -> None:
+    row = db.get(AppSetting, KEPT_ADMIN_KEY)
+    if row is not None:
+        db.delete(row)

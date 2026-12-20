@@ -60,7 +60,7 @@ class Settings(BaseSettings):
     oidc_admin_groups: Annotated[list[str], NoDecode] = []
     oidc_editor_groups: Annotated[list[str], NoDecode] = []
     oidc_viewer_groups: Annotated[list[str], NoDecode] = []
-    oidc_button_label: str = "Sign in with SSO"
+    oidc_button_label: str = ""
     metrics_token: SecretStr | None = None
 
     @classmethod

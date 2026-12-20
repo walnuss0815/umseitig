@@ -746,7 +746,7 @@ def test_auth_config(oidc_client: TestClient, oidc_settings: Settings) -> None:
 def test_auth_config_without_oidc(client: TestClient) -> None:
     assert client.get("/api/v1/auth/config").json() == {
         "oidc_enabled": False,
-        "button_label": "Sign in with SSO",
+        "button_label": "",
         "local_login": True,
     }
 

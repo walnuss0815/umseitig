@@ -794,6 +794,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/auth/warnings/last_admin_kept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Dismiss Last Admin Kept */
+        delete: operations["dismiss_last_admin_kept_api_v1_settings_auth_warnings_last_admin_kept_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/export": {
         parameters: {
             query?: never;
@@ -1296,12 +1313,19 @@ export interface components {
             /** Oidc Enabled */
             oidc_enabled: boolean;
             /** Warnings */
-            warnings: string[];
+            warnings: components["schemas"]["AuthWarning"][];
         };
         /** AuthSettingsIn */
         AuthSettingsIn: {
             /** Local Login */
             local_login: boolean;
+        };
+        /** AuthWarning */
+        AuthWarning: {
+            /** Code */
+            code: string;
+            /** User */
+            user: string;
         };
         /** BackOut */
         BackOut: {
@@ -4118,6 +4142,24 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    dismiss_last_admin_kept_api_v1_settings_auth_warnings_last_admin_kept_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

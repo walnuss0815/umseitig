@@ -46,15 +46,100 @@ def test_local_login_is_on_by_default(oidc_admin: TestClient) -> None:
     assert oidc_admin.get("/api/v1/auth/config").json()["local_login"] is True
 
 
-def test_keeping_the_last_admin_is_reported_until_the_groups_grant_admin_again(
-    oidc_client: TestClient, provider: FakeProvider
-) -> None:
+KEPT = [{"code": "last_admin_kept", "user": "Alice Example"}]
+WARNING = f"{SETTINGS}/warnings/last_admin_kept"
+
+
+def kept_flag(db: Session) -> object:
+    db.expire_all()
+    return db.scalars(
+        select(AppSetting.value).where(AppSetting.key == "auth.last_admin_kept")
+    ).first()
+
+
+@pytest.fixture
+def kept(oidc_client: TestClient, provider: FakeProvider, db: Session) -> TestClient:
     sign_in(oidc_client, provider)
     assert oidc_client.get(SETTINGS).json()["warnings"] == []
     sign_in(oidc_client, provider, {"groups": ["viewers"]})
-    assert oidc_client.get(SETTINGS).json()["warnings"] == ["last_admin_kept"]
-    sign_in(oidc_client, provider)
-    assert oidc_client.get(SETTINGS).json()["warnings"] == []
+    assert kept_flag(db) == str(users(db)["alice"].id)
+    return oidc_client
+
+
+def local_session(client: TestClient) -> TestClient:
+    other = TestClient(client.app, base_url="https://testserver", headers={"X-Umseitig": "1"})
+    assert other.post("/api/v1/auth/login", json=PASSWORD).status_code == 200
+    return other
+
+
+def test_keeping_the_last_admin_names_the_user(kept: TestClient) -> None:
+    assert kept.get(SETTINGS).json()["warnings"] == KEPT
+
+
+def test_the_warning_goes_when_the_groups_apply_normally_again(
+    kept: TestClient, provider: FakeProvider, db: Session
+) -> None:
+    sign_in(kept, provider)
+    assert kept.get(SETTINGS).json()["warnings"] == []
+    assert kept_flag(db) is None
+
+
+def test_the_warning_goes_when_a_second_admin_lets_the_demotion_apply(
+    kept: TestClient, provider: FakeProvider, make_user: Callable[..., User], db: Session
+) -> None:
+    make_user("admin", username="root")
+    sign_in(kept, provider, {"groups": ["viewers"]})
+    assert users(db)["alice"].role == "viewer"
+    assert kept_flag(db) is None
+
+
+def test_the_warning_goes_when_the_user_is_demoted_by_hand(
+    kept: TestClient, make_user: Callable[..., User], db: Session
+) -> None:
+    make_user("admin", username="root")
+    admin = local_session(kept)
+    alice = users(db)["alice"].id
+    assert admin.patch(f"/api/v1/users/{alice}", json={"role": "editor"}).status_code == 200
+    assert kept_flag(db) is None
+    assert admin.get(SETTINGS).json()["warnings"] == []
+
+
+def test_the_warning_goes_when_the_user_is_disabled_by_hand(
+    kept: TestClient, make_user: Callable[..., User], db: Session
+) -> None:
+    make_user("admin", username="root")
+    admin = local_session(kept)
+    alice = users(db)["alice"].id
+    assert admin.patch(f"/api/v1/users/{alice}", json={"disabled": True}).status_code == 200
+    assert kept_flag(db) is None
+
+
+def test_a_warning_about_somebody_who_is_no_admin_any_more_is_not_shown(
+    kept: TestClient, make_user: Callable[..., User], db: Session
+) -> None:
+    make_user("admin", username="root")
+    users(db)["alice"].role = "viewer"
+    db.commit()
+    assert local_session(kept).get(SETTINGS).json()["warnings"] == []
+
+
+def test_an_admin_dismisses_the_warning(kept: TestClient, db: Session) -> None:
+    assert kept.delete(WARNING).status_code == 204
+    assert kept.get(SETTINGS).json()["warnings"] == []
+    assert kept_flag(db) is None
+    assert kept.delete(WARNING).status_code == 204
+
+
+def test_dismissing_needs_an_admin(
+    kept: TestClient, make_user: Callable[..., User], db: Session
+) -> None:
+    make_user("viewer", username="vera")
+    viewer = TestClient(kept.app, base_url="https://testserver", headers={"X-Umseitig": "1"})
+    assert (
+        viewer.post("/api/v1/auth/login", json={"username": "vera", "password": "password123"})
+    ).status_code == 200
+    assert viewer.delete(WARNING).status_code == 403
+    assert kept_flag(db) is not None
 
 
 def test_the_user_list_marks_oidc_users(oidc_admin: TestClient) -> None:
@@ -67,7 +152,7 @@ def test_an_oidc_admin_switches_local_login_off(oidc_admin: TestClient) -> None:
     assert oidc_admin.get(SETTINGS).json()["local_login"] is False
     assert oidc_admin.get("/api/v1/auth/config").json() == {
         "oidc_enabled": True,
-        "button_label": "Sign in with SSO",
+        "button_label": "",
         "local_login": False,
     }
 

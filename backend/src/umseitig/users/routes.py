@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from umseitig.auth.admins import count_admins, is_last_admin
 from umseitig.auth.deps import Role, require_role
 from umseitig.auth.local_login import require_local_login
+from umseitig.auth.oidc_users import forget_kept_admin
 from umseitig.auth.passwords import (
     PASSWORD_MIN,
     USERNAME_RE,
@@ -152,6 +153,8 @@ def update_user(user_id: uuid.UUID, body: UserPatch, request: Request, db: DbSes
         db.flush()
         if count_admins(db, settings) == 0:
             raise HTTPException(status_code=409, detail="last_admin")
+    if user.role != Role.admin or user.disabled_at is not None:
+        forget_kept_admin(db, user.id)
     return UserOut.from_user(user)
 
 

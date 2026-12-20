@@ -3,9 +3,10 @@ import logging
 import re
 import secrets
 import unicodedata
+import uuid
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -73,7 +74,14 @@ def _keep_admin(db: Session, user: User) -> None:
     log.warning(
         "user %s is the last admin and the groups would take that away; keeping admin", user.id
     )
-    save_setting(db, KEPT_ADMIN_KEY, True, None)
+    save_setting(db, KEPT_ADMIN_KEY, str(user.id), None)
+
+
+def forget_kept_admin(db: Session, user_id: uuid.UUID) -> None:
+    """The warning is about one user; it ends when that user's role is decided normally again."""
+    row = db.get(AppSetting, KEPT_ADMIN_KEY, populate_existing=True)
+    if row is not None and row.value == str(user_id):
+        db.delete(row)
 
 
 def sign_in_user(db: Session, settings: Settings, identity: Identity) -> User:
@@ -98,8 +106,7 @@ def sign_in_user(db: Session, settings: Settings, identity: Identity) -> User:
                 _keep_admin(db, user)
             else:
                 user.role = role
-                if role == Role.admin:
-                    db.execute(delete(AppSetting).where(AppSetting.key == KEPT_ADMIN_KEY))
+                forget_kept_admin(db, user.id)
             _profile(user, identity.claims)
             return user
         if role is None:

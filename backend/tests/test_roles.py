@@ -78,6 +78,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api/v1/photos/{photo}/export", None, "viewer"),
     ("GET", "/api/v1/settings/auth", None, "admin"),
     ("PUT", "/api/v1/settings/auth", {"local_login": True}, "admin"),
+    ("DELETE", "/api/v1/settings/auth/warnings/last_admin_kept", None, "admin"),
     ("POST", "/api/v1/export/template/preview", {"template": "{caption}"}, "admin"),
     ("PATCH", "/api/v1/photos/{photo}", {"version": 1, "caption": "c"}, "editor"),
     ("GET", "/api/v1/photos/{photo}/history", None, "editor"),
