@@ -679,5 +679,10 @@
 	"error_choice_required": "Für jedes Feld der Liste einen Wert wählen.",
 	"error_not_open": "Diese Fotos wurden schon zusammengeführt oder sind kein Paar mehr. Die Liste wurde neu geladen.",
 	"error_invalid_keep": "Dieses Foto gehört nicht zum Paar.",
-	"error_merged_since": "Diese Fotos müssen gemeinsam mit später zusammengeführten wiederhergestellt werden."
+	"error_merged_since": "Diese Fotos müssen gemeinsam mit später zusammengeführten wiederhergestellt werden.",
+	"duplicates_undo": "Rückgängig",
+	"duplicates_reopened": "Das Paar steht wieder in der Liste.",
+	"duplicates_not_duplicate_title": "Als kein Duplikat markieren?",
+	"duplicates_not_duplicate_text": "Die beiden Fotos werden nicht mehr als Paar vorgeschlagen. Die Meldung danach bietet an, das rückgängig zu machen.",
+	"trash_kept_back": "Die Rückseite des zusammengeführten Fotos ist dort geblieben, wo sie ist, weil sie nach der Zusammenführung erneut verschoben wurde."
 }

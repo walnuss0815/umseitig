@@ -679,5 +679,10 @@
 	"error_choice_required": "Choose a value for every field in the list.",
 	"error_not_open": "These photos were already merged or are not a pair any more. The list was reloaded.",
 	"error_invalid_keep": "This photo is not part of the pair.",
-	"error_merged_since": "These photos have to be restored together with others that were merged later."
+	"error_merged_since": "These photos have to be restored together with others that were merged later.",
+	"duplicates_undo": "Undo",
+	"duplicates_reopened": "The pair is back in the list.",
+	"duplicates_not_duplicate_title": "Mark as not a duplicate?",
+	"duplicates_not_duplicate_text": "The two photos are not suggested as a pair again. The toast afterwards offers to undo this.",
+	"trash_kept_back": "The back of the merged photo stayed where it is, because it was moved again after the merge."
 }

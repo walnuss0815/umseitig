@@ -1,4 +1,5 @@
 import type { TrashPhoto, TrashSide } from '#lib/api/client.js';
+import { fieldLabel } from '#lib/duplicates/merge.js';
 import { m } from '#lib/paraglide/messages.js';
 import type { Selectable } from '#lib/selection.svelte.js';
 
@@ -26,4 +27,16 @@ export function trashRequest(items: TrashRef[]) {
 export function daysLeftText(days: number): string {
 	if (days <= 0) return m.trash_days_none();
 	return days === 1 ? m.trash_days_one() : m.trash_days({ count: days });
+}
+
+// What a restore left on the photo a merge went into: the changed values in one sentence, a back
+// that was moved again in a sentence of its own.
+export function keptTexts(fields: string[]): string[] {
+	const values = fields.filter((field) => field !== 'back');
+	return [
+		...(values.length > 0
+			? [m.trash_kept_changes({ fields: values.map(fieldLabel).join(', ') })]
+			: []),
+		...(fields.includes('back') ? [m.trash_kept_back()] : [])
+	];
 }

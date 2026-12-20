@@ -9,7 +9,8 @@
 	import SelectionBar from '#lib/components/selection/SelectionBar.svelte';
 	import TrashTile from '#lib/components/trash/TrashTile.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { blockingIds, fieldLabel } from '#lib/duplicates/merge.js';
+	import { refreshOpenCount } from '#lib/duplicates/count.svelte.js';
+	import { blockingIds } from '#lib/duplicates/merge.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
@@ -17,6 +18,7 @@
 	import { Selection } from '#lib/selection.svelte.js';
 	import {
 		daysLeftText,
+		keptTexts,
 		photoCard,
 		sideCard,
 		trashRequest,
@@ -76,6 +78,8 @@
 			if (response.ok) {
 				toast.success(done(count));
 				kept = result?.kept_changes ?? [];
+				// a restore may undo a merge, which opens the pair again
+				if (path === '/trash/restore') void refreshOpenCount(true);
 				selection.clear();
 				if (!deleting) heading?.focus();
 			} else {
@@ -138,7 +142,9 @@
 			<ul class="grid gap-2" role="status" data-testid="trash-kept">
 				{#each kept as change (change.photo_id)}
 					<li class="rounded-lg border p-3 text-sm">
-						{m.trash_kept_changes({ fields: change.fields.map(fieldLabel).join(', ') })}
+						{#each keptTexts(change.fields) as text (text)}
+							<span class="block">{text}</span>
+						{/each}
 						<a
 							href={resolve('/photos/[id]', { id: change.photo_id })}
 							class="rounded-sm underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
@@ -172,6 +178,7 @@
 							card={photoCard(photo)}
 							order={cards}
 							mergedInto={photo.merged_into}
+							mergedLink={!photos.some((other) => other.photo_id === photo.merged_into)}
 							restoreFirst={blocking.includes(photo.photo_id)}
 						/>
 					{/each}

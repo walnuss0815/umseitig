@@ -54,7 +54,7 @@
 
 <div class="grid gap-4 p-4">
 	<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.photos_title()}</h1>
-	<FilterBar {query} albums={data.albums} tags={data.tags} onchange={filter} />
+	<FilterBar {query} albums={data.albums} tags={data.tags} editor={canEdit} onchange={filter} />
 	<PhotoBrowser
 		{list}
 		{heading}

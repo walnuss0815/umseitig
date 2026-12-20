@@ -186,6 +186,8 @@ test('a stale trash list says what happened and reloads', async () => {
 	await tile.getByRole('checkbox').click();
 	await bar(page).getByRole('button', { name: m.trash_restore }).click();
 	await expect(page.getByText(m.error_not_in_trash)).toBeVisible();
+	// only a refusal for a later merge marks photos to restore first
+	await expect(page.getByTestId('trash-blocking')).toHaveCount(0);
 	await expect(tile).toHaveCount(0);
 	await page.close();
 });

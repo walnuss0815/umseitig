@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { PhotoOut } from '#lib/api/client.js';
-import { blockingIds, conflictFields, mergeBody, pairAction, suggestedSide } from './merge.js';
+import {
+	blockingIds,
+	conflictFields,
+	mergeBody,
+	pairAction,
+	staleRefusal,
+	suggestedSide
+} from './merge.js';
 
 const side = (id: string) => ({
 	id,
@@ -108,8 +115,13 @@ describe('suggestedSide', () => {
 });
 
 describe('pairAction', () => {
-	// `on` is the kind of element the key goes to: what its `closest` finds
-	const press = (key: string, extra: Partial<KeyboardEvent> = {}, on = 'body') =>
+	// `on` lists what `closest` finds from the target; `tag` is the target's element
+	const press = (
+		key: string,
+		extra: Partial<KeyboardEvent> = {},
+		on: string[] = [],
+		tag = 'BODY'
+	) =>
 		({
 			key,
 			ctrlKey: false,
@@ -119,16 +131,19 @@ describe('pairAction', () => {
 			repeat: false,
 			defaultPrevented: false,
 			target: {
+				tagName: tag,
 				closest: (selector: string) =>
 					selector
 						.split(',')
 						.map((part) => part.trim())
-						.includes(on)
+						.some((part) => on.includes(part))
 						? {}
 						: null
 			},
 			...extra
 		}) as unknown as KeyboardEvent;
+	const inMain = (key: string, on: string[] = [], extra: Partial<KeyboardEvent> = {}) =>
+		press(key, extra, ['main', ...on], 'DIV');
 
 	it('maps the arrows, Enter and N', () => {
 		expect(pairAction(press('ArrowLeft'))).toBe('a');
@@ -141,27 +156,62 @@ describe('pairAction', () => {
 
 	it('leaves modifier keys, typing, repeats and controls alone', () => {
 		expect(pairAction(press('n', { ctrlKey: true }))).toBeNull();
-		expect(pairAction(press('n', {}, 'textarea'))).toBeNull();
-		expect(pairAction(press('n', {}, 'input:not([type=radio])'))).toBeNull();
+		expect(pairAction(inMain('n', ['textarea']))).toBeNull();
+		expect(pairAction(inMain('n', ['input:not([type=radio])']))).toBeNull();
 		expect(pairAction(press('Enter', { repeat: true }))).toBeNull();
 		expect(pairAction(press('Enter', { defaultPrevented: true }))).toBeNull();
-		expect(pairAction(press('Enter', {}, 'button'))).toBeNull();
-		expect(pairAction(press('ArrowLeft', {}, 'button'))).toBe('a');
+		expect(pairAction(inMain('Enter', ['button']))).toBeNull();
+		expect(pairAction(inMain('ArrowLeft', ['button']))).toBe('a');
 	});
 
-	it('takes part from a radio button', () => {
-		// a radio is not matched by the typing selector, so Enter merges from it
-		expect(pairAction(press('Enter', {}, 'input'))).toBe('merge');
+	it('takes part from a radio button inside the page', () => {
+		expect(pairAction(inMain('Enter'))).toBe('merge');
+	});
+
+	it('leaves menus, dialogs and lists alone, and what is outside the page', () => {
+		for (const role of ['[role=menu]', '[role=dialog]', '[role=listbox]']) {
+			expect(pairAction(inMain('n', [role]))).toBeNull();
+			expect(pairAction(inMain('ArrowLeft', [role]))).toBeNull();
+			expect(pairAction(press('Enter', {}, [role]))).toBeNull();
+		}
+		// the header and the navigation are not the page
+		expect(pairAction(press('n', {}, [], 'DIV'))).toBeNull();
 	});
 });
 
 describe('blockingIds', () => {
-	it('reads the photos of the later merges from the 409', () => {
+	it('reads the photos of the later merges from the merged_since refusal', () => {
 		expect(blockingIds({ detail: 'merged_since', photo_ids: ['p1', 'p2'], side_ids: [] })).toEqual([
 			'p1',
 			'p2'
 		]);
 		expect(blockingIds(undefined)).toEqual([]);
-		expect(blockingIds({ photo_ids: 'p1' })).toEqual([]);
+		expect(blockingIds({ detail: 'merged_since', photo_ids: 'p1' })).toEqual([]);
+	});
+
+	it('ignores other refusals that name photos', () => {
+		expect(blockingIds({ detail: 'not_in_trash', photo_ids: ['p1'], side_ids: [] })).toEqual([]);
+		expect(blockingIds({ detail: 'version_conflict', photo_ids: ['p1'], side_ids: [] })).toEqual(
+			[]
+		);
+	});
+});
+
+describe('staleRefusal', () => {
+	const answer = (status: number) => ({ status }) as Response;
+
+	it('is a pair that is gone, decided, or has fields that now need a choice', () => {
+		expect(staleRefusal(answer(404), { detail: 'not_found' })).toBe(true);
+		expect(staleRefusal(answer(409), { detail: 'version_conflict' })).toBe(true);
+		expect(staleRefusal(answer(409), { detail: 'not_open' })).toBe(true);
+		expect(staleRefusal(answer(422), { detail: 'choice_required', fields: ['caption'] })).toBe(
+			true
+		);
+	});
+
+	it('is not any other refusal', () => {
+		expect(staleRefusal(answer(422), { detail: 'invalid_keep' })).toBe(false);
+		expect(staleRefusal(answer(422), { detail: [{ loc: ['body'] }] })).toBe(false);
+		expect(staleRefusal(answer(500), undefined)).toBe(false);
 	});
 });

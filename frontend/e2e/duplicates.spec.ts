@@ -228,6 +228,10 @@ test('two scans side by side: the suggested one is kept, the keys choose', async
 	await expect(page.getByTestId('merge')).toHaveText(m.duplicates_merge_left);
 	await right.getByRole('radio').check();
 	await expect(right).toHaveAttribute('data-kept', 'true');
+	// on a radio button the focus goes with the choice
+	await page.keyboard.press('ArrowLeft');
+	await expect(left).toHaveAttribute('data-kept', 'true');
+	await expect(left.getByRole('radio')).toBeFocused();
 	await page.close();
 });
 
@@ -292,6 +296,8 @@ test('the trash says what the photo was merged into, and restoring undoes the me
 	await expect(page.getByText(m.trash_restored.replace('{count}', '1'))).toBeVisible();
 	await expect(tile).toHaveCount(0);
 	await expect(page.getByTestId('trash-kept')).toHaveCount(0);
+	// the undone merge opens the pair again: the badge counts it
+	await expect(badge(page)).toHaveText(String((await openPairs(admin.request)).count));
 
 	// both photos are as before the merge, and the pair is open again
 	const keeper = await photo(admin.request, merged.b.id);
@@ -326,30 +332,99 @@ test('a change made since the merge stays, and the trash says which', async () =
 	await page.close();
 });
 
-test('"Not a duplicate" decides a pair for good, with the key N and with the button', async () => {
+test('"Not a duplicate" asks first, decides a pair, and can be undone', async () => {
 	test.setTimeout(240_000);
 	const [x, , z] = first;
 	const pair = between((await openPairs(admin.request)).items, x, z) as Pair;
+	const asked = (page: Page) =>
+		page.getByRole('dialog', { name: m.duplicates_not_duplicate_title });
 
 	const page = await admin.newPage();
 	await showPair(page, x, z);
 	const { count } = await openPairs(admin.request);
+	// the key only asks; Enter answers it
 	await page.keyboard.press('n');
+	await expect(asked(page)).toBeVisible();
+	expect(await isOpen(x, z)).toBe(true);
+	await page.keyboard.press('Escape');
+	await expect(asked(page)).toHaveCount(0);
+	expect(await isOpen(x, z)).toBe(true);
+	await page.keyboard.press('n');
+	await expect(asked(page).getByRole('button', { name: m.duplicates_not_duplicate })).toBeFocused();
+	await page.keyboard.press('Enter');
 	await expect(page.getByText(m.duplicates_not_duplicate_done)).toBeVisible();
 	await expect(badge(page)).toHaveText(String(count - 1));
 	expect(await isOpen(x, z)).toBe(false);
-	// it never comes back, and cannot be merged
+	// it cannot be merged
 	const refused = await admin.request.post(`/api/v1/duplicates/${pair.a.id}/${pair.b.id}/merge`, {
 		headers: HEADERS,
 		data: { keep: pair.a.id, versions: { a: pair.a.version, b: pair.b.version }, choices: {} }
 	});
 	expect(refused.status()).toBe(409);
 
+	// the toast takes it back, and the page is at the pair again
+	await page.getByRole('button', { name: m.duplicates_undo }).click();
+	await expect(page.getByText(m.duplicates_reopened)).toBeVisible();
+	expect(await isOpen(x, z)).toBe(true);
+	await expect(badge(page)).toHaveText(String(count));
+	await expect
+		.poll(async () =>
+			[
+				await page.getByTestId('pair-a').getAttribute('data-photo'),
+				await page.getByTestId('pair-b').getAttribute('data-photo')
+			].sort()
+		)
+		.toEqual([x, z].sort());
+
+	// decided again, this time with the button
+	await page.getByTestId('not-duplicate').click();
+	await asked(page).getByRole('button', { name: m.duplicates_not_duplicate }).click();
+	// the toast of the first decision may still be there
+	await expect(page.getByText(m.duplicates_not_duplicate_done).last()).toBeVisible();
+	await expect.poll(() => isOpen(x, z)).toBe(false);
+
 	const [, y, w] = second;
 	await showPair(page, y, w);
 	await page.getByTestId('not-duplicate').click();
-	await expect(page.getByText(m.duplicates_not_duplicate_done)).toBeVisible();
+	await asked(page).getByRole('button', { name: m.duplicates_not_duplicate }).click();
 	await expect.poll(() => isOpen(y, w)).toBe(false);
+	await page.close();
+});
+
+test('a pair that changed under the page: the list reloads and the place is kept', async () => {
+	test.setTimeout(240_000);
+	const [keeper, other] = second;
+	const page = await admin.newPage();
+	await showPair(page, keeper, other);
+	const number = async () =>
+		/\d+/.exec((await page.getByTestId('position').textContent()) ?? '')?.[0];
+	const before = await number();
+
+	// somebody else decides the pair
+	const decided = await admin.request.post(`/api/v1/duplicates/${keeper}/${other}/not-duplicate`, {
+		headers: HEADERS
+	});
+	expect(decided.status()).toBe(204);
+	await page.getByTestId('merge').click();
+	const dialog = page.getByRole('dialog', { name: /./ });
+	await dialog.getByRole('button', { name: m.duplicates_merge, exact: true }).click();
+	await expect(page.getByText(m.error_not_open)).toBeVisible();
+	await expect(dialog).toHaveCount(0);
+	// the list was loaded again and the page stayed at the same place, on another pair
+	await expect
+		.poll(async () =>
+			[
+				await page.getByTestId('pair-a').getAttribute('data-photo'),
+				await page.getByTestId('pair-b').getAttribute('data-photo')
+			].sort()
+		)
+		.not.toEqual([keeper, other].sort());
+	await expect.poll(number).toBe(before);
+
+	const back = await admin.request.post(`/api/v1/duplicates/${keeper}/${other}/reopen`, {
+		headers: HEADERS
+	});
+	expect(back.status()).toBe(204);
 	await page.close();
 });
 
@@ -406,6 +481,10 @@ test('deleting a keeper for good warns that it holds the back of a merged photo'
 	await bar(page).getByRole('button', { name: m.trash_delete }).click();
 	const confirm = page.getByRole('dialog', { name: m.trash_delete_title_one });
 	await expect(confirm).toContainText(m.trash_delete_merged_back);
+	// the photo it went into is in the trash too: no link to it
+	const merged = trashTile(page, (await photo(admin.request, other)).front.id);
+	await expect(merged.getByTestId('merged-into')).toHaveText(m.trash_merged_into);
+	await expect(merged.getByRole('link', { name: m.trash_merged_into })).toHaveCount(0);
 	await confirm.getByRole('button', { name: m.check_cancel }).click();
 	await expect(trashTile(page, side)).toHaveCount(1);
 	expect((await admin.request.get(`/api/v1/photos/${keeper}`)).status()).toBe(200);
@@ -446,5 +525,8 @@ test('the "Rescan?" filter and the quality of a scan', async () => {
 	await seen.goto(`/photos/${first[0]}`);
 	await expect(seen.getByTestId('photo-page')).toBeVisible();
 	await expect(seen.getByTestId('quality-panel')).toHaveCount(0);
+	await seen.goto('/');
+	await expect(seen.getByLabel(m.filter_undated)).toBeVisible();
+	await expect(seen.getByLabel(m.filter_rescan)).toHaveCount(0);
 	await seen.close();
 });

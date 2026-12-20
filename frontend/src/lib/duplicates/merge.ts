@@ -109,6 +109,9 @@ export function pairAction(event: KeyboardEvent): PairAction | null {
 	if (event.defaultPrevented || event.repeat || event.shiftKey) return null;
 	if (event.ctrlKey || event.altKey || event.metaKey) return null;
 	const target = event.target as HTMLElement;
+	// only the page itself: not its dialogs and menus, not the header or the navigation
+	if (target.closest('[role=menu], [role=dialog], [role=listbox]')) return null;
+	if (target.tagName !== 'BODY' && !target.closest('main')) return null;
 	if (target.closest('textarea, select, [contenteditable], input:not([type=radio])')) return null;
 	const key = event.key.toLowerCase();
 	if (key === 'arrowleft') return 'a';
@@ -118,8 +121,17 @@ export function pairAction(event: KeyboardEvent): PairAction | null {
 	return null;
 }
 
-// The merge of the photo (or photos) that came after, from the 409 of `POST /trash/restore`.
+// The photos of the merges that came after, from the `merged_since` refusal of `POST
+// /trash/restore`; other refusals name photos too, but for other reasons.
 export function blockingIds(error: unknown): string[] {
-	const ids = (error as { photo_ids?: unknown } | undefined)?.photo_ids;
-	return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+	const refusal = error as { detail?: unknown; photo_ids?: unknown } | undefined;
+	if (refusal?.detail !== 'merged_since' || !Array.isArray(refusal.photo_ids)) return [];
+	return refusal.photo_ids.filter((id): id is string => typeof id === 'string');
 }
+
+// The refusals of a merge that mean the pair changed under us: the list is loaded again.
+export const staleRefusal = (response: Response, error: unknown): boolean =>
+	response.status === 404 ||
+	response.status === 409 ||
+	(response.status === 422 &&
+		(error as { detail?: unknown } | undefined)?.detail === 'choice_required');

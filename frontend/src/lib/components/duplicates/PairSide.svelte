@@ -4,7 +4,7 @@
 	import QualityBars from '#lib/components/photo/QualityBars.svelte';
 	import { dateText, placeText } from '#lib/duplicates/merge.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import Thumb from './Thumb.svelte';
+	import Thumb from '#lib/components/Thumb.svelte';
 
 	let {
 		photo,
@@ -113,6 +113,7 @@
 	<label class="flex min-h-11 items-center gap-2 text-sm font-medium">
 		<input
 			type="radio"
+			id="keep-{side}"
 			name="keep"
 			class="size-5 shrink-0"
 			value={side}

@@ -10,7 +10,7 @@
 		type MergeField
 	} from '#lib/duplicates/merge.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import Thumb from './Thumb.svelte';
+	import Thumb from '#lib/components/Thumb.svelte';
 
 	let {
 		keeper,
