@@ -792,7 +792,7 @@
 	"ai_analyse_title": "Analyse again?",
 	"ai_analyse_text": "The readings are made again. What you confirmed stays as it is; a different result appears as a new suggestion.",
 	"ai_analyse_queued": "Readings queued: {count}",
-	"ai_undo_auto": "Undo automatic dates",
+	"ai_undo_auto": "Undo dates saved without review",
 	"ai_undo_title": "Undo the automatic dates of this album?",
 	"ai_undo_text": "Dates that were saved without review are taken back. Their suggestions are open again for review.",
 	"ai_undo_done": "Automatic dates taken back: {count}",

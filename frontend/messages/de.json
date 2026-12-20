@@ -792,7 +792,7 @@
 	"ai_analyse_title": "Erneut analysieren?",
 	"ai_analyse_text": "Die Lesungen werden noch einmal gemacht. Was du bestätigt hast, bleibt; ein abweichendes Ergebnis erscheint als neuer Vorschlag.",
 	"ai_analyse_queued": "Lesungen eingeplant: {count}",
-	"ai_undo_auto": "Automatische Daten zurücknehmen",
+	"ai_undo_auto": "Ohne Prüfung gespeicherte Daten zurücknehmen",
 	"ai_undo_title": "Die automatischen Daten dieses Albums zurücknehmen?",
 	"ai_undo_text": "Daten, die ohne Prüfung gespeichert wurden, werden zurückgenommen. Ihre Vorschläge sind wieder offen.",
 	"ai_undo_done": "Automatische Daten zurückgenommen: {count}",
