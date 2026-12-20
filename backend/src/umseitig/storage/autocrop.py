@@ -34,6 +34,8 @@ ASPECT = (0.4, 2.5)
 INSET = 0.004  # of the shorter side, drops the shadow along the edge
 SKIP_SKEW = 0.3  # degrees
 SKIP_MARGIN = 0.005
+TOUCH = 0.2  # share of a scan edge the region must cover to count as touching it
+TIGHT_COVERAGE = 0.85  # a skewed region that spans the scan needs this much to be sure
 NEAR_WHITE = (
     245  # a background this bright (every channel) cannot be told from a white print border
 )
@@ -140,6 +142,7 @@ def detect(image: Image.Image) -> CropResult:
     coverage = cv2.contourArea(outline) / (width * height)
     if coverage < MIN_REGION:
         return unclear
+    filled = cv2.fillPoly(np.zeros_like(mask), [outline], 1)
     box, skew = _upright(cv2.boxPoints(cv2.minAreaRect(outline)))
     edges = (np.linalg.norm(box[1] - box[0]), np.linalg.norm(box[3] - box[0]))
     fill = cv2.contourArea(cv2.convexHull(outline)) / (edges[0] * edges[1])
@@ -154,16 +157,25 @@ def detect(image: Image.Image) -> CropResult:
     )
     if abs(skew) < SKIP_SKEW and tight:  # as wide or as high as the scan: nothing to cut off
         return CropResult("none", None, skew, coverage, fill, 0.0, share)
-    filled = cv2.fillPoly(np.zeros_like(mask), [outline], 1)
     edge_band = (filled - cv2.erode(filled, np.ones((15, 15), np.uint8))).astype(bool)
     contrast = float(np.median(distance[edge_band]))
     if contrast < TOLERANCE:
         return replace(unclear, skew=skew, coverage=coverage, fill=fill, contrast=contrast)
-    sure = not extreme and (
-        COVERAGE[0] <= coverage <= COVERAGE[1]
-        and fill >= MIN_FILL
-        and contrast >= CLEAR_CONTRAST
-        and ASPECT[0] <= edges[0] / edges[1] <= ASPECT[1]
+    # a skewed region that reaches both sides is often detail cut off by a flat sky or backdrop
+    edge = FRAME + 3
+    spans = (
+        filled[:, :edge].any(axis=1).mean() > TOUCH and filled[:, -edge:].any(axis=1).mean() > TOUCH
+    ) or (filled[:edge].any(axis=0).mean() > TOUCH and filled[-edge:].any(axis=0).mean() > TOUCH)
+    unsupported = spans and abs(skew) >= SKIP_SKEW and coverage < TIGHT_COVERAGE
+    sure = (
+        not extreme
+        and not unsupported
+        and (
+            COVERAGE[0] <= coverage <= COVERAGE[1]
+            and fill >= MIN_FILL
+            and contrast >= CLEAR_CONTRAST
+            and ASPECT[0] <= edges[0] / edges[1] <= ASPECT[1]
+        )
     )
     inset = INSET * min(width, height)
     across, down = (box[1] - box[0]) / edges[0] * inset, (box[3] - box[0]) / edges[1] * inset

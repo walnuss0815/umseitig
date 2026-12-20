@@ -216,6 +216,19 @@ def test_a_tight_scan_of_a_crooked_photo_is_still_straightened() -> None:
     assert abs(skew_of(result.corners, image.size) - skew_of(truth, image.size)) <= 1.0
 
 
+@pytest.mark.parametrize("angle", [3.0, 10.0])
+def test_a_tilted_band_across_the_whole_scan_is_unsure(angle: float) -> None:
+    rng = np.random.default_rng(4)
+    height, width = 800, 1200
+    picture = np.full((height, width, 3), (150, 170, 200), np.uint8)
+    ys, xs = np.mgrid[:height, :width]
+    band = np.abs(ys - height / 2 - np.tan(np.radians(angle)) * (xs - width / 2)) < 300
+    picture[band] = rng.integers(20, 230, (int(band.sum()), 3))
+    result = detect(Image.fromarray(picture))
+    assert result.origin == "unsure"
+    assert result.corners is not None
+
+
 @pytest.fixture
 def worker_settings(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setattr(autocrop, "get_settings", lambda: settings)
