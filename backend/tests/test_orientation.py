@@ -81,6 +81,19 @@ def test_preprocess_letterboxes_with_gray_and_keeps_the_aspect_ratio() -> None:
     assert tall[0, :, 100, 112] == pytest.approx([1.0] * 3, abs=0.02)
 
 
+def test_preprocess_shrinks_in_two_steps_for_speed(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Any] = []
+    original = Image.Image.resize
+
+    def spy(self: Image.Image, size: Any, resample: Any = None, **kwargs: Any) -> Image.Image:
+        seen.append(kwargs.get("reducing_gap"))
+        return original(self, size, resample, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "resize", spy)
+    preprocess(Image.new("RGB", (4000, 3000)))
+    assert seen == [3.0]
+
+
 def test_preprocess_takes_any_mode() -> None:
     assert preprocess(Image.new("L", (30, 20), 200)).shape == (1, 3, 224, 224)
     assert preprocess(Image.new("RGBA", (30, 20), (1, 2, 3, 4))).shape == (1, 3, 224, 224)

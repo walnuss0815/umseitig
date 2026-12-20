@@ -59,7 +59,7 @@ def preprocess(image: Image.Image) -> np.ndarray:
     image = image.convert("RGB")
     scale = SIZE / max(image.size)
     size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
-    resized = image.resize(size, Image.Resampling.BICUBIC)
+    resized = image.resize(size, Image.Resampling.BICUBIC, reducing_gap=3.0)
     canvas = Image.new("RGB", (SIZE, SIZE), PAD)
     canvas.paste(resized, ((SIZE - size[0]) // 2, (SIZE - size[1]) // 2))
     return np.asarray(canvas, np.float32).transpose(2, 0, 1)[None] / 255
