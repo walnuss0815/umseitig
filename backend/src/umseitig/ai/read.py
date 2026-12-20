@@ -7,6 +7,7 @@ shown escaped, never as markup or as an instruction to anything.
 
 import io
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -36,6 +37,17 @@ log = logging.getLogger(__name__)
 JPEG_QUALITY = 90
 
 
+def crop_size(size: tuple[int, int], crop: list[list[float]] | None) -> tuple[float, float]:
+    """The size in pixels of what `apply_edits` cuts out of a picture of this size."""
+    if not crop:
+        return size
+    top_left, top_right, bottom_right, bottom_left = ((x * size[0], y * size[1]) for x, y in crop)
+    return (
+        max(math.dist(top_left, top_right), math.dist(bottom_left, bottom_right)),
+        max(math.dist(top_left, bottom_left), math.dist(top_right, bottom_right)),
+    )
+
+
 def render_input(
     path: Path,
     media_type: str,
@@ -48,9 +60,10 @@ def render_input(
     """The side as the model sees it: upright by EXIF, cropped, rotated, at most `long_edge`
     pixels on its long side, as JPEG. Runs in the child process."""
     upright = to_srgb(open_side_image(path, media_type, page_index, max_pixels=max_pixels))
-    # a crop warps the whole picture, which is slow and large for a big scan; twice the long edge
-    # is enough for a crop down to half the picture
-    if (factor := max(upright.size) // (2 * long_edge)) > 1:
+    # a crop warps the whole picture, which is slow and large for a big scan; shrink by what the
+    # crop itself can spare: twice the long edge of its own size is left
+    wide, high = crop_size(upright.size, crop)
+    if (factor := int(max(wide, high) // (2 * long_edge))) > 1:
         upright = upright.reduce(factor)
     image = apply_edits(upright, rotation, crop)
     image.thumbnail((long_edge, long_edge), Image.Resampling.LANCZOS)

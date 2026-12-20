@@ -586,3 +586,23 @@ def test_a_huge_scan_is_shrunk_before_it_is_cropped(
     seen.clear()
     read.render_input(path, "image/jpeg", 0, 10**9, 0, None, 4000)
     assert seen == [(6000, 4500)]
+
+
+def test_a_small_crop_of_a_huge_scan_keeps_the_long_edge(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    side = add_side(db, settings, "back", None, size=(6000, 4500))
+    path = settings.data_dir / str(db.get_one(SourceFile, side.source_file_id).stored_relpath)
+    quarter = [[0.0, 0.0], [0.25, 0.0], [0.25, 0.25], [0.0, 0.25]]  # 1500 x 1125 pixels
+    data = read.render_input(path, "image/jpeg", 0, 10**9, 0, quarter, 1000)
+    assert jpeg_size(data) == (1000, 750)
+    seen: list[tuple[int, int]] = []
+
+    def spy(image: Image.Image, rotation: int, crop: Any) -> Image.Image:
+        seen.append(image.size)
+        return apply_edits(image, rotation, crop)
+
+    monkeypatch.setattr(read, "apply_edits", spy)
+    whole = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+    read.render_input(path, "image/jpeg", 0, 10**9, 0, whole, 1000)
+    assert seen == [(2000, 1500)]
