@@ -119,6 +119,7 @@ def test_back_reading_is_stored_with_everything_needed(
     assert reading.result == BACK_ANSWER
     assert reading.raw_response == json.dumps(BACK_ANSWER)
     assert reading.error is None
+    assert reading.input_edge == 2048
     assert reading.duration_ms is not None and reading.duration_ms >= 0
     # the image sent is a JPEG at the long edge setting
     url = fake.chats[0]["messages"][0]["content"][0]["image_url"]["url"]
@@ -148,6 +149,7 @@ def test_image_size_is_a_setting(db: Session, settings: Settings, fake: FakeMode
 
     url = fake.chats[0]["messages"][0]["content"][0]["image_url"]["url"]
     assert jpeg_size(base64.b64decode(url.split(",", 1)[1])) == (1000, 667)
+    assert readings(db)[0].input_edge == 1000
 
 
 def test_front_reading_uses_the_content_language(

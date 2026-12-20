@@ -159,6 +159,7 @@ def _read(task: prompts.Task, payload: dict[str, Any]) -> None:
                     model_version=version,
                     prompt_version=task.version(plan.language),
                     edit_version=plan.edit_version,
+                    input_edge=plan.long_edge,
                     raw_response=answer.raw,
                     result=answer.result,
                     error=answer.error,

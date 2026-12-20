@@ -504,6 +504,8 @@ class Reading(Base):
     model_version: Mapped[str | None] = mapped_column(String)
     prompt_version: Mapped[str] = mapped_column(String)
     edit_version: Mapped[int] = mapped_column(Integer)
+    # the long edge in pixels of the image the model was shown
+    input_edge: Mapped[int | None] = mapped_column(Integer)
     raw_response: Mapped[str | None] = mapped_column(String)
     # null when the answer did not match the schema, see `error`
     result: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
