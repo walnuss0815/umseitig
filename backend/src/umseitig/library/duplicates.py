@@ -52,7 +52,8 @@ def _after(cursor: str) -> Any:
     )
 
 
-def page(db: Session, *, cursor: str | None, limit: int) -> DuplicatePage:
+def _visible() -> tuple[Any, Any, list[Any], Any]:
+    """The two photo aliases, their joins, and the filter of the pairs the list shows."""
     pa, pb = aliased(Photo), aliased(Photo)
     shown = and_(
         DuplicatePair.state == "open",
@@ -62,6 +63,23 @@ def page(db: Session, *, cursor: str | None, limit: int) -> DuplicatePage:
         pb.deleted_at.is_(None),
     )
     joined = [(pa, pa.id == DuplicatePair.photo_a), (pb, pb.id == DuplicatePair.photo_b)]
+    return pa, pb, joined, shown
+
+
+def open_count(db: Session) -> int:
+    _, _, joined, shown = _visible()
+    count = db.scalar(
+        select(func.count())
+        .select_from(DuplicatePair)
+        .join(*joined[0])
+        .join(*joined[1])
+        .where(shown)
+    )
+    return count or 0
+
+
+def page(db: Session, *, cursor: str | None, limit: int) -> DuplicatePage:
+    pa, pb, joined, shown = _visible()
     query = (
         select(DuplicatePair, pa, pb)
         .join(*joined[0])
@@ -73,13 +91,6 @@ def page(db: Session, *, cursor: str | None, limit: int) -> DuplicatePage:
     if cursor:
         query = query.where(_after(cursor))
     rows = db.execute(query.options(selectinload(pa.tags), selectinload(pb.tags))).all()
-    count = db.scalar(
-        select(func.count())
-        .select_from(DuplicatePair)
-        .join(*joined[0])
-        .join(*joined[1])
-        .where(shown)
-    )
     shown_rows = rows[:limit]
     outs = iter(photo_outs(db, [p for _, a, b in shown_rows for p in (a, b)], quality=True))
     items = [
@@ -97,7 +108,7 @@ def page(db: Session, *, cursor: str | None, limit: int) -> DuplicatePage:
     return DuplicatePage(
         items=items,
         next_cursor=_cursor(rows[limit - 1][0]) if more else None,
-        open_count=count or 0,
+        open_count=open_count(db),
     )
 
 
@@ -113,6 +124,21 @@ def not_duplicate(db: Session, a: uuid.UUID, b: uuid.UUID) -> None:
     if pair.state == "merged":
         raise refuse(409, "not_open")
     pair.state = "not_duplicate"
+
+
+def reopen(db: Session, a: uuid.UUID, b: uuid.UUID) -> None:
+    """Takes back "not a duplicate"; an open pair stays open."""
+    pair = db.scalars(
+        select(DuplicatePair)
+        .where(DuplicatePair.photo_a == min(a, b), DuplicatePair.photo_b == max(a, b))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if pair is None:
+        raise refuse(404, "not_found")
+    if pair.state == "merged":
+        raise refuse(409, "not_open")
+    pair.state = "open"
 
 
 # --- merge -----------------------------------------------------------------------------------

@@ -464,6 +464,53 @@ def test_a_pair_marked_not_a_duplicate_is_not_created_again(db: Session) -> None
     assert db.scalars(select(DuplicatePair)).all() != []
 
 
+def test_a_pair_marked_by_mistake_can_be_reopened(api: TestClient, db: Session) -> None:
+    keep, lose = two(db, {}, {})
+    a, b = sorted((keep.id, lose.id))
+    assert api.post(f"/api/v1/duplicates/{a}/{b}/not-duplicate").status_code == 204
+    assert api.get("/api/v1/duplicates").json()["items"] == []
+
+    assert api.post(f"/api/v1/duplicates/{b}/{a}/reopen").status_code == 204
+
+    assert state_of(db, keep, lose).state == "open"
+    assert len(api.get("/api/v1/duplicates").json()["items"]) == 1
+    assert merge(api, db, keep, lose).status_code == 200
+    assert api.post(f"/api/v1/duplicates/{a}/{b}/reopen").status_code == 409  # merged now
+
+
+def test_reopening_an_open_pair_changes_nothing(api: TestClient, db: Session) -> None:
+    keep, lose = two(db, {}, {})
+    a, b = sorted((keep.id, lose.id))
+
+    assert api.post(f"/api/v1/duplicates/{a}/{b}/reopen").status_code == 204
+
+    assert state_of(db, keep, lose).state == "open"
+
+
+def test_reopening_an_unknown_pair_is_not_found(api: TestClient, db: Session) -> None:
+    one, other = seed(db), seed(db)
+    a, b = sorted((one.id, other.id))
+
+    assert api.post(f"/api/v1/duplicates/{a}/{b}/reopen").status_code == 404
+
+
+def test_the_count_is_the_number_of_visible_open_pairs(api: TestClient, db: Session) -> None:
+    assert api.get("/api/v1/duplicates/count").json() == {"open_count": 0}
+    keep, lose = two(db, {}, {})
+    two(db, {}, {})
+    hidden_a, hidden_b = seed(db), seed(db)
+    pair_of(db, hidden_a, hidden_b, state="not_duplicate")
+    gone = seed(db)
+    pair_of(db, seed(db), gone)
+    gone.deleted_at = utcnow()
+    db.commit()
+
+    counted = api.get("/api/v1/duplicates/count").json()
+
+    assert counted == {"open_count": 2}
+    assert counted["open_count"] == api.get("/api/v1/duplicates").json()["open_count"]
+
+
 # --- undo from the trash ---------------------------------------------------------------------
 
 
@@ -784,7 +831,7 @@ def test_a_front_that_was_not_analysed_has_no_quality(api: TestClient, db: Sessi
 
 
 @pytest.mark.parametrize("actor", ["anonymous", "viewer", "editor", "admin"])
-@pytest.mark.parametrize("route", ["not-duplicate", "merge"])
+@pytest.mark.parametrize("route", ["not-duplicate", "merge", "reopen"])
 def test_roles(
     client: TestClient,
     login_as: Callable[[str], TestClient],

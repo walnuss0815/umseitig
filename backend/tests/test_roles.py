@@ -30,7 +30,7 @@ from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 75  # the two duplicate pair routes are in test_duplicates.py
+ROUTE_COUNT = 76  # the three duplicate pair routes are in test_duplicates.py
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
 BATCH_ID = uuid.UUID(int=3)
@@ -88,6 +88,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
         "editor",
     ),
     ("GET", "/api/v1/duplicates", None, "editor"),
+    ("GET", "/api/v1/duplicates/count", None, "editor"),
     ("GET", "/api/v1/trash", None, "editor"),
     ("POST", "/api/v1/trash/restore", {}, "editor"),
     ("POST", "/api/v1/trash/delete", {}, "admin"),

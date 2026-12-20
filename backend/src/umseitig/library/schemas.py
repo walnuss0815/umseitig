@@ -205,3 +205,7 @@ class DuplicatePage(BaseModel):
     items: list[DuplicateOut]
     next_cursor: str | None
     open_count: int
+
+
+class DuplicateCount(BaseModel):
+    open_count: int

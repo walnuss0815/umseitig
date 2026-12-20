@@ -144,6 +144,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/duplicates/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Count Duplicates */
+        get: operations["count_duplicates_api_v1_duplicates_count_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/duplicates/{a}/{b}/merge": {
         parameters: {
             query?: never;
@@ -172,6 +189,23 @@ export interface paths {
         put?: never;
         /** Not Duplicate */
         post: operations["not_duplicate_api_v1_duplicates__a___b__not_duplicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/duplicates/{a}/{b}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen */
+        post: operations["reopen_api_v1_duplicates__a___b__reopen_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1323,6 +1357,11 @@ export interface components {
              * Format: uuid
              */
             session_id: string;
+        };
+        /** DuplicateCount */
+        DuplicateCount: {
+            /** Open Count */
+            open_count: number;
         };
         /** DuplicateOut */
         DuplicateOut: {
@@ -2679,6 +2718,26 @@ export interface operations {
             };
         };
     };
+    count_duplicates_api_v1_duplicates_count_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateCount"];
+                };
+            };
+        };
+    };
     merge_api_v1_duplicates__a___b__merge_post: {
         parameters: {
             query?: never;
@@ -2716,6 +2775,36 @@ export interface operations {
         };
     };
     not_duplicate_api_v1_duplicates__a___b__not_duplicate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                a: string;
+                b: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_api_v1_duplicates__a___b__reopen_post: {
         parameters: {
             query?: never;
             header?: never;
