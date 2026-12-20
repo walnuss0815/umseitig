@@ -116,42 +116,45 @@
 		</Card.Content>
 	</Card.Root>
 
-	<Card.Root>
-		<Card.Header><Card.Title><h2>{m.settings_password()}</h2></Card.Title></Card.Header>
-		<Card.Content>
-			<form class="grid gap-4" onsubmit={changePassword}>
-				<Field
-					label={m.field_current_password()}
-					type="password"
-					bind:value={current}
-					required
-					autocomplete="current-password"
-				/>
-				<Field
-					label={m.field_new_password()}
-					type="password"
-					bind:value={next}
-					required
-					minlength={8}
-					autocomplete="new-password"
-				/>
-				<Field
-					label={m.field_password_repeat()}
-					type="password"
-					bind:value={repeat}
-					required
-					autocomplete="new-password"
-				/>
-				{#if passwordError}
-					<p role="alert" class="text-sm text-destructive">{passwordError}</p>
-				{/if}
-				{#if passwordStatus}
-					<p role="status" class="text-sm">{passwordStatus}</p>
-				{/if}
-				<Button type="submit" class="justify-self-start">{m.settings_password_submit()}</Button>
-			</form>
-		</Card.Content>
-	</Card.Root>
+	<!-- an OIDC user has no password, and the server refuses a change while local login is off -->
+	{#if !user?.oidc && data.localLogin}
+		<Card.Root>
+			<Card.Header><Card.Title><h2>{m.settings_password()}</h2></Card.Title></Card.Header>
+			<Card.Content>
+				<form class="grid gap-4" onsubmit={changePassword}>
+					<Field
+						label={m.field_current_password()}
+						type="password"
+						bind:value={current}
+						required
+						autocomplete="current-password"
+					/>
+					<Field
+						label={m.field_new_password()}
+						type="password"
+						bind:value={next}
+						required
+						minlength={8}
+						autocomplete="new-password"
+					/>
+					<Field
+						label={m.field_password_repeat()}
+						type="password"
+						bind:value={repeat}
+						required
+						autocomplete="new-password"
+					/>
+					{#if passwordError}
+						<p role="alert" class="text-sm text-destructive">{passwordError}</p>
+					{/if}
+					{#if passwordStatus}
+						<p role="status" class="text-sm">{passwordStatus}</p>
+					{/if}
+					<Button type="submit" class="justify-self-start">{m.settings_password_submit()}</Button>
+				</form>
+			</Card.Content>
+		</Card.Root>
+	{/if}
 
 	{#if user?.role === 'admin' || user?.role === 'editor'}
 		<Button variant="outline" href={resolve('/settings/tags')} class="justify-self-start">

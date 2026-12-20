@@ -55,14 +55,18 @@
 	<Card.Root class="w-full max-w-sm">
 		<Card.Header>
 			<Card.Title><h1>{m.setup_title()}</h1></Card.Title>
-			<Card.Description>{m.setup_intro()}</Card.Description>
+			<Card.Description>
+				{data.auth.local_login ? m.setup_intro() : m.setup_intro_oidc()}
+			</Card.Description>
 		</Card.Header>
 		<Card.Content class="grid gap-4">
 			{#if oidcError}
 				<p role="alert" class="text-sm text-destructive">{oidcErrorText(oidcError)}</p>
 			{/if}
 			{#if data.auth.oidc_enabled}
-				<p class="text-sm text-muted-foreground">{m.setup_oidc_hint()}</p>
+				{#if data.auth.local_login}
+					<p class="text-sm text-muted-foreground">{m.setup_oidc_hint()}</p>
+				{/if}
 				<OidcButton label={data.auth.button_label} next={null} />
 			{/if}
 			{#if data.auth.oidc_enabled && data.auth.local_login}
@@ -112,8 +116,6 @@
 					{/if}
 					<Button type="submit" disabled={busy}>{m.setup_submit()}</Button>
 				</form>
-			{:else}
-				<p class="text-sm text-muted-foreground">{m.setup_local_off()}</p>
 			{/if}
 		</Card.Content>
 	</Card.Root>

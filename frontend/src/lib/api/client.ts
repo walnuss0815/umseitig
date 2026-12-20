@@ -61,3 +61,4 @@ export type QualityOut = components['schemas']['QualityOut'];
 export type KeptChange = components['schemas']['KeptChange'];
 export type AuthConfig = components['schemas']['AuthConfig'];
 export type AuthSettings = components['schemas']['AuthSettings'];
+export type AuthWarning = components['schemas']['AuthWarning'];

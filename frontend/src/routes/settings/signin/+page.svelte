@@ -13,6 +13,8 @@
 	let { data }: PageProps = $props();
 	const settings = $derived(data.settings);
 
+	const RECOVERY = 'docker compose exec umseitig umseitig admin enable-local-login';
+
 	let confirming = $state(false);
 	let error = $state('');
 
@@ -59,7 +61,7 @@
 						</div>
 						<div>
 							<dt class="text-muted-foreground">{m.signin_button_label()}</dt>
-							<dd class="font-medium">{data.buttonLabel}</dd>
+							<dd class="font-medium">{data.buttonLabel || m.login_oidc()}</dd>
 						</div>
 					</dl>
 					<p class="text-muted-foreground">{m.signin_oidc_env()}</p>
@@ -88,7 +90,14 @@
 				<ul id="local-login-rules" class="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
 					<li>{m.signin_rule_session()}</li>
 					<li>{m.signin_rule_effect()}</li>
-					<li>{m.signin_rule_recovery()}</li>
+					<li>
+						{m.signin_rule_recovery()}
+						<code
+							class="mt-1 block rounded bg-muted p-2 font-mono text-xs break-all text-foreground"
+						>
+							{RECOVERY}
+						</code>
+					</li>
 				</ul>
 				{#if settings.oidc_enabled && settings.local_login && !settings.can_disable}
 					<p class="text-sm">{m.signin_not_oidc_session()}</p>

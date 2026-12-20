@@ -6,6 +6,7 @@ import { PHONE, language, messagesOf, type Messages } from './library';
 type Config = { oidc_enabled: boolean; button_label: string; local_login: boolean };
 
 const SSO = { oidc_enabled: true, button_label: 'Sign in with Dex', local_login: true };
+const KEPT = { code: 'last_admin_kept', user: 'Alice Example' };
 const SSO_ONLY = { ...SSO, local_login: false };
 const ISSUER = 'https://dex.example.test/dex';
 const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
@@ -150,7 +151,9 @@ test('the setup page respects the config', async ({ page }) => {
 	await config(page, SSO_ONLY);
 	await page.goto('/setup');
 	await expect(loginLink(page)).toBeVisible();
-	await expect(page.getByText(m.setup_local_off)).toBeVisible();
+	await expect(page.getByText(m.setup_intro_oidc)).toBeVisible();
+	await expect(page.getByText(m.setup_intro, { exact: true })).toHaveCount(0);
+	await expect(page.getByText(m.setup_oidc_hint)).toHaveCount(0);
 	await expect(page.getByRole('button', { name: m.setup_submit })).toHaveCount(0);
 });
 
@@ -167,19 +170,23 @@ type AuthSettings = {
 	oidc_enabled: boolean;
 	issuer: string;
 	can_disable: boolean;
-	warnings: string[];
+	warnings: { code: string; user: string }[];
 };
 
-async function adminSession(page: Page, settings: AuthSettings, refuse?: string) {
+async function adminSession(
+	page: Page,
+	settings: AuthSettings,
+	{ refuse, password = false }: { refuse?: string; password?: boolean } = {}
+) {
 	await page.route('**/api/v1/users/me', (route) =>
-		route.fulfill({ json: user(ADMIN_ID, 'alice', 'admin', true) })
+		route.fulfill({ json: user(ADMIN_ID, 'alice', 'admin', !password) })
 	);
 	await page.route('**/api/v1/auth/config', (route) =>
 		route.fulfill({
 			json: {
 				oidc_enabled: settings.oidc_enabled,
 				button_label: SSO.button_label,
-				local_login: true
+				local_login: settings.local_login
 			}
 		})
 	);
@@ -191,6 +198,10 @@ async function adminSession(page: Page, settings: AuthSettings, refuse?: string)
 			settings.local_login = body.local_login;
 		}
 		await route.fulfill({ json: settings });
+	});
+	await page.route('**/api/v1/settings/auth/warnings/last_admin_kept', (route) => {
+		settings.warnings = [];
+		return route.fulfill({ status: 204 });
 	});
 }
 
@@ -214,7 +225,10 @@ test('the sign-in settings show the OIDC status and switch password login off', 
 	await expect(page.getByText(ISSUER)).toBeVisible();
 	await expect(page.getByText(SSO.button_label)).toBeVisible();
 	await expect(page.getByText(m.signin_rule_recovery)).toContainText(
-		'umseitig admin enable-local-login'
+		'docker compose exec umseitig umseitig admin enable-local-login'
+	);
+	await expect(page.locator('code')).toHaveText(
+		'docker compose exec umseitig umseitig admin enable-local-login'
 	);
 
 	const toggle = page.getByRole('switch', { name: m.signin_local_switch });
@@ -237,7 +251,7 @@ test('the sign-in settings show the OIDC status and switch password login off', 
 
 for (const code of ['not_oidc_session', 'oidc_not_enabled']) {
 	test(`the sign-in settings explain the refusal ${code}`, async ({ page }) => {
-		await adminSession(page, settings({ can_disable: false }), code);
+		await adminSession(page, settings({ can_disable: false }), { refuse: code });
 		await page.goto('/settings/signin');
 		await expect(page.getByText(m.signin_not_oidc_session)).toBeVisible();
 		const toggle = page.getByRole('switch', { name: m.signin_local_switch });
@@ -259,17 +273,56 @@ test('the sign-in settings say when OIDC is not set up', async ({ page }) => {
 });
 
 test('a kept last admin is a warning on the settings pages', async ({ page }) => {
-	await adminSession(page, settings({ warnings: ['last_admin_kept'] }));
+	const text = m.signin_warning_last_admin_kept.replace('{user}', KEPT.user);
+	await adminSession(page, settings({ warnings: [KEPT] }));
 	await page.goto('/settings');
-	await expect(page.getByRole('note')).toContainText(m.signin_warning_last_admin_kept);
+	await expect(page.getByRole('note')).toContainText(text);
 	await page.getByRole('link', { name: m.signin_warning_link }).click();
 	await expect(page).toHaveURL(/\/settings\/signin$/);
-	await expect(page.getByRole('note')).toContainText(m.signin_warning_last_admin_kept);
+	await expect(page.getByRole('note')).toContainText(text);
+});
+
+test('an admin dismisses the warning', async ({ page }) => {
+	await adminSession(page, settings({ warnings: [KEPT] }));
+	await page.goto('/settings/signin');
+	await page.getByRole('button', { name: m.signin_warning_dismiss }).click();
+	await expect(page.getByRole('note')).toHaveCount(0);
+	await page.goto('/settings');
+	await expect(page.getByRole('note')).toHaveCount(0);
+});
+
+test('the password card is for password users while local login is on', async ({ page }) => {
+	const card = page.getByRole('heading', { name: m.settings_password, exact: true });
+	await adminSession(page, settings(), { password: true });
+	await page.goto('/settings');
+	await expect(card).toBeVisible();
+
+	await page.unroute('**/api/v1/auth/config');
+	await adminSession(page, settings({ local_login: false }), { password: true });
+	await page.goto('/settings');
+	await expect(page.getByRole('heading', { name: m.settings_profile })).toBeVisible();
+	await expect(card).toHaveCount(0);
+});
+
+test('an OIDC user has no password card', async ({ page }) => {
+	await adminSession(page, settings());
+	await page.goto('/settings');
+	await expect(page.getByRole('heading', { name: m.settings_profile })).toBeVisible();
+	await expect(page.getByRole('heading', { name: m.settings_password, exact: true })).toHaveCount(
+		0
+	);
+});
+
+test('without a configured label the button says so in the page language', async ({ page }) => {
+	await loggedOut(page);
+	await config(page, { ...SSO, button_label: '' });
+	await page.goto('/login');
+	await expect(loginLink(page, m.login_oidc)).toBeVisible();
 });
 
 test('phone: the sign-in settings fit and have big enough targets', async ({ page }) => {
 	await page.setViewportSize(PHONE);
-	await adminSession(page, settings({ warnings: ['last_admin_kept'] }));
+	await adminSession(page, settings({ warnings: [KEPT] }));
 	await page.goto('/settings/signin');
 	await expect(page.getByRole('heading', { name: m.signin_title })).toBeVisible();
 	expect(await overflows(page)).toBe(false);

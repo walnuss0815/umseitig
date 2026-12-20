@@ -688,7 +688,6 @@
 	"login_or": "or",
 	"login_oidc_only": "Password login is switched off. Sign in with single sign-on.",
 	"setup_oidc_hint": "Single sign-on is set up. The first sign-in must be an admin and creates the first user.",
-	"setup_local_off": "Password setup is switched off.",
 	"oidc_error_invalid_state": "The sign-in expired or was started in another browser. Please try again.",
 	"oidc_error_provider_error": "The identity provider refused the sign-in.",
 	"oidc_error_token_exchange": "The identity provider did not accept the sign-in. Please try again.",
@@ -715,13 +714,16 @@
 	"signin_local_switch": "Allow password login",
 	"signin_rule_session": "You can switch it off only while you are signed in with single sign-on, and only when single sign-on is set up.",
 	"signin_rule_effect": "While it is off, the server refuses password login, setup, creating users and resetting passwords. Sessions that are open stay open.",
-	"signin_rule_recovery": "If the provider cannot be reached, run umseitig admin enable-local-login inside the container to switch it on again.",
+	"signin_rule_recovery": "If the provider cannot be reached, switch password login on again from the command line:",
 	"signin_not_oidc_session": "You are signed in with a password, so you cannot switch it off yet.",
 	"signin_confirm_title": "Switch off password login?",
 	"signin_confirm_description": "Nobody can sign in with a password until it is switched on again. Make sure the provider works and that you can recover with the command named on this page.",
 	"signin_confirm_action": "Switch off",
-	"signin_warning_last_admin_kept": "The groups from the identity provider no longer make the last admin an admin, but they kept the role so that nobody is locked out. Fix the group mapping or make another admin before it changes.",
+	"signin_warning_last_admin_kept": "Umseitig kept the admin role for {user} so nobody is locked out. Fix the group mapping or add another admin.",
 	"signin_warning_link": "Open the sign-in settings",
 	"users_oidc": "Single sign-on",
-	"users_oidc_hint": "The role of a single sign-on user follows the groups from the provider and is set again at every sign-in."
+	"users_oidc_hint": "The role of a single sign-on user follows the groups from the provider and is set again at every sign-in.",
+	"login_oidc": "Sign in with single sign-on",
+	"setup_intro_oidc": "Password setup is switched off. Sign in with single sign-on: the first sign-in must be an admin and creates the first user.",
+	"signin_warning_dismiss": "Dismiss warning"
 }
