@@ -1,6 +1,8 @@
 import hashlib
+import http.client
 import logging
 import os
+import shutil
 import tempfile
 import urllib.request
 from collections.abc import Callable
@@ -30,6 +32,8 @@ from umseitig.storage import previews
 MODELS_CACHE = Path(
     os.environ.get("UMSEITIG_TEST_MODELS_CACHE", Path(tempfile.gettempdir()) / "umseitig-models")
 )
+# CI sets this: a model that cannot be had is then a failure, not a skip
+REQUIRE_MODELS = os.environ.get("UMSEITIG_TEST_REQUIRE_MODELS") == "1"
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -593,7 +597,60 @@ def test_the_dockerfile_pins_the_model_the_code_expects() -> None:
     assert str(Settings(secret_key="t" * 32).orientation_model) == "/app/models/orientation.onnx"
 
 
+def test_the_ci_workflow_caches_and_requires_the_model() -> None:
+    text = (REPO / ".github/workflows/ci.yaml").read_text()
+    assert f"orientation-model-{orientation_model.MODEL_SHA256}" in text
+    assert "UMSEITIG_TEST_REQUIRE_MODELS" in text
+    assert "UMSEITIG_TEST_MODELS_CACHE" in text
+
+
+def test_a_download_lands_complete_or_not_at_all(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(b"model bytes")
+    target = tmp_path / "orientation.onnx"
+
+    assert download(source.as_uri(), target)
+    assert target.read_bytes() == b"model bytes"
+    assert not list(tmp_path.glob("*.part"))
+
+    assert not download((tmp_path / "missing").as_uri(), tmp_path / "other.onnx")
+    assert list(tmp_path.glob("other*")) == []
+
+
+def test_a_cut_download_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Cut:
+        def __enter__(self) -> Cut:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _: int = -1) -> bytes:
+            raise http.client.IncompleteRead(b"half", 100)
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_, **__: Cut())
+    target = tmp_path / "orientation.onnx"
+
+    assert not download("https://example.invalid/model", target)
+    assert list(tmp_path.glob("orientation*")) == []
+
+
 # --- the real model --------------------------------------------------------------------------
+
+
+def download(url: str, path: Path) -> bool:
+    """Fetches the url to the path through a `.part` file; False if the transfer fails."""
+    part = path.with_name(f"{path.name}.part")
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response, part.open("wb") as out:  # noqa: S310
+            shutil.copyfileobj(response, out)
+        part.replace(path)
+    except OSError, http.client.HTTPException:  # a cut transfer raises IncompleteRead
+        part.unlink(missing_ok=True)
+        return False
+    return True
 
 
 @pytest.fixture(scope="module")
@@ -601,12 +658,11 @@ def real_model() -> Path:
     path = MODELS_CACHE / "orientation.onnx"
     if not path.is_file():
         MODELS_CACHE.mkdir(parents=True, exist_ok=True)
-        try:
-            with urllib.request.urlopen(orientation_model.MODEL_URL, timeout=60) as response:  # noqa: S310
-                data = response.read()
-        except OSError:
-            pytest.skip("the orientation model cannot be downloaded (offline)")
-        path.write_bytes(data)
+        if not download(orientation_model.MODEL_URL, path):
+            message = "the orientation model cannot be downloaded"
+            if REQUIRE_MODELS:
+                pytest.fail(message)
+            pytest.skip(f"{message} (offline)")
     if hashlib.sha256(path.read_bytes()).hexdigest() != orientation_model.MODEL_SHA256:
         path.unlink()
         pytest.fail("the orientation model does not match its pinned sha256")
