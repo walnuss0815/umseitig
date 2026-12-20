@@ -13,6 +13,19 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
+      # Playwright only finds browsers of its own revision: fails when nixpkgs and frontend/package.json differ
+      checks = forAllSystems (pkgs: {
+        playwright-version =
+          let
+            want = (builtins.fromJSON (builtins.readFile ./frontend/package.json)).devDependencies."@playwright/test";
+            have = pkgs.playwright-driver.version;
+          in
+          pkgs.runCommand "playwright-version" { } ''
+            [ "${want}" = "${have}" ] || { echo "@playwright/test ${want} != nixpkgs playwright-driver ${have}: run nix flake update"; exit 1; }
+            touch $out
+          '';
+      });
+
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
@@ -42,12 +55,11 @@
           UV_PYTHON_DOWNLOADS = "never";
           UV_PYTHON_PREFERENCE = "only-system";
 
-          # frontend/package.json pins pnpm 10.33.0; the shell's pnpm 10 must not try to fetch it. An
-          # npm_config_* variable does not reach nested `pnpm` calls (pnpm run blanks it), a userconfig does.
-          npm_config_userconfig = pkgs.writeText "npmrc" "manage-package-manager-versions=false\n";
-
           PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers;
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+
+          # uv would warn that an outer venv does not match backend/.venv
+          shellHook = "unset VIRTUAL_ENV";
         };
       });
     };

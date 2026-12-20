@@ -3,9 +3,11 @@ import { quote, serverDir } from './e2e/paths';
 
 // One backend per locale project, each on a fresh data directory (see e2e/paths.ts), so both start
 // at first-run setup.
+// E2E_PORT_BASE moves both ports (base and base + 1), so two checkouts can run e2e side by side.
+const portBase = Number(process.env.E2E_PORT_BASE ?? 8765);
 const locales = [
-	{ name: 'en', locale: 'en-US', port: 8765 },
-	{ name: 'de', locale: 'de-DE', port: 8766 }
+	{ name: 'en', locale: 'en-US', port: portBase },
+	{ name: 'de', locale: 'de-DE', port: portBase + 1 }
 ];
 
 // These build on the library the earlier specs leave and need a server that is set up already;
