@@ -9,7 +9,7 @@ from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.ai.rows import delete_ai_rows
-from umseitig.ai.suggest import queue_period
+from umseitig.ai.suggest import drop_period, queue_period, queue_photos
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession, lock_rows
 from umseitig.imports.schemas import AlbumName
@@ -406,6 +406,7 @@ def add_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSession)
     added = [p for p in photos if str(album.id) not in before[p.id]]
     join_album(db, album.id, [p.id for p in added])
     _record(db, user, added, before, album.id, adding=True)
+    queue_photos(db, album, [p.id for p in added])  # the album's period may date them
     return ChangedOut(changed=len(added))
 
 
@@ -417,4 +418,6 @@ def remove_photos(album_id: uuid.UUID, body: PhotoIds, user: Editor, db: DbSessi
     removed = [p for p in photos if str(album.id) in before[p.id]]
     leave_album(db, album.id, [p.id for p in removed])
     _record(db, user, removed, before, album.id, adding=False)
+    drop_period(db, album, [p.id for p in removed])
+    queue_photos(db, album, [p.id for p in removed])
     return ChangedOut(changed=len(removed))

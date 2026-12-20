@@ -358,8 +358,15 @@ def write_field(
 
 
 def context_album(db: Session, photo: Photo) -> Album | None:
-    """The album whose period a date is read in: the origin album, else the only one."""
+    """The album whose period a date is read in: the origin album while the photo is in it, else
+    the only album it is in."""
     album_id = photo.origin_album_id
+    if album_id is not None and not db.scalar(
+        select(AlbumPhoto.album_id).where(
+            AlbumPhoto.album_id == album_id, AlbumPhoto.photo_id == photo.id
+        )
+    ):
+        album_id = None
     if album_id is None:
         only = db.scalars(
             select(AlbumPhoto.album_id).where(AlbumPhoto.photo_id == photo.id).limit(2)

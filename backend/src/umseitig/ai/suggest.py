@@ -15,13 +15,14 @@ Rules:
   also when a person set it: such a suggestion is flagged `over_confirmed` in the API, is never
   taken by accept-all, and changes nothing until a person accepts it. An album field is only
   suggested while it is empty.
-- A photo without a date read from it gets the album's period as a suggestion (`album_period`).
+- A photo with no date yet gets the album's period as a suggestion (`album_period`), after the
+  dates read from it: when those were decided, or none was read.
 - A date is saved unreviewed (`auto`) only under the conditions of `may_auto_save`.
 """
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -379,9 +380,8 @@ def suggest_photo(db: Session, photo_id: UUID, *, places_db: Path, today: date) 
     if not dated:  # a written date wins over a printed stamp
         dated, date_side = _dated(fronts, "date_stamp_text", today, period), front
     dates = _date_wanted(dated, date_side)
-    if not dates and album is not None and period is not None:
-        if is_empty("date", field_value(photo, "date")):
-            dates = period_wishes(album, today)
+    if album is not None and period is not None and is_empty("date", field_value(photo, "date")):
+        dates += period_wishes(album, today)  # last: it comes when the read dates were decided
     names = _pick(
         [(r, ", ".join(n), folded(", ".join(n))) for r in backs if (n := _strings(r, "names"))],
         back,
@@ -487,7 +487,13 @@ def queue_period(db: Session, album: Album) -> None:
     shown = select(Photo.id).where(
         Photo.id.in_(members), Photo.visible.is_(True), Photo.deleted_at.is_(None)
     )
-    for photo_id in list(db.scalars(shown)):
+    queue_photos(db, album, list(db.scalars(shown)))
+
+
+def queue_photos(db: Session, album: Album, photo_ids: Iterable[UUID]) -> None:
+    """Queues the suggestions of photos whose album context changed: they join or leave the album
+    or its period changed. One job per photo and album version while it waits."""
+    for photo_id in photo_ids:
         enqueue(
             db,
             "suggest.photo",
@@ -495,6 +501,20 @@ def queue_period(db: Session, album: Album) -> None:
             priority=Priority.AI,
             dedupe_key=f"suggest:period:{photo_id}:{album.version}",
         )
+
+
+def drop_period(db: Session, album: Album, photo_ids: Iterable[UUID]) -> None:
+    """Photos left the album: their open date suggestions made from its period go (`replaced`)."""
+    for s in db.scalars(
+        select(Suggestion).where(
+            Suggestion.photo_id.in_(list(photo_ids)),
+            Suggestion.field == "date",
+            Suggestion.origin == "album_period",
+            Suggestion.state == "open",
+        )
+    ):
+        if s.value.get("text") == album.period_text:
+            s.state = "replaced"
 
 
 def _run(payload: dict[str, Any], key: str, make: Callable[..., None]) -> None:

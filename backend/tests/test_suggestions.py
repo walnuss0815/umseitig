@@ -283,10 +283,13 @@ def test_an_open_suggestion_is_retired_when_the_field_becomes_confirmed(
     set_origin(db, s.photo.id, "back_names", "manual", None)
     db.commit()
     db.refresh(names)
-    assert names.state == "replaced"  # at once, by the write of a person
-    run(db, s.photo)  # a re-analysis may suggest over it again
+    assert names.state == "ignored"  # at once, decided by the write of a person
+    run(db, s.photo)  # the same result does not come back
+    assert suggestions(db, s.photo, "names") == []
+    add_reading(db, s.back, back_result(names=("Opa", "Oma")))
+    run(db, s.photo)  # a different one may be suggested over the value
     (again,) = suggestions(db, s.photo, "names")
-    assert again.id != names.id and again.value == "Opa"
+    assert again.value == "Opa, Oma"
 
 
 def test_a_persons_write_retires_the_open_suggestions_of_that_field_only(
@@ -345,6 +348,38 @@ def test_a_value_equal_to_the_current_one_is_not_suggested(db: Session, settings
     db.refresh(names)
     assert names.state == "replaced"
     assert suggestions(db, s.photo, "names") == []
+
+
+def test_a_persons_edit_is_a_decision_an_unrelated_reading_does_not_undo(
+    db: Session, settings: Settings, make_user: Any
+) -> None:
+    user = make_user("editor")
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    (names,) = suggestions(db, s.photo, "names")
+    s.photo.back_names = "Opa Hans"
+    record_person_write(db, s.photo.id, "back_names", "Opa Hans", user.id)
+    db.commit()
+    db.refresh(names)
+    assert (names.state, names.decided_by) == ("ignored", user.id)
+    assert names.decided_at is not None
+    add_reading(db, s.front, front_result("Zwei Kinder"))  # the job runs for another reading
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "names") == []
+    assert [x.state for x in suggestions(db, s.photo, "names", state=None)] == ["ignored"]
+    assert s.photo.back_names == "Opa Hans"
+
+
+def test_the_analysis_replaces_but_does_not_decide(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(names=("Opa",)))
+    run(db, s.photo)
+    (old,) = suggestions(db, s.photo, "names")
+    add_reading(db, s.back, back_result(names=("Oma",)))
+    run(db, s.photo)
+    db.refresh(old)
+    assert (old.state, old.decided_by, old.decided_at) == ("replaced", None, None)
 
 
 # --- which readings count --------------------------------------------------------------------
@@ -488,6 +523,22 @@ def test_the_album_period_is_suggested_for_a_photo_without_readings(
     s = make_photo(db, settings, album=period_album(db))
     run(db, s.photo)
     assert suggestions(db, s.photo, "date")[0].origin == "album_period"
+
+
+def test_the_period_comes_when_the_read_date_was_decided(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings, album=period_album(db))
+    add_reading(db, s.back, back_result(date="14.6.74"))
+    run(db, s.photo)
+    (read,) = suggestions(db, s.photo, "date")
+    read.state = "ignored"
+    db.commit()
+    run(db, s.photo)
+    (found,) = suggestions(db, s.photo, "date")
+    assert found.origin == "album_period"
+    found.state = "ignored"
+    db.commit()
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "date") == []
 
 
 def test_a_date_read_from_the_photo_replaces_the_period_suggestion(

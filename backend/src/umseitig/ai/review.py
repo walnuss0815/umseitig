@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.ai.origin import clear_origin, is_empty, origin_field, over_confirmed, set_origin
@@ -451,8 +451,26 @@ def undo_auto(
             or saved.new_value != field_value(photo, "date")
         ):
             continue
+        # the write decides the open date suggestions as the person's; these were not rejected
+        newer = list(
+            db.scalars(
+                select(Suggestion).where(
+                    Suggestion.photo_id == photo.id,
+                    Suggestion.field == "date",
+                    Suggestion.state == "open",
+                )
+            )
+        )
         write_field(db, photo, "date", saved.old_value, user.id, batch)
         clear_origin(db, photo.id, "date")
+        db.execute(
+            update(Suggestion)
+            .where(Suggestion.id.in_([o.id for o in newer]))
+            .values(state="replaced", decided_by=None, decided_at=None)
+            .execution_options(synchronize_session=False)
+        )
+        for other in newer:
+            db.expire(other)  # changed behind the loaded row
         s.state, s.decided_by, s.decided_at = "open", None, None
         photo.version += 1
         undone += 1

@@ -500,7 +500,8 @@ def test_a_manual_rotation_retires_the_open_suggestion_of_that_side(
     assert response.status_code == 200
     db.refresh(front)
     db.refresh(back)
-    assert (front.state, back.state) == ("replaced", "open")
+    assert (front.state, back.state) == ("ignored", "open")
+    assert front.decided_by == user_id(db)
 
 
 def test_a_bulk_rotation_retires_the_open_suggestion(
@@ -517,7 +518,7 @@ def test_a_bulk_rotation_retires_the_open_suggestion(
     )
     assert response.status_code == 200
     db.refresh(front)
-    assert front.state == "replaced"
+    assert front.state == "ignored" and front.decided_by == user_id(db)
 
 
 # --- album suggestions -----------------------------------------------------------------------
@@ -1129,3 +1130,75 @@ def test_a_new_album_period_queues_the_suggestions_of_its_photos(
         f"/api/v1/albums/{album.id}", json={"name": "Neu", "version": response.json()["version"]}
     )
     assert len(list(db.scalars(select(Job).where(Job.type == "suggest.photo")))) == 1
+
+
+def test_an_undo_retires_other_open_date_suggestions_without_deciding(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = auto_saved_photo(db, settings)
+    two_readers(db, s, back_result(date="14.6.75"), back_result(date="14.6.75"))
+    run(db, s.photo)
+    (newer,) = suggestions(db, s.photo, "date")
+    login_as("editor").post("/api/v1/ai/auto/undo", json={"photo_ids": [str(s.photo.id)]})
+    db.refresh(newer)
+    assert (newer.state, newer.decided_by) == ("replaced", None)
+    (reopened,) = suggestions(db, s.photo, "date")
+    assert reopened.value["value"] == "1974-06-14T12:00:00"
+
+
+# --- albums: photos that join or leave -------------------------------------------------------
+
+
+def photo_jobs(db: Session) -> list[Job]:
+    db.expire_all()
+    return list(db.scalars(select(Job).where(Job.type == "suggest.photo").order_by(Job.created_at)))
+
+
+def test_photos_joining_an_album_queue_their_suggestions(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db, date(1974, 6, 1), date(1974, 8, 31), period_text="Sommer 1974")
+    one, two = make_photo(db, settings), make_photo(db, settings)
+    editor = login_as("editor")
+    ids = [str(one.photo.id), str(two.photo.id)]
+    assert (
+        editor.post(f"/api/v1/albums/{album.id}/photos", json={"photo_ids": ids}).status_code == 200
+    )
+    jobs = photo_jobs(db)
+    assert sorted(j.payload["photo_id"] for j in jobs) == sorted(ids)
+    assert all(
+        j.dedupe_key == f"suggest:period:{j.payload['photo_id']}:{album.version}" for j in jobs
+    )
+    editor.post(f"/api/v1/albums/{album.id}/photos", json={"photo_ids": ids})  # no change
+    assert len(photo_jobs(db)) == 2
+    # the job gives them the period as a date suggestion
+    run(db, one.photo)
+    assert suggestions(db, one.photo, "date")[0].origin == "album_period"
+
+
+def test_photos_leaving_an_album_lose_its_period_suggestion(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db, date(1974, 6, 1), date(1974, 8, 31), period_text="Sommer 1974")
+    other = make_album(db, date(1980, 1, 1), date(1980, 12, 31), period_text="1980")
+    s = make_photo(db, settings, album=album)
+    keeps = make_photo(db, settings, album=album)
+    run(db, s.photo)
+    run(db, keeps.photo)
+    (period,) = suggestions(db, s.photo, "date")
+    editor = login_as("editor")
+    response = editor.request(
+        "DELETE", f"/api/v1/albums/{album.id}/photos", json={"photo_ids": [str(s.photo.id)]}
+    )
+    assert response.status_code == 200
+    db.refresh(period)
+    assert (period.state, period.decided_by) == ("replaced", None)
+    assert len(suggestions(db, keeps.photo, "date")) == 1  # still in the album
+    (job,) = photo_jobs(db)
+    assert job.payload == {"photo_id": str(s.photo.id)}
+    run(db, s.photo)  # the origin album no longer counts once the photo left it
+    assert suggestions(db, s.photo, "date") == []
+    # joining another album gives that album's period
+    editor.post(f"/api/v1/albums/{other.id}/photos", json={"photo_ids": [str(s.photo.id)]})
+    run(db, s.photo)
+    assert suggestions(db, s.photo, "date")[0].value["text"] == "1980"

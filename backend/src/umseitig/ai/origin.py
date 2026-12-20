@@ -10,9 +10,10 @@ Rules:
   What counts as empty is `is_empty`; a rotation is never empty, 0 is a value.
 - A value restored by an undo has no known origin any more and counts as `manual`.
 - Only the fields in `ORIGIN_FIELDS` are tracked.
-- A write of a person (any origin but `auto`, also one that empties the field) retires the open
-  suggestions of that field (`replaced`); the one that is accepted is marked by the caller
-  afterwards. A later analysis may suggest over the value again.
+- A write of a person (any origin but `auto`, also one that empties the field) decides the open
+  suggestions of that field as `ignored` (by that person), so the same result does not come back;
+  the one that is accepted is marked by the caller afterwards. A different result of a later
+  analysis may be suggested over the value. The analysis itself only ever `replaced`.
 """
 
 import uuid
@@ -102,11 +103,11 @@ def set_origin(
         .on_conflict_do_update(index_elements=["photo_id", "field"], set_=values)
     )
     if origin != "auto":
-        retire_open(db, photo_id, field)
+        retire_open(db, photo_id, field, user_id)
 
 
-def retire_open(db: Session, photo_id: uuid.UUID, field: str) -> None:
-    """Sets the open suggestions for the origin field `field` of the photo to `replaced`."""
+def retire_open(db: Session, photo_id: uuid.UUID, field: str, user_id: uuid.UUID | None) -> None:
+    """Ignores, for this person, the open suggestions for the origin field `field` of the photo."""
     kind, _, attribute = field.partition(".")
     if attribute == "rotation":
         sides = select(PhotoSide.id).where(PhotoSide.photo_id == photo_id, PhotoSide.kind == kind)
@@ -117,7 +118,7 @@ def retire_open(db: Session, photo_id: uuid.UUID, field: str) -> None:
     db.execute(
         update(Suggestion)
         .where(Suggestion.state == "open", *where)
-        .values(state="replaced")
+        .values(state="ignored", decided_by=user_id, decided_at=now())
         .execution_options(synchronize_session=False)
     )
 
@@ -152,6 +153,6 @@ def record_person_write(
     """After a person (or an undo) changed the field to `value`: `manual`, or no row if empty."""
     if is_empty(field, value):
         clear_origin(db, photo_id, field)
-        retire_open(db, photo_id, field)
+        retire_open(db, photo_id, field, user_id)
     else:
         set_origin(db, photo_id, field, "manual", user_id)
