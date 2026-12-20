@@ -174,11 +174,11 @@
 		<Button variant="outline" href={resolve('/settings/export')} class="justify-self-start">
 			{m.export_settings_title()}
 		</Button>
-		<Button variant="outline" href={resolve('/settings/ai')} class="justify-self-start">
+		<Button variant="outline" href={resolve('/settings/ai')} class="min-w-11 justify-self-start">
 			{m.ai_title()}
 		</Button>
 	{/if}
-	<Button variant="outline" href={resolve('/about')} class="justify-self-start">
+	<Button variant="outline" href={resolve('/about')} class="min-w-11 justify-self-start">
 		{m.about_title()}
 	</Button>
 </div>
