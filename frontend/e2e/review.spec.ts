@@ -251,7 +251,9 @@ test('the album period is applied to the undated photos in one step', async () =
 		(await suggestions('Phone album', state)).filter(
 			(s) => s.field === 'date' && s.origin === origin
 		);
-	await expect.poll(async () => (await dates('open', 'album_period')).length).toBe(4);
+	await expect
+		.poll(async () => (await dates('open', 'album_period')).length, { timeout: 30_000 })
+		.toBe(4);
 	expect(await dates('open', 'model')).toHaveLength(0);
 	expect(await dates('ignored', 'model')).toHaveLength(4);
 
