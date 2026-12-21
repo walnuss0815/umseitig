@@ -1,0 +1,10 @@
+severity:
+  - HIGH
+  - CRITICAL
+exit-code: 1
+vulnerability:
+  ignore-unfixed: true
+misconfiguration:
+  helm:
+    values:
+      - charts/umseitig/ci/full-values.yaml
