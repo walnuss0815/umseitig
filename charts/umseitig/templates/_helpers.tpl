@@ -72,6 +72,8 @@ valueFrom:
   {{- include "umseitig.secretRef" (dict "root" . "key" "metrics-token" "optional" true) | nindent 2 }}
 - name: TZ
   value: {{ .Values.timezone | quote }}
+- name: ORT_DISABLE_TELEMETRY
+  value: "1"
 {{- with .Values.baseUrl }}
 - name: UMSEITIG_BASE_URL
   value: {{ . | quote }}

@@ -6,6 +6,8 @@ services:
       - "8080:8080"
     env_file: .env
     environment:
+      # onnxruntime (rotation checks) sends no telemetry; the image sets it too
+      ORT_DISABLE_TELEMETRY: "1"
       # the bundled model server, which becomes the reader "reader_1" until one is set in the app;
       # set both empty in .env to run without it (they are read before the service starts, so the
       # app is usable while the model downloads)

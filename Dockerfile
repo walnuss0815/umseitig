@@ -47,6 +47,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TMPDIR=/data/tmp \
+    ORT_DISABLE_TELEMETRY=1 \
     UMSEITIG_STATIC_DIR=/app/static
 WORKDIR /app
 # tinylens/image-orientation-small (Apache-2.0), int8; keep revision and sha256 in step with

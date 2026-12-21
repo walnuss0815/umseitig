@@ -1,8 +1,11 @@
 import hashlib
 import http.client
+import importlib.abc
+import importlib.util
 import logging
 import os
 import shutil
+import sys
 import tempfile
 import urllib.request
 from collections.abc import Callable
@@ -575,6 +578,62 @@ def test_the_job_stores_the_reading_and_suggests(
     (found,) = rotation_suggestions(db)
     assert found.value == {"rotation": 90} and found.reading_ids == [str(row.id)]
     assert child.funcs == [orientation._detect]
+
+
+class FakeOnnxFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Stands in for onnxruntime and notes what the environment and the calls were."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
+        return importlib.util.spec_from_loader(name, self) if name == "onnxruntime" else None
+
+    def create_module(self, spec: Any) -> None:
+        return None
+
+    def exec_module(self, module: Any) -> None:
+        events = self.events
+        events.append(
+            f"import with ORT_DISABLE_TELEMETRY={os.environ.get('ORT_DISABLE_TELEMETRY')}"
+        )
+
+        class Options:
+            intra_op_num_threads = 0
+
+        class Session:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                events.append("session")
+
+            def run(self, names: None, feed: dict[str, np.ndarray]) -> list[Any]:
+                return [np.array([[1.0, 0.0, 0.0, 0.0]], np.float32)]
+
+        module.disable_telemetry_events = lambda: events.append("disable_telemetry_events")
+        module.set_default_logger_severity = lambda level: None
+        module.SessionOptions = Options
+        module.InferenceSession = Session
+
+
+def test_the_child_turns_telemetry_off_before_it_creates_a_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    finder = FakeOnnxFinder()
+    # set and delete, so that the teardown puts back what was there, or nothing
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    del sys.modules["onnxruntime"]
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+    monkeypatch.setenv("ORT_DISABLE_TELEMETRY", "0")
+    image = tmp_path / "side.png"
+    Image.new("RGB", (60, 40)).save(image)
+
+    found = orientation._detect(tmp_path / "model.onnx", image, "image/png", 0, 1_000_000, None)
+
+    assert finder.events == [
+        "import with ORT_DISABLE_TELEMETRY=1",
+        "disable_telemetry_events",
+        "session",
+    ]
+    assert found["rotation"] == 0
 
 
 def test_the_job_without_a_model_file_does_nothing_and_says_so(

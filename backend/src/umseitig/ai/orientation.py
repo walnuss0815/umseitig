@@ -11,6 +11,7 @@ suggestion: a person confirms it.
 """
 
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
@@ -84,8 +85,13 @@ def _detect(
     crop: list[list[float]] | None,
 ) -> dict[str, Any]:
     """Decodes the side with its crop, rotation 0, and classifies it. Runs in the child process."""
+    # No telemetry: onnxruntime 1.29 and later send events to Microsoft from Linux too. The
+    # variable is read once, when the library initialises, so it comes before the import; the call
+    # only suppresses what is not essential, so both are used.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     import onnxruntime  # only the child pays for the import
 
+    onnxruntime.disable_telemetry_events()
     onnxruntime.set_default_logger_severity(3)
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = THREADS
