@@ -1,0 +1,5 @@
+# CVE-2025-47273: false positive. The finding comes from pip's bundled SBOM
+# (pip/_vendor/bom.cdx.json) of the python base image. pip vendors only
+# pkg_resources from setuptools 70.3.0, not the affected setuptools.package_index,
+# and the app image installs no setuptools. Remove when pip pins setuptools >= 78.1.1.
+CVE-2025-47273
