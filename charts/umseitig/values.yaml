@@ -148,7 +148,8 @@ models:
     # renovate: datasource=github-releases depName=ggml-org/llama.cpp
     release: v1.2.0
   model:
-    # both files pinned to one commit of the model repository
+    # both files pinned to one commit of the model repository; llama.cpp cannot check a hash, the
+    # sha256 of the files are in the README of the chart
     url: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf
     mmprojUrl: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/mmproj-F16.gguf
   # model name the app sends in its requests (UMSEITIG_MODEL_NAME)
