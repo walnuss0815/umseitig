@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from tests.oidchelpers import BASE_URL, CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
@@ -45,8 +46,28 @@ def _restore_signal_handlers() -> Iterator[None]:
         signal.signal(sig, handler)
 
 
+@pytest.fixture(scope="session")
+def database_url() -> str:
+    url = os.environ.get(TEST_DATABASE_URL, "")
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if not url or not worker:
+        return url
+    # every xdist worker gets its own database, as the tests drop and recreate the schema
+    base = make_url(url)
+    own = base.set(database=f"{base.database}_{worker}")
+    admin = create_engine(base, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        exists = conn.execute(
+            text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": own.database}
+        ).scalar()
+        if not exists:
+            conn.execute(text(f'CREATE DATABASE "{own.database}"'))
+    admin.dispose()
+    return own.render_as_string(hide_password=False)
+
+
 @pytest.fixture
-def settings(tmp_path: Path) -> Settings:
+def settings(tmp_path: Path, database_url: str) -> Settings:
     dirs = {name: tmp_path / name for name in ("data", "import")}
     for d in dirs.values():
         d.mkdir()
@@ -54,7 +75,7 @@ def settings(tmp_path: Path) -> Settings:
         secret_key="t" * 32,
         data_dir=dirs["data"],
         import_dir=dirs["import"],
-        database_url=os.environ.get(TEST_DATABASE_URL, ""),
+        database_url=database_url,
     )
 
 
