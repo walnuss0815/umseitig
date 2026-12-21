@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from umseitig.ai.rows import hold_rotations, seat_rotations
 from umseitig.ai.schedule import enqueue_photo_readings, enqueue_readings
 from umseitig.analysis.schedule import schedule_search
 from umseitig.imports.schemas import (
@@ -196,6 +197,7 @@ def _front_and_back(sides: dict[str, PhotoSide]) -> tuple[PhotoSide, PhotoSide]:
 def swap(db: Session, photo_id: UUID, version: int, data_dir: Path) -> SessionOut | CheckOut:
     photo, sides = _open_photo(db, photo_id, version)
     front, back = _front_and_back(sides)
+    held = hold_rotations(db, [front, back])
     # one step at a time: a photo may never hold two sides of one kind, not even for a moment
     back.photo_id = None
     db.flush()
@@ -204,6 +206,7 @@ def swap(db: Session, photo_id: UUID, version: int, data_dir: Path) -> SessionOu
     back.kind, back.photo_id = "front", photo.id
     # the positions go along, so a front stays on an even position and a back on an odd one
     front.position, back.position = back.position, front.position
+    seat_rotations(db, held, [front, back])
     photo.version += 1
     return _finish(db, [front, back], data_dir)
 
@@ -211,7 +214,9 @@ def swap(db: Session, photo_id: UUID, version: int, data_dir: Path) -> SessionOu
 def no_back(db: Session, photo_id: UUID, version: int, data_dir: Path) -> SessionOut | CheckOut:
     photo, sides = _open_photo(db, photo_id, version)
     front, back = _front_and_back(sides)
+    held = hold_rotations(db, [back])
     back.photo_id = None
+    seat_rotations(db, held, [back])
     photo.version += 1
     return _finish(db, [front, back], data_dir)
 
@@ -240,6 +245,7 @@ def attach(
     if back.kind != "back" or back.photo_id is not None:
         raise _refuse(409, "not_waiting")
     back.photo_id = photo.id
+    seat_rotations(db, {}, [back])
     photo.version += 1
     return _finish(db, [found["front"], back], data_dir)
 
@@ -315,7 +321,9 @@ def _lock_targets(found: Sequence[Resolved]) -> list[tuple[UUID, bool]]:
     return sorted({(f.session_id or f.id, f.session_id is None) for _, _, f in found})
 
 
-def _change(action: str, user: User, photo: Photo | None, sides: Sequence[PhotoSide]) -> bool:
+def _change(
+    db: Session, action: str, user: User, photo: Photo | None, sides: Sequence[PhotoSide]
+) -> bool:
     if action == "discard":
         for s in sides:
             s.kind, s.photo_id = "pending", None
@@ -327,7 +335,9 @@ def _change(action: str, user: User, photo: Photo | None, sides: Sequence[PhotoS
         back = next((s for s in sides if s.kind == "back" and photo is not None), None)
         if back is None:
             return False
+        held = hold_rotations(db, [back])
         back.photo_id = None
+        seat_rotations(db, held, [back])
         return True
     flagged = [s for s in sides if s.is_blank or s.looks_like_photo]
     for s in flagged:
@@ -357,7 +367,7 @@ def bulk(db: Session, user: User, body: BulkIn) -> BulkOut:
     for item, side, _ in found:
         photo = photos[item.photo_id] if isinstance(item, BulkPhoto) else None
         sides = list(_sides_of(db, photo).values()) if photo else [side]
-        if _change(body.action, user, photo, sides):
+        if _change(db, body.action, user, photo, sides):
             changed += 1
             if photo is not None:
                 photo.version += 1
@@ -433,6 +443,7 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
             .order_by(AlbumPhoto.position)
         )
     )
+    held = hold_rotations(db, affected, suggestions=False)  # the suggestions go with the photos
     for s in affected:
         s.kind, s.photo_id = "pending", None
     db.flush()
@@ -481,6 +492,7 @@ def shift(db: Session, body: SideAction, data_dir: Path) -> SessionOut | CheckOu
     for s in affected:
         if s.position is None:
             s.kind = "back"  # an added back stays a waiting back
+    seat_rotations(db, held, affected)
     if session.state == "closed":  # the new photos are visible at once
         enqueue_photo_readings(db, [s.photo_id for s in affected if s.photo_id])
         schedule_search(db)

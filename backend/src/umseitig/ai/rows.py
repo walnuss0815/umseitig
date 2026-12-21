@@ -1,10 +1,11 @@
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from umseitig.models import FieldOrigin, Reading, Suggestion
+from umseitig.models import FieldOrigin, PhotoSide, Reading, Suggestion
 
 
 def delete_ai_rows(
@@ -62,6 +63,66 @@ def move_backs(db: Session, moves: Sequence[tuple[UUID, UUID, UUID]]) -> None:
             update(Suggestion)
             .where(Suggestion.side_id == side_id)
             .values(photo_id=new)
+            .execution_options(synchronize_session=False)
+        )
+    db.flush()
+
+
+Held = dict[UUID, tuple[str, UUID | None, UUID | None, datetime]]
+
+
+def hold_rotations(db: Session, sides: Iterable[PhotoSide], *, suggestions: bool = True) -> Held:
+    """Takes the origin of the rotation of these sides out of their photos, before they move.
+
+    A rotation origin belongs to a photo and a kind, but what it says belongs to the side. Give
+    the result to `seat_rotations` once the sides have their new photo and kind. Pass
+    `suggestions=False` when the suggestions go away, so the origin forgets them.
+    """
+    held: Held = {}
+    for side in sides:
+        if side.photo_id is None or side.kind not in ("front", "back"):
+            continue
+        key = (side.photo_id, f"{side.kind}.rotation")
+        if row := db.get(FieldOrigin, key):
+            held[side.id] = (
+                row.origin,
+                row.suggestion_id if suggestions else None,
+                row.set_by,
+                row.set_at,
+            )
+            db.delete(row)
+    db.flush()
+    return held
+
+
+def seat_rotations(db: Session, held: Held, sides: Iterable[PhotoSide]) -> None:
+    """Puts what `hold_rotations` took where the sides are now; a side that left its photo drops
+    the origin, and one that arrives where an origin was left over replaces it."""
+    for side in sides:
+        if side.photo_id is None or side.kind not in ("front", "back"):
+            continue
+        field = f"{side.kind}.rotation"
+        db.execute(
+            delete(FieldOrigin).where(
+                FieldOrigin.photo_id == side.photo_id, FieldOrigin.field == field
+            )
+        )
+        if side.id in held:
+            origin, suggestion_id, set_by, set_at = held[side.id]
+            db.add(
+                FieldOrigin(
+                    photo_id=side.photo_id,
+                    field=field,
+                    origin=origin,
+                    suggestion_id=suggestion_id,
+                    set_by=set_by,
+                    set_at=set_at,
+                )
+            )
+        db.execute(
+            update(Suggestion)
+            .where(Suggestion.side_id == side.id, Suggestion.photo_id.is_not(None))
+            .values(photo_id=side.photo_id)
             .execution_options(synchronize_session=False)
         )
     db.flush()

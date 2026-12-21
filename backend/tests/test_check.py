@@ -11,12 +11,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tests.modelhelpers import add_reader
+from umseitig.ai.origin import set_origin
 from umseitig.imports import check
 from umseitig.imports.sessions import update_session, update_unsessioned
 from umseitig.models import (
     Album,
     AlbumPhoto,
     ChangeLog,
+    FieldOrigin,
     ImportLoad,
     ImportSession,
     Job,
@@ -632,3 +634,57 @@ def test_attach_in_a_closed_session_reads_the_back(
     attach = {**body(db, "a"), "side_id": str(side(db, "b").id)}
     assert api.post("/api/v1/pairs/attach", json=attach).status_code == 200
     assert ai_types(db) == ["ai.read_back", "ai.read_front"]
+
+
+def rotation_origins(db: Session, name: str) -> dict[str, str]:
+    db.expire_all()
+    rows = db.scalars(select(FieldOrigin).where(FieldOrigin.photo_id == side(db, name).photo_id))
+    return {row.field: row.origin for row in rows if row.field.endswith(".rotation")}
+
+
+def test_swap_moves_the_rotation_origins_with_the_sides(
+    api: TestClient, db: Session, owner: User
+) -> None:
+    seed(db, owner, ["a", "b", "c"])
+    photo = photo_of(db, "a")
+    set_origin(db, photo.id, "front.rotation", "manual", None)
+    set_origin(db, photo.id, "back.rotation", "accepted", None)
+    db.commit()
+
+    assert api.post("/api/v1/pairs/swap", json=body(db, "a")).status_code == 200
+
+    assert rotation_origins(db, "a") == {"front.rotation": "accepted", "back.rotation": "manual"}
+
+
+def test_a_back_that_leaves_takes_its_rotation_origin_and_the_next_one_starts_clean(
+    api: TestClient, db: Session, owner: User
+) -> None:
+    seed(db, owner, ["a", "b", "c"])
+    set_origin(db, photo_of(db, "a").id, "back.rotation", "manual", None)
+    db.commit()
+
+    assert api.post("/api/v1/pairs/no-back", json=body(db, "a")).status_code == 200
+    assert rotation_origins(db, "a") == {}
+
+    attach = {**body(db, "a"), "side_id": str(side(db, "c").id)}
+    assert api.post("/api/v1/pairs/attach", json=attach).status_code == 200
+    assert rotation_origins(db, "a") == {}
+
+
+def test_shift_keeps_the_rotation_origins_with_the_sides(
+    api: TestClient, db: Session, owner: User
+) -> None:
+    seed(db, owner, ["s1", "s2", "s3", "s4", "s5"])  # photos s1+s2 and s3+s4, s5 waits as a back
+    first, second = photo_of(db, "s1"), photo_of(db, "s3")
+    set_origin(db, first.id, "front.rotation", "manual", None)
+    set_origin(db, first.id, "back.rotation", "accepted", None)
+    set_origin(db, second.id, "front.rotation", "merged", None)
+    set_origin(db, second.id, "back.rotation", "manual", None)
+    db.commit()
+
+    assert api.post("/api/v1/pairs/shift", json=act(db, "s2")).status_code == 200
+
+    # now s1 alone, s2+s3 and s4+s5: every side keeps what was decided about its rotation
+    assert rotation_origins(db, "s1") == {"front.rotation": "manual"}
+    assert rotation_origins(db, "s2") == {"front.rotation": "accepted", "back.rotation": "merged"}
+    assert rotation_origins(db, "s4") == {"front.rotation": "manual"}
