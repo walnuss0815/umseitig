@@ -20,6 +20,7 @@ LEASE_SECONDS = 2
 
 
 @pytest.mark.usefixtures("engine")
+@pytest.mark.timeout(300)  # 15-20 s: waits for lease expiry across killed workers
 def test_killing_the_worker_never_loses_or_repeats_a_file(
     settings: Settings,
     db: Session,

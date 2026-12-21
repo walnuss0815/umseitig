@@ -99,6 +99,7 @@ def start_serve(port: int, **settings: str) -> subprocess.Popen[bytes]:
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(300)  # 25-35 s: real server and worker processes
 def test_serve_imports_a_dropped_file_and_renders_its_preview(
     tmp_path: Path, test_photos: dict[str, list[Path]]
 ) -> None:

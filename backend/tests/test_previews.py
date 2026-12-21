@@ -27,6 +27,7 @@ def longest(path: Path) -> int:
         return max(image.size)
 
 
+@pytest.mark.timeout(300)  # 50 s: stores and renders every test photo
 def test_previews_created(settings: Settings, test_photos: dict[str, list[Path]]) -> None:
     for source in (p for paths in test_photos.values() for p in paths):
         stored = store_original(settings.data_dir, source, max_bytes=MAX)
@@ -81,6 +82,7 @@ def test_exif_orientation_applied(settings: Settings, test_photos: dict[str, lis
         assert preview.width > preview.height
 
 
+@pytest.mark.timeout(400)  # 80-110 s: stores and renders every test photo
 def test_originals_unchanged_byte_for_byte(
     settings: Settings, test_photos: dict[str, list[Path]]
 ) -> None:

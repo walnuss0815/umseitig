@@ -105,3 +105,5 @@ With [Nix](https://nixos.org) (flakes enabled) every tool for development, tests
 Without Nix you need Python 3.14, [uv](https://docs.astral.sh/uv/), Node.js 24, pnpm 10, ExifTool, PostgreSQL (`psql`, for the Postgres tests), Playwright's Chromium (`npx playwright install chromium`) and, for the checks of the workflows and the Helm chart, actionlint, ShellCheck, Helm, kubeconform, kind, kubectl and jq.
 
 The frontend pins pnpm through `packageManager` (10.33.0). `frontend/.npmrc` turns off pnpm's switch to that version, so a different pnpm 10 works too.
+
+Every backend test has a 120 s limit (`timeout` in `backend/pyproject.toml`); raise it for a slow test with `@pytest.mark.timeout(300)`.

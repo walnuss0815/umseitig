@@ -29,6 +29,7 @@ KEY = os.environ.get("UMSEITIG_TEST_IMMICH_KEY", "")
 
 pytestmark = [
     pytest.mark.immich,
+    pytest.mark.timeout(300),  # talks to a real Immich over the network
     pytest.mark.skipif(
         not (URL and KEY), reason="UMSEITIG_TEST_IMMICH_URL and UMSEITIG_TEST_IMMICH_KEY not set"
     ),
