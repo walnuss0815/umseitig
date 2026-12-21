@@ -1,4 +1,7 @@
 {{- if .Values.metrics.serviceMonitor.enabled }}
+{{- if not (or .Values.secret.metricsToken .Values.secret.existingSecret) }}
+{{- fail "metrics.serviceMonitor.enabled needs secret.metricsToken, or secret.existingSecret with the key metrics-token" }}
+{{- end }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:

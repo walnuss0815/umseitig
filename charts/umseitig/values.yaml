@@ -2,14 +2,18 @@ image:
   repository: ghcr.io/walnuss0815/umseitig
   # defaults to the chart's appVersion
   tag: ""
-  pullPolicy: IfNotPresent
+  # pins the image: renders repository@digest and ignores the tag
+  digest: ""
+  # empty: Always for the moving edge tag, otherwise IfNotPresent
+  pullPolicy: ""
 
 imagePullSecrets: []
 fullnameOverride: ""
 
 # public address as opened in the browser (UMSEITIG_BASE_URL); required for OIDC, use https behind an ingress
 baseUrl: ""
-# comma-separated IPs or CIDRs of the reverse proxies whose X-Forwarded-* headers are trusted (UMSEITIG_TRUSTED_PROXIES)
+# comma-separated IPs or CIDRs of the reverse proxies whose X-Forwarded-* headers are trusted (UMSEITIG_TRUSTED_PROXIES);
+# set it behind an ingress, otherwise every user shares the proxy's IP for rate limits and logs
 trustedProxies: ""
 timezone: UTC
 
@@ -18,12 +22,12 @@ secret:
   # a Secret with the keys secret-key, database-url and optionally oidc-client-secret and metrics-token
   existingSecret: ""
   # at least 32 characters, create with: openssl rand -base64 32
-  # Changing it later makes stored Immich and model keys unreadable.
+  # Changing it later makes stored Immich keys unreadable.
   secretKey: ""
   # external PostgreSQL, e.g. postgresql+psycopg://user:password@host:5432/dbname
   databaseUrl: ""
   oidcClientSecret: ""
-  # bearer token for /metrics; generated into the Secret when empty (and kept on upgrades)
+  # bearer token for /metrics, e.g. from openssl rand -base64 32; /metrics answers 404 while it is empty
   metricsToken: ""
 
 # OIDC provider (UMSEITIG_OIDC_<NAME>); empty values are not set. Group lists are comma-separated.
@@ -81,7 +85,7 @@ worker:
   # time to finish the current job after SIGTERM before the pod is killed
   terminationGracePeriodSeconds: 120
 
-# Prometheus Operator ServiceMonitor for /metrics; it reads the token from the chart's Secret
+# Prometheus Operator ServiceMonitor for /metrics; needs secret.metricsToken or an existingSecret with metrics-token
 metrics:
   serviceMonitor:
     enabled: false
@@ -132,9 +136,10 @@ export:
   existingClaim: ""
   hostPath: ""
 
-# bundled model server (llama.cpp), switched on by default like in Compose
+# bundled model server (llama.cpp); off until the app uses it, when enabled it only starts the server
+# and sets UMSEITIG_MODEL_URL and UMSEITIG_MODEL_NAME
 models:
-  enabled: true
+  enabled: false
   # cpu, vulkan (Intel and AMD GPUs) or cuda (NVIDIA)
   variant: cpu
   image:
@@ -148,6 +153,10 @@ models:
   alias: gemma-4-e4b
   contextSize: 16384
   extraArgs: []
+  # allow only the app and worker pods to reach the server (the server itself has no authentication);
+  # needs a CNI that enforces NetworkPolicy
+  networkPolicy:
+    enabled: false
   service:
     port: 8080
   persistence:

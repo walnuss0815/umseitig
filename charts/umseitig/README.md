@@ -1,19 +1,21 @@
 # Umseitig Helm chart
 
-Installs Umseitig with the app and the worker as separate Deployments, a migration job for upgrades and, by default, a bundled llama.cpp model server.
+Installs Umseitig with the app and the worker as separate Deployments, a migration job for upgrades and, optionally, a bundled llama.cpp model server.
 
 | Part | Kind | Command |
 |---|---|---|
 | `app` | Deployment, `Recreate`, one replica (more only with `ReadWriteMany`) | `umseitig serve --no-worker`, startup and liveness probe `/health/live` (the startup probe allows 10 minutes for a migration lock wait), readiness probe `/health/ready` |
 | `worker` | Deployment, 1 replica, `Recreate` | `umseitig worker`, exec liveness probe `umseitig worker --check-heartbeat` (every 30 s, 10 s timeout), `worker.terminationGracePeriodSeconds` 120 |
 | `migrate` | Job, `pre-upgrade` hook | `umseitig migrate` |
-| `models` | Deployment, Service, PVC (optional) | llama.cpp server with the model cache on a volume |
+| `models` | Deployment, Service, PVC (optional, off by default) | llama.cpp server with the model cache on a volume |
 
 On the first install the app migrates the empty database when it starts. On every upgrade the hook job migrates the database before the new pods start.
 
 - `helm upgrade --wait` also waits for the hook job. Pass a `--timeout` longer than the slowest migration (the job itself stops after 15 minutes); the default of 5 minutes is enough for small libraries.
 - **Rolling back after a migration is not supported.** `helm rollback` restores the old pods, but not the old database schema. Back up the database before an upgrade, and restore it to go back.
 - The job takes `migrate.resources`, `migrate.nodeSelector` and `migrate.tolerations`.
+- The `pre-upgrade` hook runs before the chart's own resources are updated, so the job reads the **old** Secret. When a release changes `secret.databaseUrl` (or the key of an `existingSecret`), do that in a separate upgrade first and change the image afterwards.
+- The default image is `ghcr.io/walnuss0815/umseitig:edge`, a moving tag, so `image.pullPolicy` defaults to `Always` for it and to `IfNotPresent` for any other tag. `image.digest` (`sha256:...`) pins the image and renders `repository@digest`; the tag is then ignored.
 
 ## Install
 
@@ -26,9 +28,23 @@ helm install umseitig charts/umseitig \
   --set secret.databaseUrl='postgresql+psycopg://umseitig:<password>@umseitig-db-rw:5432/umseitig'
 ```
 
-Keep the secret key: it encrypts the stored Immich and model keys, and a new one makes them unreadable. Prefer `secret.existingSecret` over values on the command line. The Secret needs the keys `secret-key` and `database-url`, and optionally `oidc-client-secret` and `metrics-token`.
+Keep the secret key: it encrypts the stored Immich keys, and a new one makes them unreadable. Prefer `secret.existingSecret` over values on the command line. The Secret needs the keys `secret-key` and `database-url`, and optionally `oidc-client-secret` and `metrics-token`.
 
 Open the service (or the ingress) and create the first admin on the setup screen, or run `umseitig create-admin` in the app pod.
+
+### Recovery
+
+Run the admin commands in the app pod. The Deployment is `<release>-umseitig-app`, or `<release>-app` if the release name already contains `umseitig`:
+
+```sh
+# turn local login back on, e.g. after OIDC was set up wrongly and locks everybody out
+kubectl exec -it deploy/<release>-umseitig-app -- umseitig admin enable-local-login
+kubectl exec -it deploy/<release>-umseitig-app -- umseitig admin reset-password <username>
+# an admin account without the setup screen; --force when users already exist
+kubectl exec -it deploy/<release>-umseitig-app -- umseitig admin create-admin --username <name> --display-name <name> --force
+```
+
+The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
 
 ## Storage
 
@@ -38,7 +54,7 @@ Open the service (or the ingress) and create the first admin on the setup screen
 
 ## Model server
 
-Switched on by default like in Compose (`models.enabled=false` turns it off). The chart sets `UMSEITIG_MODEL_URL` (`http://<release>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.alias`) on the app and the worker. Until the app reads them, enter `http://<release>-models:8080/v1` and the model name `gemma-4-e4b` in the admin AI settings. The model downloads on the first start into `models.persistence`; the pod stays unready until then. On a CPU, expect it to be slow.
+Off by default (`models.enabled=false`): this release of the app does not use a model server yet. With `models.enabled=true` the chart starts the server and sets `UMSEITIG_MODEL_URL` (`http://<release>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.alias`) on the app, the worker and the migrate job. The model downloads on the first start into `models.persistence`; the pod stays unready until then. On a CPU, expect it to be slow.
 
 | Variant | `models.variant` | Image tag | GPU |
 |---|---|---|---|
@@ -46,13 +62,13 @@ Switched on by default like in Compose (`models.enabled=false` turns it off). Th
 | Vulkan (Intel, AMD) | `vulkan` | `server-vulkan-<release>` | request the device plugin's resource under `models.resources.limits` |
 | CUDA (NVIDIA) | `cuda` | `server-cuda-<release>` | `nvidia.com/gpu: 1` under `models.resources.limits`, usually `models.runtimeClassName: nvidia` |
 
-`models.nodeSelector`, `models.tolerations` and `models.extraArgs` (e.g. `--n-gpu-layers 99`) place the pod on a GPU node. The container runs as UID 1000 with a read-only root file system. The default request is 2 CPUs and 8 GiB of memory (`models.resources`). To use another server, set `models.enabled=false` and add its address in the admin AI settings.
+`models.nodeSelector`, `models.tolerations` and `models.extraArgs` (e.g. `--n-gpu-layers 99`) place the pod on a GPU node. The container runs as UID 1000 with a read-only root file system. The default request is 2 CPUs and 8 GiB of memory (`models.resources`). The server has no authentication: anything that can reach its Service can use it. `models.networkPolicy.enabled=true` adds a NetworkPolicy that lets only the app and worker pods in; it needs a CNI that enforces NetworkPolicy.
 
 ## Authentication and metrics
 
-Set `baseUrl`, `oidc.issuer` and `oidc.clientId`, and `secret.oidcClientSecret` (the client secret is only accepted through the Secret, `oidc.*` rejects it), to enable OIDC; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. `/metrics` is served only with a bearer token: set `secret.metricsToken`, or leave it empty and the chart generates a random one into its Secret and keeps it on upgrades (it needs `lookup`, so with `helm template` based tools such as Argo CD set `secret.metricsToken` or use `secret.existingSecret`, otherwise the token changes on every render). With `secret.existingSecret` the Secret needs the key `metrics-token`, otherwise `/metrics` answers 404. `metrics.serviceMonitor.enabled=true` adds a Prometheus Operator ServiceMonitor that reads the token from that Secret.
+Set `baseUrl`, `oidc.issuer` and `oidc.clientId`, and `secret.oidcClientSecret` (the client secret is only accepted through the Secret, `oidc.*` rejects it), to enable OIDC; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. `/metrics` is served only with a bearer token: set `secret.metricsToken` (for example `openssl rand -base64 32`), or put the key `metrics-token` into `secret.existingSecret`. The chart does not generate one: while none is set, `/metrics` answers 404. `metrics.serviceMonitor.enabled=true` adds a Prometheus Operator ServiceMonitor that reads the token from the Secret; rendering fails if neither a token nor an `existingSecret` is given.
 
-Behind an ingress, set `trustedProxies` to the proxy's address range. With `ingress.className: nginx` the chart sets `nginx.ingress.kubernetes.io/proxy-body-size` to `ingress.proxyBodySize` (default `1g`); for other controllers raise the upload limit through `ingress.annotations`.
+**Behind an ingress, set `trustedProxies` to the proxy's address range** (e.g. the ingress controller's pod CIDR). Without it the app sees the proxy's IP for every request, so all users share one rate limit and the logs show only the proxy. With `ingress.className: nginx` the chart sets `nginx.ingress.kubernetes.io/proxy-body-size` to `ingress.proxyBodySize` (default `1g`); for other controllers raise the upload limit through `ingress.annotations`.
 
 ## Values
 
@@ -60,4 +76,4 @@ See [`values.yaml`](values.yaml); every value is commented. Environment variable
 
 ## Tests
 
-CI runs `helm lint`, `helm template | kubeconform` and a kind job: it installs PostgreSQL from `ci/postgres.yaml`, installs the chart with the image of the previous commit (the current one if the previous commit has no chart), uploads a generated JPEG with `ci/smoke.sh`, upgrades to the current image and checks that the photo and its file are still there. The model server is off in CI.
+CI runs `helm lint`, `helm template | kubeconform` and a kind job: it installs PostgreSQL from `ci/postgres.yaml`, installs the chart with the image of the previous commit (the current one if the previous commit has no chart), uploads a generated JPEG with `ci/smoke.sh`, upgrades to the current image and checks that the photo and its file are still there. The model server is off in CI, and the chart job also renders the full values (model server and NetworkPolicy on) through kubeconform.

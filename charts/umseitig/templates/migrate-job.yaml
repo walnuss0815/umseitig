@@ -30,7 +30,7 @@ spec:
       containers:
         - name: umseitig
           image: {{ include "umseitig.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "umseitig.pullPolicy" . }}
           command: ["umseitig", "migrate"]
           env:
             {{- include "umseitig.env" . | nindent 12 }}

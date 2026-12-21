@@ -19,13 +19,11 @@ baseUrl is empty: set it to the public address, it is required for OIDC and for 
 
 /data is ReadWriteOnce: the worker is scheduled on the node of the app pod.
 {{- end }}
-{{- if not .Values.secret.existingSecret }}
+{{- if not (or .Values.secret.metricsToken .Values.secret.existingSecret) }}
 
-/metrics needs a bearer token. Read it with:
-
-  kubectl --namespace {{ .Release.Namespace }} get secret {{ include "umseitig.secretName" . }} -o jsonpath='{.data.metrics-token}' | base64 -d
+/metrics answers 404 until secret.metricsToken (or the key metrics-token in secret.existingSecret) is set.
 {{- end }}
 {{- if .Values.models.enabled }}
 
-The model server downloads {{ .Values.models.model.hf }} on its first start and stays unready until then. It requests {{ dig "requests" "memory" "no" .Values.models.resources }} memory and {{ dig "requests" "cpu" "no" .Values.models.resources }} CPU, and is slow on a CPU. Without it, set models.enabled=false and enter the address of another OpenAI-compatible server in the admin AI settings.
+The model server downloads {{ .Values.models.model.hf }} on its first start and stays unready until then. It requests {{ dig "requests" "memory" "no" .Values.models.resources }} memory and {{ dig "requests" "cpu" "no" .Values.models.resources }} CPU, and is slow on a CPU. This release of the app does not use it yet.
 {{- end }}

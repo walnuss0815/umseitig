@@ -23,7 +23,18 @@ app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
 {{- define "umseitig.image" -}}
-{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+{{ .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ .Values.image.tag | default .Chart.AppVersion }}{{ end }}
+{{- end -}}
+
+{{- /* The edge tag moves, so it is pulled on every start unless a digest pins it. */ -}}
+{{- define "umseitig.pullPolicy" -}}
+{{- if .Values.image.pullPolicy -}}
+{{ .Values.image.pullPolicy }}
+{{- else if and (not .Values.image.digest) (eq (.Values.image.tag | default .Chart.AppVersion) "edge") -}}
+Always
+{{- else -}}
+IfNotPresent
+{{- end -}}
 {{- end -}}
 
 {{- define "umseitig.modelsImage" -}}

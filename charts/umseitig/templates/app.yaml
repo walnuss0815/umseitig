@@ -19,7 +19,7 @@ spec:
         app.kubernetes.io/component: app
       annotations:
         {{- if not .Values.secret.existingSecret }}
-        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        checksum/secret: {{ .Values.secret | toJson | sha256sum }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -36,7 +36,7 @@ spec:
       containers:
         - name: umseitig
           image: {{ include "umseitig.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "umseitig.pullPolicy" . }}
           command: ["umseitig", "serve", "--no-worker"]
           ports:
             - name: http

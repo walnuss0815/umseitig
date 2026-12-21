@@ -30,6 +30,9 @@ extraEnv:
   - name: UMSEITIG_POLL_SECONDS
     value: "10"
 models:
+  enabled: true
+  networkPolicy:
+    enabled: true
   variant: cuda
   extraArgs: ["--n-gpu-layers", "99"]
   runtimeClassName: nvidia

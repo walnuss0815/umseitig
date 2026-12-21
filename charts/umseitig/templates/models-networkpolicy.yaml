@@ -1,0 +1,26 @@
+{{- if and .Values.models.enabled .Values.models.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "umseitig.fullname" . }}-models
+  labels:
+    {{- include "umseitig.labels" . | nindent 4 }}
+    app.kubernetes.io/component: models
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "umseitig.selector" (dict "root" . "component" "models") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Chart.Name }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [app, worker]
+      ports:
+        - port: http
+{{- end }}
