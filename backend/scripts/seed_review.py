@@ -11,16 +11,18 @@ preview files. Not part of the package.
 """
 
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from umseitig.ai.suggest import Wanted, _date_wanted, _dated, _pick, _texts, folded
 from umseitig.config import Settings
 from umseitig.db import make_engine
 from umseitig.library.albums import set_period
+from umseitig.library.routes import album_period
 from umseitig.models import (
     Album,
     AlbumPhoto,
@@ -32,6 +34,7 @@ from umseitig.models import (
     SourceFile,
     Suggestion,
 )
+from umseitig.places.normalise import normalise
 from umseitig.storage.previews import preview_relpaths
 
 ALBUM = "Review album"
@@ -41,6 +44,7 @@ FIRST_SCAN = datetime(2026, 2, 1, tzinfo=UTC)
 # the photo whose date a person set: its date suggestion is flagged "differs from your value"
 CONFIRMED = 7
 MODEL = "gemma-test"
+TODAY = date(2026, 12, 21)
 
 CANDIDATES = [
     {
@@ -117,16 +121,23 @@ def reading(db: Session, side: PhotoSide, result: dict[str, object]) -> Reading:
     return row
 
 
+def dated(read: Reading, back: PhotoSide, album: Album) -> Wanted:
+    """The date wish of a back reading, with the value and key the app itself makes."""
+    found = _dated([read], "date", TODAY, album_period(album))
+    (wish,) = _date_wanted(found, back)
+    return wish
+
+
 def suggest(
     db: Session,
     photo: Photo,
     field: str,
-    value: object,
-    key: str,
+    wish: Wanted | tuple[object, str],
     sources: list[Reading],
     side: PhotoSide | None = None,
     state: str = "open",
 ) -> Suggestion:
+    value, key = (wish.value, wish.key) if isinstance(wish, Wanted) else wish
     row = Suggestion(
         photo_id=photo.id,
         side_id=side.id if side else None,
@@ -150,23 +161,20 @@ def fill(db: Session, data_dir: Path, album: Album, count: int, base: int) -> No
         text = f"{day}.7.1974"
         # the back text is data from a photo: markup in it must stay text
         body = "<b>Sommer</b> am See" if i == 0 else f"Sommer am See, Foto {i}"
-        read = reading(db, back, {"text": body, "date": text, "names": [], "places": []})
+        names = ["Anna", "Karl"] if i % 2 == 0 else []
+        read = reading(db, back, {"text": body, "date": text, "names": names, "places": []})
         if i == CONFIRMED:
             photo.date_value = datetime(1950, 1, 1)
             photo.date_precision = "year"
             photo.date_text = "1950"
             db.add(FieldOrigin(photo_id=photo.id, field="date", origin="manual"))
-        date = {
-            "value": f"1974-07-{day:02d}T00:00:00",
-            "precision": "day",
-            "approximate": False,
-            "text": text,
-            "agreement": False,
-        }
-        suggest(db, photo, "date", date, f"1974-07-{day:02d}|day|False", [read])
-        suggest(db, photo, "back_text", body, f"back {i}", [read])
-        if i % 2 == 0:
-            suggest(db, photo, "names", "Anna, Karl", "anna, karl", [read])
+        suggest(db, photo, "date", dated(read, back, album), [read])
+        (back_text,) = _texts([read], "text", None)
+        suggest(db, photo, "back_text", back_text, [read])
+        if names:
+            joined = ", ".join(names)
+            (wish,) = _pick([(read, joined, folded(joined))], None)
+            suggest(db, photo, "names", wish, [read])
         if i % 5 == 0:
             place = {
                 "name": "Neustadt",
@@ -176,7 +184,7 @@ def fill(db: Session, data_dir: Path, album: Album, count: int, base: int) -> No
                 "text": "Neustadt",
                 "candidates": CANDIDATES,
             }
-            suggest(db, photo, "place", place, "name:neustadt", [read])
+            suggest(db, photo, "place", (place, f"name:{normalise('Neustadt')}"), [read])
         elif i % 5 == 1:
             place = {
                 "name": "Wrocław",
@@ -185,12 +193,15 @@ def fill(db: Session, data_dir: Path, album: Album, count: int, base: int) -> No
                 "place_id": 3081368,
                 "text": "Breslau",
             }
-            suggest(db, photo, "place", place, "id:3081368", [read])
+            suggest(db, photo, "place", (place, "id:3081368"), [read])
         if i % 3 == 0:
-            front_reading = reading(db, front, {"caption": "A lake", "date_stamp_text": None})
-            suggest(db, photo, "caption", "A lake with a boat", "a lake", [front_reading])
+            front_reading = reading(
+                db, front, {"caption": "A lake with a boat", "date_stamp_text": None}
+            )
+            (caption,) = _texts([front_reading], "caption", None)
+            suggest(db, photo, "caption", caption, [front_reading])
         if i % 10 == 0:
-            suggest(db, photo, "rotation", {"rotation": 90}, "90", [read], side=front)
+            suggest(db, photo, "rotation", ({"rotation": 90}, "90"), [read], side=front)
     db.add(
         Suggestion(
             album_id=album.id,
@@ -208,24 +219,17 @@ def fill_auto(db: Session, data_dir: Path, album: Album) -> None:
     for i in range(3):
         photo, _front, back = add_photo(db, data_dir, i, album, 30_000)
         text = f"{3 + i}.8.1975"
-        photo.date_value = datetime(1975, 8, 3 + i)
+        read = reading(db, back, {"text": text, "date": text, "names": [], "places": []})
+        wish = dated(read, back, album)
+        wish.value["agreement"] = True
+        photo.date_value = datetime.fromisoformat(wish.value["value"])
         photo.date_precision = "day"
         photo.date_text = text
-        read = reading(db, back, {"text": text, "date": text, "names": [], "places": []})
-        value = {
-            "value": f"1975-08-0{3 + i}T00:00:00",
-            "precision": "day",
-            "approximate": False,
-            "text": text,
-            "agreement": True,
-        }
-        saved = suggest(
-            db, photo, "date", value, f"1975-08-0{3 + i}|day|False", [read], state="auto_saved"
-        )
+        saved = suggest(db, photo, "date", wish, [read], state="auto_saved")
         db.add(FieldOrigin(photo_id=photo.id, field="date", origin="auto", suggestion_id=saved.id))
         # what the undo restores: the write of the date, by nobody
         empty = {"value": None, "precision": None, "approximate": False, "text": None}
-        new = {"value": photo.date_value.isoformat(), "precision": "day", "approximate": False}
+        new = {"value": wish.value["value"], "precision": "day", "approximate": False}
         db.add(
             ChangeLog(
                 photo_id=photo.id,

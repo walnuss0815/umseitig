@@ -226,40 +226,34 @@ test('on a phone the buttons decide and a swipe only moves', async () => {
 });
 
 test('the album period is applied to the undated photos in one step', async () => {
-	// the four photos are undated (the phone test ignored the date of one): the dates the
-	// readings gave are ignored, the period dates them
+	// the four photos are undated: a person ignores the dates the readings gave, the period dates them
 	const album = (await (
 		await editor.request.get(`/api/v1/albums/${ids['Phone album']}`)
 	).json()) as {
 		version: number;
 	};
+	for (const s of await suggestions('Phone album')) {
+		if (s.field !== 'date') continue;
+		const answer = await editor.request.post(`/api/v1/suggestions/${s.id}/ignore`, {
+			headers: HEADERS
+		});
+		expect(answer.ok()).toBe(true);
+	}
 	const patched = await editor.request.patch(`/api/v1/albums/${ids['Phone album']}`, {
 		headers: HEADERS,
 		data: { version: album.version, period_text: 'Sommer 1974' }
 	});
 	expect(patched.ok()).toBe(true);
-	// the new period makes the server read the dates again: each photo gets a date suggestion
-	// of its reading anew. Once they are all there they are ignored, as a person would.
-	const readings = async () =>
-		(await suggestions('Phone album')).filter((s) => s.field === 'date' && s.origin === 'model');
-	// (a job may still replace one while it is ignored: then it is tried again)
-	await expect
-		.poll(
-			async () => {
-				const found = await readings();
-				if (found.length !== 4) return false;
-				const answers = await Promise.all(
-					found.map((s) =>
-						editor.request.post(`/api/v1/suggestions/${s.id}/ignore`, { headers: HEADERS })
-					)
-				);
-				if (!answers.every((answer) => answer.ok())) return false;
-				await new Promise((resolve) => setTimeout(resolve, 1000));
-				return (await readings()).length === 0;
-			},
-			{ timeout: 60_000 }
-		)
-		.toBe(true);
+	// the new period makes the server work out the suggestions of the photos again: each photo
+	// then has the period as a date suggestion of its own, and the dates a person ignored before
+	// the change stay ignored instead of coming back
+	const dates = async (state: string, origin: string) =>
+		(await suggestions('Phone album', state)).filter(
+			(s) => s.field === 'date' && s.origin === origin
+		);
+	await expect.poll(async () => (await dates('open', 'album_period')).length).toBe(4);
+	expect(await dates('open', 'model')).toHaveLength(0);
+	expect(await dates('ignored', 'model')).toHaveLength(4);
 
 	const page = await editor.newPage();
 	await page.setViewportSize(DESKTOP);
@@ -288,6 +282,7 @@ test('automatic dates are marked, filterable and undone one by one', async () =>
 	await expect(page).toHaveURL(/auto_dates=1/);
 	const tiles = page.getByTestId('photo-tile');
 	await expect(tiles).toHaveCount(3);
+	await expect(page.getByTestId('auto-date-badge')).toHaveCount(3);
 
 	await tiles.first().getByRole('link').click();
 	await expect(page.getByTestId('auto-mark')).toBeVisible();
