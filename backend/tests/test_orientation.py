@@ -497,6 +497,22 @@ def test_the_search_queues_many_sides_with_a_bounded_number_of_queries(
     assert len(reads) <= 4  # the sides and the open keys, not a few per side
 
 
+def test_a_job_queued_meanwhile_does_not_fail_the_search(
+    db: Session, side: PhotoSide, model: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    back = back_of(db, side)
+    key = f"orientation:{back.id}:0:{orientation_model.MODEL_REVISION}"
+    db.add(Job(type="orientation.detect", payload={}, priority=Priority.AI, dedupe_key=key))
+    db.commit()
+    # the search read the open keys before this job was there
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "scalars", lambda *args, **kwargs: iter(()))
+        schedule.enqueue_missing_orientations(db, model)
+
+    queued = sorted(j.dedupe_key or "" for j in jobs(db))
+    assert queued == sorted([key, f"orientation:{side.id}:0:{orientation_model.MODEL_REVISION}"])
+
+
 def test_the_search_does_not_queue_without_a_model_file(db: Session, side: PhotoSide) -> None:
     pairs.search_job({})
     assert jobs(db) == []

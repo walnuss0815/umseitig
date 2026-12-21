@@ -4,6 +4,8 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from umseitig.ai import prompts
@@ -242,14 +244,17 @@ def enqueue_missing_orientations(db: Session, model: Path) -> None:
         for side_id, version in sides
         if (key := f"orientation:{side_id}:{version}:{MODEL_REVISION}") not in known
     ]
+    # a search that runs meanwhile may have queued some: such a key is skipped, not an error
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
     for start in range(0, len(missing), CHUNK):
-        for side_id, version, key in missing[start : start + CHUNK]:
-            db.add(
-                Job(
-                    type="orientation.detect",
-                    payload={"side_id": str(side_id), "edit_version": version},
-                    priority=Priority.AI,
-                    dedupe_key=key,
-                )
-            )
+        rows = [
+            {
+                "type": "orientation.detect",
+                "payload": {"side_id": str(side_id), "edit_version": version},
+                "priority": Priority.AI,
+                "dedupe_key": key,
+            }
+            for side_id, version, key in missing[start : start + CHUNK]
+        ]
+        db.execute(insert(Job).on_conflict_do_nothing(), rows)
         db.commit()
