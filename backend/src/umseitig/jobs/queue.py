@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, Engine, and_, delete, not_, or_, select, true, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from umseitig.models import Job
@@ -56,14 +57,13 @@ def enqueue(
     dedupe_key: str | None = None,
     run_after: datetime | None = None,
 ) -> UUID:
-    if dedupe_key is not None:
-        existing = db.scalar(
+    def open_job() -> UUID | None:
+        return db.scalar(
             select(Job.id).where(Job.dedupe_key == dedupe_key, Job.state.in_(("queued", "running")))
         )
-        if existing is not None:
-            return existing
-    # shortcut: two simultaneous enqueues of one dedupe_key raise IntegrityError on the second,
-    # upgrade to INSERT ... ON CONFLICT DO NOTHING if a caller needs that to be silent.
+
+    if dedupe_key is not None and (existing := open_job()) is not None:
+        return existing
     job = Job(
         type=type,
         payload=payload,
@@ -71,8 +71,14 @@ def enqueue(
         dedupe_key=dedupe_key,
         run_after=run_after or utcnow(),
     )
-    db.add(job)
-    db.flush()
+    try:
+        with db.begin_nested():  # the savepoint keeps the caller's other work on a lost race
+            db.add(job)
+    except IntegrityError:
+        # another transaction queued the same key between the check and the insert
+        if dedupe_key is not None and (existing := open_job()) is not None:
+            return existing
+        raise
     return job.id
 
 

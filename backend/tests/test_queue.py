@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -68,6 +68,30 @@ def test_dedupe_returns_existing_id(db: Session) -> None:
     first = add(db, dedupe_key="same")
     assert add(db, dedupe_key="same") == first
     assert add(db, dedupe_key="other") != first
+
+
+def test_a_lost_enqueue_race_returns_the_winner_and_keeps_the_callers_work(
+    db: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with Session(engine) as other:
+        winner = add(other, dedupe_key="race")
+    mine = add(db, dedupe_key="mine")  # work of the caller's transaction that must survive
+    db.add(Job(type="test.echo", payload={}, priority=Priority.IMPORT, dedupe_key="late"))
+    original = db.scalar
+    seen: list[int] = []
+
+    def blind_once(*args: object, **kwargs: object) -> object:
+        seen.append(1)
+        return None if len(seen) == 1 else original(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(db, "scalar", blind_once)
+
+    assert enqueue(db, "test.echo", {}, priority=Priority.IMPORT, dedupe_key="race") == winner
+    db.commit()
+
+    keys = set(db.scalars(select(Job.dedupe_key)))
+    assert keys == {"race", "mine", "late"}
+    assert load(db, mine).dedupe_key == "mine"
 
 
 def test_fail_backoff_and_final_state(db: Session, engine: Engine) -> None:
