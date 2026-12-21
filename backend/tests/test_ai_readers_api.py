@@ -154,6 +154,21 @@ def test_external_address_needs_confirmation(
     assert accepted.json()["external_confirmed"] is True
 
 
+def test_the_confirmation_holds_only_for_the_server_it_was_given_for(
+    admin: TestClient, db: Session, fake: FakeModel
+) -> None:
+    first = BODY | {"url": "https://api.example.com/v1", "external_confirmed": True}
+    assert admin.put(f"{BASE}/reader_1", json=first).status_code == 200
+    again = admin.put(f"{BASE}/reader_1", json={"model": MODEL})  # same server: kept
+    assert again.status_code == 200
+    assert again.json()["external_confirmed"] is True
+
+    elsewhere = admin.put(f"{BASE}/reader_1", json={"url": "https://other.example.org/v1"})
+    assert elsewhere.status_code == 422
+    assert elsewhere.json()["detail"] == "external_confirmation_required"
+    assert row(db).url == "https://api.example.com/v1"  # type: ignore[union-attr]
+
+
 def test_enabling_needs_a_passed_vision_check(
     admin: TestClient, db: Session, fake: FakeModel
 ) -> None:

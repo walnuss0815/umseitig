@@ -69,7 +69,7 @@ def _ask_server(reader: AiReader, key: str | None) -> tuple[str, float | None]:
     if health == 503:  # llama.cpp while it downloads or loads its model
         return parse_event(client.first_event(reader.url, key))
     try:  # no /health: not llama.cpp, so being able to list models is as good as ready
-        client.models(reader.url, key, timeout=3.0)
+        client.models(reader.url, key, timeout=3.0, connect=client.STATUS_CONNECT_TIMEOUT)
     except client.Unreachable:
         return "unreachable", None
     return "ready", None

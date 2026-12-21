@@ -15,6 +15,8 @@ from umseitig.ai.prompts import Task
 # set by tests to a MockTransport
 TRANSPORT: httpx2.BaseTransport | None = None
 CONNECT_TIMEOUT = 5.0
+# the status page asks on every poll: an address that does not answer must not stall it
+STATUS_CONNECT_TIMEOUT = 2.0
 # a small model on a CPU needs minutes for one image
 READ_TIMEOUT = 900.0
 MAX_TOKENS = 4096
@@ -48,12 +50,14 @@ class Answer:
 
 
 @contextmanager
-def _http(url: str, key: str | None, read_timeout: float) -> Iterator[httpx2.Client]:
+def _http(
+    url: str, key: str | None, read_timeout: float, connect: float = CONNECT_TIMEOUT
+) -> Iterator[httpx2.Client]:
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     with httpx2.Client(
         base_url=url.rstrip("/") + "/",
         headers=headers,
-        timeout=httpx2.Timeout(read_timeout, connect=CONNECT_TIMEOUT),
+        timeout=httpx2.Timeout(read_timeout, connect=connect),
         transport=TRANSPORT,
     ) as http:
         yield http
@@ -79,9 +83,11 @@ def _body(response: httpx2.Response, cap: int) -> bytes:
     return bytes(body)
 
 
-def models(url: str, key: str | None, *, timeout: float = 10.0) -> list[dict[str, Any]]:
+def models(
+    url: str, key: str | None, *, timeout: float = 10.0, connect: float = CONNECT_TIMEOUT
+) -> list[dict[str, Any]]:
     """The models the server offers, as the server lists them."""
-    with _http(url, key, timeout) as http:
+    with _http(url, key, timeout, connect) as http:
         try:
             with http.stream("GET", "models") as response:
                 status_code = response.status_code
@@ -116,7 +122,7 @@ def version_of(entry: dict[str, Any] | None) -> str | None:
 
 def probe(url: str, key: str | None, path: str, *, timeout: float = 3.0) -> int | None:
     """The HTTP status of `GET <root>/<path>`, or None when the server does not answer."""
-    with _http(root(url), key, timeout) as http:
+    with _http(root(url), key, timeout, STATUS_CONNECT_TIMEOUT) as http:
         try:
             with http.stream("GET", path.lstrip("/")) as response:  # the body is not read
                 return response.status_code
@@ -133,7 +139,7 @@ def first_event(url: str, key: str | None, *, timeout: float = 2.0) -> str:
     lines: list[str] = []
     pending = b""
     deadline = time.monotonic() + timeout
-    with _http(root(url), key, min(timeout, 2.0)) as http:
+    with _http(root(url), key, min(timeout, 2.0), STATUS_CONNECT_TIMEOUT) as http:
         try:
             with http.stream("GET", "models/sse") as response:
                 if response.status_code != 200:

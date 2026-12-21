@@ -32,6 +32,7 @@ class FakeModel:
         self.chats: list[dict[str, Any]] = []
         self.paths: list[str] = []
         self.keys: list[str | None] = []
+        self.timeouts: list[dict[str, Any]] = []
         self.attempts = 0
         # runs when a chat request arrives, to change things while the server is thinking
         self.on_chat: Callable[[], None] | None = None
@@ -41,6 +42,7 @@ class FakeModel:
         if not self.online:
             raise httpx2.ConnectError("offline", request=request)
         self.paths.append(request.url.path)
+        self.timeouts.append(request.extensions.get("timeout", {}))
         self.keys.append(request.headers.get("authorization"))
         path = request.url.path
         if path.endswith("/v1/models"):

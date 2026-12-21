@@ -76,7 +76,12 @@ def _out(slot: Slot, reader: AiReader | None, settings: Settings, *, ask: bool) 
     offered: list[dict[str, Any]] | None = None
     if ask:
         try:
-            offered = client.models(reader.url, readers_config.api_key(settings, reader), timeout=3)
+            offered = client.models(
+                reader.url,
+                readers_config.api_key(settings, reader),
+                timeout=3,
+                connect=client.STATUS_CONNECT_TIMEOUT,
+            )
         except client.Unreachable:
             pass
     return ReaderOut(
@@ -112,11 +117,9 @@ def save_reader(slot: Slot, body: ReaderIn, _: Admin, db: DbSession, request: Re
     url = url.strip().rstrip("/")
     if _origin(url) is None:
         raise refuse(422, "invalid_url")
-    confirmed = (
-        body.external_confirmed
-        if body.external_confirmed is not None
-        else bool(reader and reader.external_confirmed)
-    )
+    # a confirmation holds only for the server it was given for, like a stored key
+    kept = bool(reader and reader.external_confirmed and _origin(reader.url) == _origin(url))
+    confirmed = body.external_confirmed if body.external_confirmed is not None else kept
     if readers_config.is_external(url) and not confirmed:
         raise refuse(422, "external_confirmation_required")
     key = _new_key(settings, reader, body, url)
@@ -215,17 +218,21 @@ def vision_check(slot: Slot, _: Admin, db: DbSession, request: Request) -> dict[
 
 
 @router.get("/status")
-def read_status(_: Editor, db: DbSession, request: Request) -> dict[str, Any]:
+def read_status(user: Editor, db: DbSession, request: Request) -> dict[str, Any]:
+    """The state of the readers. Server error texts and retry times are for admins only."""
     settings = _settings(request)
     now = datetime.now(UTC)
     slots: tuple[Slot, ...] = ("reader_1", "reader_2")
-    return {
-        "readers": [
-            status.reader_status(slot, readers_config.load(db, settings, slot), settings, now)
-            for slot in slots
-        ],
-        "queue": status.queue_counts(db),
-    }
+    readers = [
+        status.reader_status(slot, readers_config.load(db, settings, slot), settings, now)
+        for slot in slots
+    ]
+    if user.role != Role.admin:
+        readers = [
+            {k: v for k, v in reader.items() if k not in ("last_error", "next_try_at")}
+            for reader in readers
+        ]
+    return {"readers": readers, "queue": status.queue_counts(db)}
 
 
 class SettingsOut(BaseModel):

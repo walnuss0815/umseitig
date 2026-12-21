@@ -63,8 +63,34 @@ def test_offline_reader_waits_with_its_next_try(
     assert state["state"] == "unreachable"
     assert state["reachable"] is False
     assert state["waiting"] is True
+    assert "last_error" not in state and "next_try_at" not in state  # for admins only
+
+
+def test_admins_see_the_error_and_the_next_try(
+    login_as: Callable[[str], TestClient], db: Session, fake: FakeModel
+) -> None:
+    soon = datetime.now(UTC) + timedelta(minutes=3)
+    add_reader(db, next_try_at=soon, failures=2, last_error="connection refused")
+    fake.online = False
+    state = reader_state(login_as("admin"))
     assert state["last_error"] == "connection refused"
     assert datetime.fromisoformat(str(state["next_try_at"])) == soon
+
+
+def test_the_status_probes_connect_for_two_seconds_at_most(
+    editor: TestClient, db: Session, fake: FakeModel
+) -> None:
+    add_reader(db)
+    fake.health_status = 404  # health, then the model list
+    reader_state(editor)
+    assert fake.paths == ["/health", "/v1/models"]
+    assert [t["connect"] for t in fake.timeouts] == [2.0, 2.0]
+    fake.health_status = 503
+    fake.events = event(event="model_status", data={"status": "loaded"})
+    status.CACHE.clear()
+    fake.timeouts.clear()
+    reader_state(editor)
+    assert [t["connect"] for t in fake.timeouts] == [2.0, 2.0]  # health, then the event stream
 
 
 def test_loading_reader_shows_its_progress(
