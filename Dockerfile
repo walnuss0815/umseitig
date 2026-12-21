@@ -50,7 +50,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     UMSEITIG_STATIC_DIR=/app/static
 WORKDIR /app
 # tinylens/image-orientation-small (Apache-2.0), int8; keep revision and sha256 in step with
-# MODEL_URL and MODEL_SHA256 in backend/src/umseitig/ai/orientation.py (a test checks it)
+# MODEL_URL and MODEL_SHA256 in backend/src/umseitig/ai/orientation_model.py (a test checks it)
 ADD --checksum=sha256:df53b42101d5b9eaf9acbfb88b82aed9ea491118c2f81b981571f971ceb0ee3c --chmod=0444 \
     https://huggingface.co/tinylens/image-orientation-small/resolve/dfe36fa8bc66cd6242cde1fc85baba2053c60763/onnx/model_quantized.onnx \
     /app/models/orientation.onnx

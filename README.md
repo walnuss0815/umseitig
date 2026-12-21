@@ -33,6 +33,8 @@ Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address. W
 
 To update: `git pull && docker compose pull && docker compose up -d` (or `docker compose up -d --build` to build from source). Building the image needs BuildKit (the default in current Docker, and in `docker buildx`) and internet access: the build downloads and checks the rotation model from huggingface.co.
 
+The first update to a version with AI reading downloads about 5.6 GB in the new `models` service (the `models` volume), which uses up to 12 GB of memory (`UMSEITIG_MODELS_MEM_LIMIT`). The bundled reader is enabled at once, and the whole library is queued for reading one time, which takes long on a CPU; see "AI" below. To update without it, remove the `models` service and set `UMSEITIG_MODEL_URL=` and `UMSEITIG_MODEL_NAME=` empty in `.env` before you start.
+
 The container runs as UID/GID 1000 (change with `UMSEITIG_UID`/`UMSEITIG_GID`) with a read-only root filesystem. `data` holds the database and photos, `import` is the folder scanned photos are read from, `export` is the folder that folder targets write to. All settings are listed in `.env.example`.
 
 To import scans, open Import and choose Start listening, then scan into `import/<username>/` (or to the WebDAV address given in `.env.example`) while the session runs. Files that arrive without a running session become photos without an album. A file that cannot be imported is moved to `import/_error/` with a `.txt` file next to it that gives the reason.
@@ -65,7 +67,7 @@ Admins add an Immich target in Settings, Export targets (server address and an A
 
 ## AI
 
-Umseitig reads the writing on the backs of photos, captions and printed date stamps on the fronts, and the notes on envelopes with a vision model, and offers the result as suggestions. The model runs on your own machine: `docker compose up -d` also starts the `models` service (llama.cpp with Gemma 4 E4B, Q4), and the photos never leave your network. The first start downloads about 5.6 GB into the `models` volume. The app works meanwhile; Settings → AI shows "downloading" and "loading" with a progress value, and jobs wait until the model is ready. Reading is slow on a CPU (minutes per image) and runs after imports, previews and exports.
+Umseitig reads the writing on the backs of photos, captions and printed date stamps on the fronts, and the notes on envelopes with a vision model, and offers the result as suggestions. The model runs on your own machine: `docker compose up -d` also starts the `models` service (llama.cpp with Gemma 4 E4B, Q4), and the photos never leave your network. The first start downloads about 5.6 GB into the `models` volume (the files are pinned to a commit of the model repository). The app works meanwhile; Settings → AI shows "downloading" and "loading" with a progress value, and jobs wait until the model is ready. Reading is slow on a CPU (minutes per image) and runs after imports, previews and exports.
 
 The `models` service has no password and must not be published to the internet: the compose file does not publish its port, and it sits on a network of its own that only the app shares. It is limited to 12 GB of memory (`UMSEITIG_MODELS_MEM_LIMIT`) and 512 processes. Remove the `models` service and set `UMSEITIG_MODEL_URL=` and `UMSEITIG_MODEL_NAME=` empty in `.env` to run without it.
 

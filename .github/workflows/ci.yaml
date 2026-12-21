@@ -36,6 +36,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/check-no-photos.sh
       - run: bash scripts/test-check-no-photos.sh
+      # compose.yaml reads .env through env_file
+      - run: touch .env && docker compose config -q
 
   backend:
     runs-on: ubuntu-latest
