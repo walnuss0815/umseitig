@@ -347,10 +347,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      actions: read # code scanning upload on private repositories
       contents: read
       security-events: write
     env:
-      UPLOAD: ${{ github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork }}
+      # fork pull requests get a read-only token
+      UPLOAD: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: fs
@@ -365,6 +367,8 @@ jobs:
           version: ${{ env.TRIVY_VERSION }}
           cache-dir: ${{ runner.temp }}/trivy-cache
       - if: ${{ !cancelled() && env.UPLOAD == 'true' && steps.fs.outcome != 'skipped' }}
+        # no code scanning (e.g. a private repository without GHAS) must not block the gate or the edge push: the scan steps still gate
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy-fs.sarif
@@ -382,8 +386,10 @@ jobs:
           output: ${{ runner.temp }}/trivy-config.sarif
           trivy-config: trivy.yaml
           cache-dir: ${{ runner.temp }}/trivy-cache
+          cache: false
           skip-setup-trivy: true
       - if: ${{ !cancelled() && env.UPLOAD == 'true' && steps.config.outcome != 'skipped' }}
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy-config.sarif
@@ -417,8 +423,10 @@ jobs:
           output: ${{ runner.temp }}/trivy-image.sarif
           trivy-config: trivy.yaml
           cache-dir: ${{ runner.temp }}/trivy-cache
+          cache: false
           skip-setup-trivy: true
       - if: ${{ !cancelled() && env.UPLOAD == 'true' && steps.image.outcome != 'skipped' }}
+        continue-on-error: true
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy-image.sarif
