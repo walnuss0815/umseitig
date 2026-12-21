@@ -1086,7 +1086,8 @@ export interface paths {
         };
         /**
          * List Suggestions
-         * @description The suggestions of a photo, or of an album and its photos, oldest first.
+         * @description The suggestions of a photo, or of an album and its photos: the album's own first, then the
+         *     photos', oldest first. A cut at `limit` keeps the album's own.
          */
         get: operations["list_suggestions_api_v1_suggestions_get"];
         put?: never;

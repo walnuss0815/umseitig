@@ -13,6 +13,7 @@ import { ALBUM, advance, buildQueue, isDone, reviewed, step, type Entry } from '
 
 // The most `GET /suggestions` gives at once. The queue holds every photo with an open suggestion
 // all the same; the suggestions of the photos beyond the limit are fetched when one is shown.
+// The server lists the album's own suggestions first, so the cut never drops them.
 const LIMIT = 1000;
 const PAGE = 500;
 
