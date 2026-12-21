@@ -1,4 +1,3 @@
-import faulthandler
 import os
 import signal
 import threading
@@ -26,14 +25,6 @@ TEST_DATABASE_URL = "UMSEITIG_TEST_DATABASE_URL"
 @pytest.fixture(scope="session")
 def test_photos(tmp_path_factory: pytest.TempPathFactory) -> dict[str, list[Path]]:
     return generate(tmp_path_factory.mktemp("photos"))
-
-
-@pytest.fixture(autouse=True)
-def _no_hang() -> Iterator[None]:
-    # a stuck test (a retry loop, a child process) must end the run instead of blocking it forever
-    faulthandler.dump_traceback_later(120, exit=True)
-    yield
-    faulthandler.cancel_dump_traceback_later()
 
 
 @pytest.fixture(autouse=True)

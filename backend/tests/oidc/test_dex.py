@@ -22,6 +22,7 @@ PASSWORD = "test-password"  # noqa: S105
 
 pytestmark = [
     pytest.mark.oidc,
+    pytest.mark.timeout(300),  # talks to a real Dex over the network
     pytest.mark.skipif(not DEX_URL, reason="UMSEITIG_TEST_DEX_URL is not set"),
 ]
 
