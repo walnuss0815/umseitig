@@ -7,13 +7,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from umseitig import cli
 from umseitig import db as db_module
 from umseitig import serve as serve_module
 from umseitig.config import Settings
-from umseitig.db import migrate, wait_for_head
+from umseitig.db import make_engine, migrate, wait_for_head
 from umseitig.jobs import heartbeat
 from umseitig.jobs import worker as worker_module
 
@@ -130,6 +130,19 @@ def test_check_heartbeat_passes_while_the_worker_waits_for_head(
 ) -> None:
     use(monkeypatch, settings, database_url=f"sqlite:///{tmp_path}/empty.db")
     assert cli.main(["worker", "--check-heartbeat"]) == 0
+
+
+def test_check_heartbeat_fails_when_the_database_is_ahead_of_the_image(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = f"sqlite:///{tmp_path}/ahead.db"
+    migrate(url)
+    engine = make_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = 'from_a_newer_image'"))
+    engine.dispose()
+    use(monkeypatch, settings, database_url=url)
+    assert cli.main(["worker", "--check-heartbeat"]) == 1
 
 
 def test_check_heartbeat_fails_when_the_database_is_unreachable(

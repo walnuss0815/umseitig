@@ -94,6 +94,14 @@ def check_migrations(engine: Engine) -> bool:
         return MigrationContext.configure(conn).get_current_revision() == head
 
 
+def is_ahead_of_head(engine: Engine) -> bool:
+    """True if the database is at a revision this image does not know, e.g. after a rollback."""
+    known = {script.revision for script in ScriptDirectory.from_config(_config()).walk_revisions()}
+    with engine.connect() as conn:
+        current = MigrationContext.configure(conn).get_current_revision()
+    return current is not None and current not in known
+
+
 def wait_for_head(
     url: str,
     *,

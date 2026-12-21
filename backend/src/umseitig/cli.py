@@ -143,13 +143,15 @@ def enable_local_login() -> int:
 
 def check_heartbeat(settings: Settings) -> int:
     """Exit code for an exec liveness probe: 0 if a worker on this host has a fresh heartbeat."""
-    from umseitig.db import check_migrations
+    from umseitig.db import check_migrations, is_ahead_of_head
     from umseitig.jobs import heartbeat
 
     engine = make_engine(settings.database_url)
     try:
         if not check_migrations(engine):
-            return 0  # the worker waits for the migrations and has not started beating yet
+            if is_ahead_of_head(engine):
+                return fail("The database is newer than this image; the worker cannot start.")
+            return 0  # behind: the worker waits for the migrations and has not started beating yet
         alive = heartbeat.host_is_alive(engine, datetime.now(UTC))
     except SQLAlchemyError as error:
         return fail(f"Cannot read the worker heartbeat: {type(error).__name__}")
