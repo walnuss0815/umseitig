@@ -78,6 +78,7 @@ class PhotoItem(BaseModel):
     front_side_id: uuid.UUID
     front_edit_version: int
     has_back: bool
+    auto_date: bool
 
 
 class PhotoPage(BaseModel):

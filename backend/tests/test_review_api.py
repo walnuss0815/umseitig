@@ -1060,6 +1060,8 @@ def test_the_grid_filters_by_auto_saved_dates(
 
     assert listed(auto_dates="true") == {str(auto.photo.id)}
     assert listed() == {str(auto.photo.id), str(other.photo.id)}
+    flags = {i["id"]: i["auto_date"] for i in editor.get("/api/v1/photos").json()["items"]}
+    assert flags == {str(auto.photo.id): True, str(other.photo.id): False}
 
 
 # --- rotations of a side that is gone --------------------------------------------------------

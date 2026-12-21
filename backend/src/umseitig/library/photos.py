@@ -222,8 +222,11 @@ def photo_page(
     exported: bool | None = None,
 ) -> PhotoPage:
     front, back = aliased(PhotoSide), aliased(PhotoSide)
+    auto_date = exists().where(
+        FieldOrigin.photo_id == Photo.id, FieldOrigin.field == "date", FieldOrigin.origin == "auto"
+    )
     query = (
-        select(Photo, front.id, front.edit_version, back.id.is_not(None))
+        select(Photo, front.id, front.edit_version, back.id.is_not(None), auto_date)
         .join(front, and_(front.photo_id == Photo.id, front.kind == "front"))
         .outerjoin(back, and_(back.photo_id == Photo.id, back.kind == "back"))
         .where(Photo.visible.is_(True), Photo.deleted_at.is_(None))
@@ -254,13 +257,7 @@ def photo_page(
             exists().where(Suggestion.photo_id == Photo.id, Suggestion.state == "open")
         )
     if auto_dates:
-        query = query.where(
-            exists().where(
-                FieldOrigin.photo_id == Photo.id,
-                FieldOrigin.field == "date",
-                FieldOrigin.origin == "auto",
-            )
-        )
+        query = query.where(auto_date)
     if cursor:
         query = query.where(_after(cursor))
     rows = db.execute(query).all()
@@ -276,8 +273,9 @@ def photo_page(
             front_side_id=side_id,
             front_edit_version=edit_version,
             has_back=has_back,
+            auto_date=auto,
         )
-        for p, side_id, edit_version, has_back in page
+        for p, side_id, edit_version, has_back, auto in page
     ]
     more = len(rows) > limit
     return PhotoPage(items=items, next_cursor=_encode(page[-1][0]) if more else None)
