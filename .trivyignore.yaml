@@ -1,0 +1,11 @@
+vulnerabilities:
+  - id: CVE-2025-47273
+    purls:
+      - pkg:pypi/setuptools@70.3.0
+    statement: >-
+      False positive. Trivy reads it from pip's bundled SBOM
+      (pip/_vendor/bom.cdx.json) in the python base image. pip vendors only
+      pkg_resources from setuptools 70.3.0, not the affected
+      setuptools.package_index, and the image installs no setuptools.
+      Remove when pip pins setuptools >= 78.1.1.
+    expired_at: 2027-06-30
