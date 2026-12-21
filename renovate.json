@@ -40,6 +40,10 @@
     {
       "matchManagers": ["custom.regex"],
       "pinDigests": false
+    },
+    {
+      "matchPackageNames": ["aquasecurity/trivy", "aquasecurity/trivy-action"],
+      "minimumReleaseAge": "7 days"
     }
   ],
   "lockFileMaintenance": {
