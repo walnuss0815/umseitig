@@ -11,12 +11,21 @@ test('the queue follows the grid order, the album comes first', () => {
 		[s('s1', 'p3'), s('s2', 'p1'), s('s3', null), s('s4', 'p3')]
 	);
 	expect(queue.map((entry) => entry.key)).toEqual([ALBUM, 'p1', 'p3']);
-	expect(queue[2].open.map((x) => x.id)).toEqual(['s1', 's4']);
+	expect(queue[2].open?.map((x) => x.id)).toEqual(['s1', 's4']);
 });
 
 test('photos the grid order does not know come last, in the order of their suggestions', () => {
 	const queue = buildQueue(['p1'], [s('s1', 'p9'), s('s2', 'p1'), s('s3', 'p8')]);
 	expect(queue.map((entry) => entry.key)).toEqual(['p1', 'p9', 'p8']);
+});
+
+test('a cut list keeps every photo of the order, the unloaded ones are not done', () => {
+	const queue = buildQueue(['p1', 'p2', 'p3'], [s('s1', 'p2')], true);
+	expect(queue.map((entry) => entry.key)).toEqual(['p1', 'p2', 'p3']);
+	expect(queue.map((entry) => entry.open?.length ?? null)).toEqual([null, 1, null]);
+	expect(isDone(queue[0])).toBe(false);
+	expect(reviewed(queue)).toBe(0);
+	expect(advance(queue, 1)).toBe(2);
 });
 
 test('no suggestions give an empty queue', () => {

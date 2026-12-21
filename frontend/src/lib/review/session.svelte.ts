@@ -11,8 +11,8 @@ import { m } from '#lib/paraglide/messages.js';
 import { currentText, fieldLabel, sortSuggestions, valueText } from './format.js';
 import { ALBUM, advance, buildQueue, isDone, reviewed, step, type Entry } from './queue.js';
 
-// The most `GET /suggestions` gives at once; a bigger backlog is reached by reloading the queue
-// when this one is done.
+// The most `GET /suggestions` gives at once. The queue holds every photo with an open suggestion
+// all the same; the suggestions of the photos beyond the limit are fetched when one is shown.
 const LIMIT = 1000;
 const PAGE = 500;
 
@@ -75,7 +75,7 @@ export class ReviewSession {
 			this.album = album?.data ?? null;
 			// the albums of other photos have their own review
 			const wanted = albumId ? suggestions.data : suggestions.data.filter((s) => s.photo_id);
-			this.entries = buildQueue(order, wanted);
+			this.entries = buildQueue(order, wanted, suggestions.data.length >= LIMIT);
 		} catch {
 			this.failed = true;
 			this.loading = false;

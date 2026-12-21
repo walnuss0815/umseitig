@@ -5,12 +5,15 @@ import type { SuggestionOut } from '#lib/api/client.js';
 export type Entry = {
 	// the photo id, or ALBUM for the album's own suggestions
 	key: string;
-	open: SuggestionOut[];
+	// null: not loaded yet (the list of suggestions was cut off), which counts as not done
+	open: SuggestionOut[] | null;
 };
 
 export const ALBUM = 'album';
 
-export function buildQueue(order: string[], suggestions: SuggestionOut[]): Entry[] {
+// `cut` says that `suggestions` is only the first part of the open ones: every photo of the order
+// is then in the queue, and the ones without a loaded suggestion are fetched when they are shown.
+export function buildQueue(order: string[], suggestions: SuggestionOut[], cut = false): Entry[] {
 	const byPhoto = new Map<string, SuggestionOut[]>();
 	const album: SuggestionOut[] = [];
 	for (const s of suggestions) {
@@ -25,14 +28,14 @@ export function buildQueue(order: string[], suggestions: SuggestionOut[]): Entry
 	// photos the grid order does not know (it was cut off) keep the order of their suggestions
 	const known = new Set(order);
 	const ids = [
-		...order.filter((id) => byPhoto.has(id)),
+		...order.filter((id) => cut || byPhoto.has(id)),
 		...[...byPhoto.keys()].filter((id) => !known.has(id))
 	];
-	for (const id of ids) entries.push({ key: id, open: byPhoto.get(id) ?? [] });
+	for (const id of ids) entries.push({ key: id, open: byPhoto.get(id) ?? (cut ? null : []) });
 	return entries;
 }
 
-export const isDone = (entry: Entry) => entry.open.length === 0;
+export const isDone = (entry: Entry) => entry.open?.length === 0;
 
 // "N of M reviewed": the entries that have nothing left to decide.
 export const reviewed = (entries: Entry[]) => entries.filter(isDone).length;

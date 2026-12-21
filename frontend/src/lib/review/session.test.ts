@@ -80,6 +80,28 @@ test('the queue holds the photos with open suggestions and shows the first', asy
 	expect(session.reviewed).toBe(0);
 });
 
+test('photos beyond the limit of the suggestion list are fetched when they are shown', async () => {
+	open.p1 = Array.from({ length: 1000 }, (_, i) => sug(`x${i}`, 'p1'));
+	get.mockImplementation((path, options) => {
+		const query = options.params.query ?? {};
+		if (path === '/photos') return ok({ items: [{ id: 'p1' }, { id: 'p2' }], next_cursor: null });
+		if (path === '/suggestions') {
+			const ids = query.photo_id ? [query.photo_id] : Object.keys(open);
+			return ok(ids.flatMap((id) => open[id] ?? []).slice(0, query.photo_id ? undefined : 1000));
+		}
+		if (path === '/photos/{photo_id}') return ok(photo(options.params.path.photo_id, 1));
+		throw new Error(path);
+	});
+	const session = new ReviewSession();
+	await session.load(null);
+	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2']);
+	expect(session.entries[1].open).toBeNull();
+	expect(session.reviewed).toBe(0);
+
+	await session.next();
+	expect(session.entries[1].open?.map((s) => s.id)).toEqual(['s2', 's3']);
+});
+
 test('moving along the queue never saves anything', async () => {
 	const session = new ReviewSession();
 	await session.load(null);
