@@ -7,7 +7,7 @@ Installs Umseitig with the app and the worker as separate Deployments, a migrati
 | `app` | Deployment, `Recreate`, one replica (more only with `ReadWriteMany`) | `umseitig serve --no-worker`, startup and liveness probe `/health/live` (the startup probe allows 10 minutes for a migration lock wait), readiness probe `/health/ready` |
 | `worker` | Deployment, 1 replica, `Recreate` | `umseitig worker`, exec liveness probe `umseitig worker --check-heartbeat` (every 30 s, 10 s timeout), `worker.terminationGracePeriodSeconds` 120 |
 | `migrate` | Job, `pre-upgrade` hook | `umseitig migrate` |
-| `models` | Deployment, Service, PVC (optional, off by default) | llama.cpp server with the model cache on a volume |
+| `models` | Deployment, Service, PVC (optional, on by default) | llama.cpp server with the model cache on a volume |
 
 On the first install the app migrates the empty database when it starts. On every upgrade the hook job migrates the database before the new pods start.
 
@@ -54,7 +54,7 @@ The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
 
 ## Model server
 
-Off by default (`models.enabled=false`): this release of the app does not use a model server yet. With `models.enabled=true` the chart starts the server and sets `UMSEITIG_MODEL_URL` (`http://<release>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.alias`) on the app, the worker and the migrate job. The model downloads on the first start into `models.persistence`; the pod stays unready until then. On a CPU, expect it to be slow.
+On by default: the chart starts the server (`models.enabled=false` runs without it) and sets `UMSEITIG_MODEL_URL` (`http://<release>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.alias`) on the app, the worker and the migrate job. The app uses it as its default AI reader (`reader_1`), so an upgrade turns reading on at once and queues the whole library for reading once. The model (about 5.6 GB, both files pinned to a commit of the model repository through `models.model.url` and `models.model.mmprojUrl`) downloads on the first start into `models.persistence`; the model pod stays unready until then, the app works meanwhile. Plan for up to 12 GiB of memory (`models.resources`). On a CPU, expect reading to be slow.
 
 | Variant | `models.variant` | Image tag | GPU |
 |---|---|---|---|
@@ -76,4 +76,4 @@ See [`values.yaml`](values.yaml); every value is commented. Environment variable
 
 ## Tests
 
-CI runs `helm lint`, `helm template | kubeconform` and a kind job: it installs PostgreSQL from `ci/postgres.yaml`, installs the chart with the image of the previous commit (the current one if the previous commit has no chart), uploads a generated JPEG with `ci/smoke.sh`, upgrades to the current image and checks that the photo and its file are still there. The model server is off in CI, and the chart job also renders the full values (model server and NetworkPolicy on) through kubeconform.
+CI runs `helm lint`, `helm template | kubeconform` and a kind job: it installs PostgreSQL from `ci/postgres.yaml`, installs the chart with the image of the previous commit (the current one if the previous commit has no chart), uploads a generated JPEG with `ci/smoke.sh`, upgrades to the current image and checks that the photo and its file are still there. The model server is off in the kind job, and the chart job also renders the full values (model server and NetworkPolicy on) through kubeconform.

@@ -36,8 +36,8 @@ spec:
           image: {{ include "umseitig.modelsImage" . | quote }}
           imagePullPolicy: IfNotPresent
           args:
-            - -hf
-            - {{ $m.model.hf | quote }}
+            - --model-url
+            - {{ $m.model.url | quote }}
             - --mmproj-url
             - {{ $m.model.mmprojUrl | quote }}
             - -c

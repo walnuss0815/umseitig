@@ -348,7 +348,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "hf": {
+            "url": {
               "type": "string",
               "minLength": 1
             },

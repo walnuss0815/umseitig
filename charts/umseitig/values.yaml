@@ -136,10 +136,11 @@ export:
   existingClaim: ""
   hostPath: ""
 
-# bundled model server (llama.cpp); off until the app uses it, when enabled it only starts the server
-# and sets UMSEITIG_MODEL_URL and UMSEITIG_MODEL_NAME
+# bundled model server (llama.cpp): starts the server and sets UMSEITIG_MODEL_URL and
+# UMSEITIG_MODEL_NAME, which make it the default reader of the app; the first start downloads about
+# 5.6 GB into the volume. Set enabled to false to run without AI reading.
 models:
-  enabled: false
+  enabled: true
   # cpu, vulkan (Intel and AMD GPUs) or cuda (NVIDIA)
   variant: cpu
   image:
@@ -147,8 +148,9 @@ models:
     # renovate: datasource=github-releases depName=ggml-org/llama.cpp
     release: v1.2.0
   model:
-    hf: unsloth/gemma-4-E4B-it-GGUF:Q4_K_M
-    mmprojUrl: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/mmproj-F16.gguf
+    # both files pinned to one commit of the model repository
+    url: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf
+    mmprojUrl: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/mmproj-F16.gguf
   # model name the app sends in its requests (UMSEITIG_MODEL_NAME)
   alias: gemma-4-e4b
   contextSize: 16384
