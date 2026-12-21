@@ -200,7 +200,11 @@ def enqueue_orientation(db: Session, side: PhotoSide, model: Path, *, again: boo
 
 
 def enqueue_missing_orientations(db: Session, model: Path) -> None:
-    """Queues the rotation check of every shown side without a reading of this model."""
+    """Queues the rotation check of every shown side without a reading of this model.
+
+    A few queries for all sides, not a few per side: the keys of open and failed jobs are loaded
+    once and only the missing jobs are inserted, committed per chunk.
+    """
     if not model.is_file():
         return
     done = exists().where(
@@ -214,8 +218,8 @@ def enqueue_missing_orientations(db: Session, model: Path) -> None:
         FieldOrigin.field == PhotoSide.kind + ".rotation",
         FieldOrigin.origin != "auto",
     )
-    sides = db.scalars(
-        select(PhotoSide)
+    sides = db.execute(
+        select(PhotoSide.id, PhotoSide.edit_version)
         .join(Photo, Photo.id == PhotoSide.photo_id)
         .where(
             Photo.visible.is_(True),
@@ -225,5 +229,27 @@ def enqueue_missing_orientations(db: Session, model: Path) -> None:
             ~confirmed,
         )
     ).all()
-    for side in sides:
-        enqueue_orientation(db, side, model)
+    known = set(
+        db.scalars(
+            select(Job.dedupe_key).where(
+                Job.dedupe_key.startswith("orientation:", autoescape=True),
+                Job.state.in_(("queued", "running", "failed")),
+            )
+        )
+    )
+    missing = [
+        (side_id, version, key)
+        for side_id, version in sides
+        if (key := f"orientation:{side_id}:{version}:{MODEL_REVISION}") not in known
+    ]
+    for start in range(0, len(missing), CHUNK):
+        for side_id, version, key in missing[start : start + CHUNK]:
+            db.add(
+                Job(
+                    type="orientation.detect",
+                    payload={"side_id": str(side_id), "edit_version": version},
+                    priority=Priority.AI,
+                    dedupe_key=key,
+                )
+            )
+        db.commit()

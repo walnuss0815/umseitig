@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 import pytest
 from PIL import Image
-from sqlalchemy import select, update
+from sqlalchemy import delete, event, select, update
 from sqlalchemy.orm import Session
 
 from tests.test_analysis import add_photo, front_of, save
@@ -435,26 +435,66 @@ def test_the_search_queues_the_sides_that_lack_a_reading(
 
 
 def test_the_search_leaves_confirmed_rotations_out_of_its_query(
-    db: Session, side: PhotoSide, settings: Settings, model: Path, monkeypatch: pytest.MonkeyPatch
+    db: Session, side: PhotoSide, model: Path
 ) -> None:
     assert side.photo_id is not None
     back = back_of(db, side)
     set_origin(db, side.photo_id, "front.rotation", "manual", None)
     db.commit()
-    asked: list[UUID] = []
-    monkeypatch.setattr(
-        schedule, "enqueue_orientation", lambda db, side, model: asked.append(side.id)
-    )
 
     schedule.enqueue_missing_orientations(db, model)
-    assert asked == [back.id]  # the front is not even looked at
+    assert [j.payload["side_id"] for j in jobs(db)] == [str(back.id)]  # the front is not looked at
 
+    db.execute(delete(Job))
     set_origin(db, side.photo_id, "front.rotation", "auto", None)
     set_origin(db, side.photo_id, "back.rotation", "merged", None)
     db.commit()
-    asked.clear()
     schedule.enqueue_missing_orientations(db, model)
-    assert asked == [side.id]
+    assert [j.payload["side_id"] for j in jobs(db)] == [str(side.id)]
+
+
+def test_the_search_queues_many_sides_with_a_bounded_number_of_queries(
+    db: Session,
+    side: PhotoSide,
+    model: Path,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for n in range(12):
+        photo = add_photo(
+            db,
+            settings,
+            save(Image.new("RGB", (60, 40), (n, 0, 0)), tmp_path, f"m{n}.png"),
+            back=True,
+        )
+    db.add(
+        Job(
+            type="orientation.detect",
+            payload={},
+            priority=Priority.AI,
+            dedupe_key=f"orientation:{front_of(db, photo).id}:0:{orientation_model.MODEL_REVISION}",
+            state="failed",
+        )
+    )
+    db.commit()
+    monkeypatch.setattr(schedule, "CHUNK", 5)
+    statements: list[str] = []
+
+    def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        schedule.enqueue_missing_orientations(db, model)
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+
+    queued = [j for j in jobs(db) if j.state == "queued"]
+    assert len(queued) == 25  # 13 photos with front and back, but not the one that failed
+    reads = [s for s in statements if not s.lstrip().startswith("INSERT")]
+    assert len(reads) <= 4  # the sides and the open keys, not a few per side
 
 
 def test_the_search_does_not_queue_without_a_model_file(db: Session, side: PhotoSide) -> None:
