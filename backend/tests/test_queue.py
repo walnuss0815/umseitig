@@ -2,6 +2,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -77,12 +78,12 @@ def test_a_lost_enqueue_race_returns_the_winner_and_keeps_the_callers_work(
         winner = add(other, dedupe_key="race")
     mine = add(db, dedupe_key="mine")  # work of the caller's transaction that must survive
     db.add(Job(type="test.echo", payload={}, priority=Priority.IMPORT, dedupe_key="late"))
-    original = db.scalar
+    original: Any = db.scalar
     seen: list[int] = []
 
-    def blind_once(*args: object, **kwargs: object) -> object:
+    def blind_once(*args: Any, **kwargs: Any) -> Any:
         seen.append(1)
-        return None if len(seen) == 1 else original(*args, **kwargs)  # type: ignore[arg-type]
+        return None if len(seen) == 1 else original(*args, **kwargs)
 
     monkeypatch.setattr(db, "scalar", blind_once)
 
