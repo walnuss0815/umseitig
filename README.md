@@ -69,6 +69,8 @@ The container image contains ExifTool, which writes the metadata of exported pho
 
 ## Operations
 
+For Kubernetes there is a Helm chart: see [`charts/umseitig/README.md`](charts/umseitig/README.md).
+
 `umseitig serve` runs the web app and the worker in one container (SQLite or PostgreSQL). To run them separately (for example on Kubernetes) use PostgreSQL and start `umseitig serve --no-worker` and `umseitig worker`; both refuse to start with SQLite (exit code 2). The worker waits until the database is at the head revision, so a migration Job (`umseitig migrate`) can run first; `serve` migrates at startup, and concurrent migrations on PostgreSQL are serialised by an advisory lock. The worker stops cleanly on SIGTERM and SIGINT.
 
 - `GET /health/live`: the process is up. `GET /health/ready`: the database is reachable and at the head revision, and `data/tmp` is writable.
