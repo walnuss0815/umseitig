@@ -60,7 +60,8 @@ def list_suggestions(
     state: State = "open",
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
 ) -> list[SuggestionOut]:
-    """The suggestions of a photo, or of an album and its photos, oldest first."""
+    """The suggestions of a photo, or of an album and its photos: the album's own first, then the
+    photos', oldest first. A cut at `limit` keeps the album's own."""
     return review.list_suggestions(
         db, album_id=album_id, photo_id=photo_id, state=state, limit=limit
     )

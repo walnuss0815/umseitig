@@ -149,7 +149,8 @@ def list_suggestions(
                 and_(Photo.visible.is_(True), Photo.deleted_at.is_(None)),
             ),
         )
-        .order_by(Suggestion.created_at, Suggestion.id)
+        # the album's own come first, so a cut at `limit` never drops them
+        .order_by(Suggestion.album_id.is_(None), Suggestion.created_at, Suggestion.id)
         .limit(limit)
     )
     if photo_id:

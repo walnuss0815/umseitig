@@ -28,6 +28,13 @@ def postgres(engine: Engine) -> Engine:
     return engine
 
 
+def handles_sigterm(pid: int) -> bool:
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("SigCgt:"):
+            return bool(int(line.split()[1], 16) & (1 << (signal.SIGTERM - 1)))
+    return False
+
+
 def wait_for(what: str, condition: Callable[[], bool], timeout: float) -> None:
     deadline = time.monotonic() + timeout
     while not condition():
@@ -117,7 +124,10 @@ def test_worker_process_stops_on_sigterm_while_waiting(
     }
     worker = subprocess.Popen([str(Path(sys.executable).parent / "umseitig"), "worker"], env=env)  # noqa: S603
     try:
-        time.sleep(3)
+        # a slow start (many imports, a busy machine) must not let the signal in before the
+        # worker handles it: SigCgt lists the signals with a handler
+        wait_for("its SIGTERM handler", lambda: handles_sigterm(worker.pid), 60)
+        time.sleep(1)  # now it waits for the schema
         assert worker.poll() is None
         worker.send_signal(signal.SIGTERM)
         assert worker.wait(15) == 0

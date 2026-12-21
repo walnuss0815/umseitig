@@ -129,6 +129,29 @@ def test_list_filters(db: Session, settings: Settings, login_as: Login) -> None:
     assert editor.get("/api/v1/suggestions", params={"state": "bogus"}).status_code == 422
 
 
+def test_a_cut_list_keeps_the_suggestions_of_the_album_itself(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db)
+    photos = [make_photo(db, settings, album=album) for _ in range(3)]
+    for one in photos:
+        add_reading(db, one.back, back_result(names=("Opa",)))
+        run(db, one.photo)
+    side = envelope(db, settings, album)  # read last, so its suggestions are the newest
+    add_reading(db, side, envelope_result())
+    run_album(db, album)
+    mine = {str(x.id) for x in suggestions(db, album)}
+    assert mine
+
+    response = login_as("editor").get(
+        "/api/v1/suggestions", params={"album_id": str(album.id), "limit": len(mine) + 1}
+    )
+
+    listed = response.json()
+    assert mine <= {x["id"] for x in listed}
+    assert len(listed) == len(mine) + 1
+
+
 def test_list_hides_trashed_photos(db: Session, settings: Settings, login_as: Login) -> None:
     s = make_photo(db, settings)
     add_reading(db, s.back, back_result(names=("Opa",)))
