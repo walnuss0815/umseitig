@@ -37,6 +37,7 @@
             postgresql
             actionlint
             shellcheck
+            trivy
             kubernetes-helm
             kubeconform
             kind
