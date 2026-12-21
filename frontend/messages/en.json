@@ -50,6 +50,8 @@
 	"grid_undated": "Undated",
 	"grid_alt_undated": "Undated photo",
 	"grid_has_back": "Has a back",
+	"grid_auto_date": "The date was saved automatically",
+	"grid_auto_badge": "auto",
 	"filter_label": "Filters",
 	"filter_album": "Album",
 	"filter_tag": "Tag",

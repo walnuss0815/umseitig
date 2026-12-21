@@ -50,6 +50,8 @@
 	"grid_undated": "Ohne Datum",
 	"grid_alt_undated": "Foto ohne Datum",
 	"grid_has_back": "Hat eine Rückseite",
+	"grid_auto_date": "Das Datum wurde automatisch gespeichert",
+	"grid_auto_badge": "auto",
 	"filter_label": "Filter",
 	"filter_album": "Album",
 	"filter_tag": "Schlagwort",

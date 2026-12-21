@@ -116,7 +116,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read Status */
+        /**
+         * Read Status
+         * @description The state of the readers. Server error texts and retry times are for admins only.
+         */
         get: operations["read_status_api_v1_ai_status_get"];
         put?: never;
         post?: never;
@@ -2050,6 +2053,8 @@ export interface components {
         };
         /** PhotoItem */
         PhotoItem: {
+            /** Auto Date */
+            auto_date: boolean;
             /** Date Approximate */
             date_approximate: boolean;
             /** Date Precision */

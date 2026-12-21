@@ -93,6 +93,16 @@
 					<span class="sr-only">{date ?? m.grid_alt_undated()}</span>
 				</span>
 			{/if}
+			{#if photo.auto_date}
+				<span
+					class="absolute bottom-1 left-1 rounded bg-background/80 px-1 text-xs"
+					title={m.grid_auto_date()}
+					data-testid="auto-date-badge"
+				>
+					<span aria-hidden="true">{m.grid_auto_badge()}</span>
+					<span class="sr-only">{m.grid_auto_date()}</span>
+				</span>
+			{/if}
 			{#if photo.has_back}
 				<span
 					class="absolute right-1 bottom-1 rounded bg-background/80 p-1"
