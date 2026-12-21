@@ -335,7 +335,9 @@ def _change(
         back = next((s for s in sides if s.kind == "back" and photo is not None), None)
         if back is None:
             return False
-        held = hold_rotations(db, [back])
+        held = hold_rotations(
+            db, [back]
+        )  # dropped: a waiting back has no photo, see seat_rotations
         back.photo_id = None
         seat_rotations(db, held, [back])
         return True

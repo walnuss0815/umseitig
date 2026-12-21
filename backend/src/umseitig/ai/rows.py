@@ -97,7 +97,14 @@ def hold_rotations(db: Session, sides: Iterable[PhotoSide], *, suggestions: bool
 
 def seat_rotations(db: Session, held: Held, sides: Iterable[PhotoSide]) -> None:
     """Puts what `hold_rotations` took where the sides are now; a side that left its photo drops
-    the origin, and one that arrives where an origin was left over replaces it."""
+    the origin, and one that arrives where an origin was left over replaces it.
+
+    By design: an origin belongs to a photo and a field (`FieldOrigin`), and a waiting back has no
+    photo, so a back that is detached and attached again starts without the marker that a person
+    decided its rotation. The rotation itself stays on the side. What is lost is the warning on a
+    later rotation suggestion; nothing is applied without a person accepting it. Keeping the marker
+    would need a column on the side, which is not worth it for this rare path.
+    """
     for side in sides:
         if side.photo_id is None or side.kind not in ("front", "back"):
             continue
