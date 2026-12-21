@@ -2,7 +2,7 @@ import json
 from datetime import date
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -25,6 +25,7 @@ from tests.suggesthelpers import (
     suggestions,
 )
 from umseitig.ai import client, read, suggest
+from umseitig.ai import origin as origin_module
 from umseitig.ai.origin import clear_origin, record_person_write, set_origin
 from umseitig.config import Settings
 from umseitig.db import lock_rows
@@ -730,6 +731,30 @@ def test_a_date_two_readers_agree_on_is_saved_as_auto(db: Session, settings: Set
     assert suggestions(db, s.photo, "date") == []
     # the other fields still wait for a person
     assert suggestions(db, s.photo, "back_text")
+
+
+def test_auto_save_writes_the_date_as_auto_without_a_manual_step(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auto_on(db)
+    s = make_photo(db, settings)
+    two_readers(db, s)
+    written: list[tuple[str, str]] = []
+    retired: list[str] = []
+    original = origin_module.set_origin
+
+    def spy(db: Session, photo_id: UUID, field: str, origin: str, *args: Any) -> None:
+        written.append((field, origin))
+        original(db, photo_id, field, origin, *args)
+
+    monkeypatch.setattr(origin_module, "set_origin", spy)
+    monkeypatch.setattr(origin_module, "retire_open", lambda *args: retired.append("date"))
+
+    run(db, s.photo)
+
+    assert written == [("date", "auto")]
+    assert retired == []  # no transient manual state that would ignore the suggestion
+    assert suggestions(db, s.photo, "date", state="auto_saved")
 
 
 def test_auto_save_is_off_by_default(db: Session, settings: Settings) -> None:

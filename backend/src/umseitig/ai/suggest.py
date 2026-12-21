@@ -409,7 +409,7 @@ def suggest_photo(db: Session, photo_id: UUID, *, places_db: Path, today: date) 
 
 
 def _save(db: Session, photo: Photo, suggestion: Suggestion) -> None:
-    write_field(db, photo, "date", field_of("date", suggestion.value), None, None)
+    write_field(db, photo, "date", field_of("date", suggestion.value), None, None, origin="auto")
     set_origin(db, photo.id, "date", "auto", None, suggestion.id)
     suggestion.state = "auto_saved"
     suggestion.decided_at = now()
