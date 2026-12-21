@@ -21,7 +21,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yaml$/"],
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yaml$/"],
       "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+[A-Z_]+_VERSION: (?<currentValue>\\S+)"]
     },
     {
