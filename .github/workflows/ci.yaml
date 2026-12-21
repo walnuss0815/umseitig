@@ -25,6 +25,8 @@ env:
   # sha256 of kubeconform-linux-amd64.tar.gz for KUBECONFORM_VERSION, from its CHECKSUMS file.
   # Renovate bumps the version only: update this line by hand in the same PR (the install step fails on a mismatch).
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  # renovate: datasource=github-releases depName=aquasecurity/trivy
+  TRIVY_VERSION: v0.77.0
 
 jobs:
   guard:
@@ -341,8 +343,89 @@ jobs:
           kubectl logs --all-containers --prefix --tail=100 -l app.kubernetes.io/name=umseitig || true
           kubectl logs --previous --all-containers --prefix --tail=100 -l app.kubernetes.io/name=umseitig || true
 
+  trivy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      UPLOAD: ${{ github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: fs
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          format: sarif
+          output: ${{ runner.temp }}/trivy-fs.sarif
+          trivy-config: trivy.yaml
+          version: ${{ env.TRIVY_VERSION }}
+          cache-dir: ${{ runner.temp }}/trivy-cache
+      - if: ${{ !cancelled() && env.UPLOAD == 'true' && steps.fs.outcome != 'skipped' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-fs.sarif
+          category: trivy-fs
+      - id: config
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          skip-dirs: backend/tests
+          # CI-only PostgreSQL fixture, not shipped
+          skip-files: charts/umseitig/ci/postgres.yaml
+          format: sarif
+          output: ${{ runner.temp }}/trivy-config.sarif
+          trivy-config: trivy.yaml
+          cache-dir: ${{ runner.temp }}/trivy-cache
+          skip-setup-trivy: true
+      - if: ${{ !cancelled() && env.UPLOAD == 'true' && steps.config.outcome != 'skipped' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-config.sarif
+          category: trivy-config
+      - if: ${{ !cancelled() }}
+        run: bash scripts/test-trivy-gate.sh
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+      - if: ${{ !cancelled() }}
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: ${{ !cancelled() }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: umseitig-ci:scan
+          provenance: false
+          cache-from: |
+            type=gha
+            type=gha,scope=kind-head
+      - id: image
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: umseitig-ci:scan
+          scanners: vuln,secret
+          timeout: 10m
+          format: sarif
+          output: ${{ runner.temp }}/trivy-image.sarif
+          trivy-config: trivy.yaml
+          cache-dir: ${{ runner.temp }}/trivy-cache
+          skip-setup-trivy: true
+      - if: ${{ !cancelled() && env.UPLOAD == 'true' && steps.image.outcome != 'skipped' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-image.sarif
+          category: trivy-image
+
   image:
-    needs: [guard, backend, immich, frontend, e2e, licenses, flake, chart, kind]
+    needs: [guard, backend, immich, frontend, e2e, licenses, flake, chart, kind, trivy]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
