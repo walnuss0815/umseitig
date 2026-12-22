@@ -3,12 +3,12 @@ import { afterEach, expect, test, vi } from 'vitest';
 afterEach(() => vi.unstubAllGlobals());
 
 // Node rejects relative URLs that browsers resolve against the page origin.
-function stubFetch(status: number, body: unknown, pathname = '/import/check') {
+function stubFetch(status: number, body: unknown, pathname = '/import/check', search = '') {
 	vi.resetModules(); // the client keeps the fetch it was created with
 	const fetchMock = vi.fn(() => Promise.resolve(Response.json(body, { status })));
 	vi.stubGlobal('fetch', fetchMock);
 	const assign = vi.fn();
-	vi.stubGlobal('location', { pathname, assign });
+	vi.stubGlobal('location', { pathname, search, assign });
 	const NodeRequest = Request;
 	vi.stubGlobal(
 		'Request',
@@ -41,6 +41,15 @@ test('a lost login sends the user to the login page and back', async () => {
 	await api.GET('/albums');
 
 	expect(assign).toHaveBeenCalledWith('/login?next=%2Fimport%2Fsessions%2Fabc');
+});
+
+test('a lost login keeps the query string', async () => {
+	const { assign } = stubFetch(401, { detail: 'not_authenticated' }, '/review', '?album=X');
+
+	const { api } = await import('./client');
+	await api.GET('/albums');
+
+	expect(assign).toHaveBeenCalledWith('/login?next=%2Freview%3Falbum%3DX');
 });
 
 test('a wrong password or the session check is not a lost login', async () => {

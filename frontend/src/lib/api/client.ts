@@ -20,7 +20,7 @@ const expected401 = ({ method, url }: Request) => {
 api.use({
 	onResponse({ request, response }) {
 		if (response.status === 401 && !expected401(request)) {
-			location.assign(`/login?next=${encodeURIComponent(location.pathname)}`);
+			location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
 		}
 	}
 });

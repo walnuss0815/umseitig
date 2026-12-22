@@ -22,7 +22,7 @@ export const load: LayoutLoad = async ({ url }) => {
 		const next =
 			path === resolve('/') || path === resolve('/setup')
 				? ''
-				: `?next=${encodeURIComponent(path)}`;
+				: `?next=${encodeURIComponent(path + url.search)}`;
 		redirect(307, `${resolve('/login')}${next}`);
 	}
 	if (user && (path === resolve('/login') || path === resolve('/setup')))
