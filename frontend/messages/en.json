@@ -911,5 +911,7 @@
 	"export_preview_files": "File names",
 	"export_preview_number_note": "If a name is already taken, a number is added.",
 	"export_preview_no_targets": "No export target is enabled.",
-	"export_preview_failed": "The preview could not be loaded."
+	"export_preview_failed": "The preview could not be loaded.",
+	"targets_parallel": "Parallel exports",
+	"targets_parallel_hint": "How many photos are sent at once, 1 to {max}. A lower number needs less memory."
 }

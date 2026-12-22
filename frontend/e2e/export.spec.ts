@@ -143,6 +143,48 @@ test('an admin adds a folder target; the pattern shows an example and rejects mi
 	await page.close();
 });
 
+test('parallel exports is kept when a target is edited and can be changed', async () => {
+	const page = await open(admin, '/admin/targets');
+	const settingsOf = async (name: string) =>
+		(
+			(await (await admin.request.get('/api/v1/targets')).json()) as {
+				name: string;
+				settings: { parallel_exports?: number };
+			}[]
+		).find((target) => target.name === name)?.settings.parallel_exports;
+	const edit = async (name: string) => {
+		await page.getByRole('button', { name: `${m.targets_edit}: ${name}` }).click();
+		return page.getByRole('dialog', { name: m.targets_edit_title });
+	};
+	expect(await settingsOf('Folder A')).toBe(4);
+
+	// only the name changes: the value stays
+	let dialog = await edit('Folder A');
+	const parallel = dialog.getByLabel(m.targets_parallel, { exact: true });
+	await expect(parallel).toHaveValue('4');
+	await dialog.getByLabel(m.targets_name, { exact: true }).fill('Folder A2');
+	await dialog.getByRole('button', { name: m.save, exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await settingsOf('Folder A2')).toBe(4);
+
+	// 1 to 8 only; 2 is saved and shown again
+	dialog = await edit('Folder A2');
+	await parallel.fill('9');
+	expect(await parallel.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false);
+	await parallel.fill('2');
+	await dialog.getByLabel(m.targets_name, { exact: true }).fill('Folder A');
+	await dialog.getByRole('button', { name: m.save, exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await settingsOf('Folder A')).toBe(2);
+	dialog = await edit('Folder A');
+	await expect(parallel).toHaveValue('2');
+	await parallel.fill('4');
+	await dialog.getByRole('button', { name: m.save, exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await settingsOf('Folder A')).toBe(4);
+	await page.close();
+});
+
 test('an Immich target takes the key write-only and tests the connection', async () => {
 	const page = await open(admin, '/admin/targets');
 	await page.getByRole('button', { name: m.targets_create, exact: true }).click();

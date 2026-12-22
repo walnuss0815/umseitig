@@ -9,6 +9,9 @@ const PLACEHOLDERS = ['date', 'number', 'album'];
 // eslint-disable-next-line no-control-regex -- the control characters are what is looked for
 const ODD = /[/\\\x00-\x1f\x7f-\x9f:*?"<>|]/;
 export const MAX_PATTERN = 100;
+// photos a target sends at once, as the backend allows (1 to 8)
+export const DEFAULT_PARALLEL = 4;
+export const MAX_PARALLEL = 8;
 
 export type PatternProblem = 'placeholders' | 'number' | 'extension' | 'characters' | 'length';
 

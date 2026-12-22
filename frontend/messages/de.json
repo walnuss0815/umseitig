@@ -911,5 +911,7 @@
 	"export_preview_files": "Dateinamen",
 	"export_preview_number_note": "Ist ein Name schon vergeben, wird eine Nummer angehängt.",
 	"export_preview_no_targets": "Kein Exportziel ist aktiv.",
-	"export_preview_failed": "Die Vorschau konnte nicht geladen werden."
+	"export_preview_failed": "Die Vorschau konnte nicht geladen werden.",
+	"targets_parallel": "Parallele Exporte",
+	"targets_parallel_hint": "Wie viele Fotos gleichzeitig gesendet werden, 1 bis {max}. Weniger braucht weniger Speicher."
 }
