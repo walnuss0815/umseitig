@@ -92,7 +92,12 @@ test('a 413 without a code is the proxy refusing the body, and says so', () => {
 	expect(m.error_body_too_large()).not.toBe(m.error_unknown());
 });
 
-test('a 413 from the app keeps its own code', () => {
+test('a 413 from the app says the whole upload is too large', () => {
 	const refused = new Response(null, { status: 413 });
-	expect(errorText({ detail: 'too_large' }, refused)).toBe(m.error_too_large());
+	expect(errorText({ detail: 'too_large' }, refused)).toBe(m.error_upload_too_large());
+	expect(m.error_upload_too_large()).not.toBe(m.error_too_large());
+});
+
+test('a too large file in a 422 stays the file text', () => {
+	expect(errorText({ detail: 'too_large' }, unprocessable)).toBe(m.error_too_large());
 });

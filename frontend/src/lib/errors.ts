@@ -16,13 +16,11 @@ export function errorText(error: unknown, response: Response): string {
 	}
 	// a 422 is a field validation list or a code (a rejected date); a code nobody translated is
 	// still a validation problem
-	// a 413 without a code comes from a proxy in front of the app, which answers with its own page
-	const code =
-		response.status === 413 && typeof detail !== 'string'
-			? 'body_too_large'
-			: response.status === 422 && Array.isArray(detail)
-				? 'validation'
-				: detail;
+	// a 413 without a code comes from a proxy in front of the app, which answers with its own page;
+	// the app's own 413 is the limit of all files of one upload together
+	let code = response.status === 422 && Array.isArray(detail) ? 'validation' : detail;
+	if (response.status === 413)
+		code = typeof detail === 'string' ? 'upload_too_large' : 'body_too_large';
 	const messages = m as unknown as Record<string, Message | undefined>;
 	const message =
 		(typeof code === 'string' && messages[`error_${code}`]) ||

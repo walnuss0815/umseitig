@@ -391,6 +391,7 @@
 	"error_no_back": "This photo has no back.",
 	"error_too_large": "The file is too large.",
 	"error_body_too_large": "The upload is larger than the web server in front of Umseitig accepts. Raise the request size limit of that proxy (see the operations guide).",
+	"error_upload_too_large": "The upload is too large: all files of one upload together are over the upload limit set for the server. Upload fewer files at a time, and keep each front with its back.",
 	"check_title": "Import check",
 	"check_intro": "Fix photos that were paired wrongly. Photos become visible when nothing is left to check.",
 	"check_empty": "Nothing to check.",
