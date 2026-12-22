@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session
 from umseitig.ai import prompts
 from umseitig.ai.orientation_model import MODEL_REVISION
 from umseitig.ai.origin import is_confirmed, origin_field
+from umseitig.config import get_settings
+from umseitig.db import make_engine
 from umseitig.jobs.queue import READER_KEY, Priority, enqueue
+from umseitig.jobs.registry import register
 from umseitig.models import AiReader, Album, FieldOrigin, Job, Photo, PhotoSide, Reading
 
 CHUNK = 500
@@ -54,20 +57,19 @@ def done() -> ColumnElement[bool]:
     return or_(Reading.error.is_(None), Reading.error == "schema_mismatch")
 
 
-def enqueue_readings(db: Session, side_ids: Iterable[UUID], *, again: bool = False) -> int:
-    """Queues a reading per side and enabled reader, once per edit version and prompt version.
+def enqueue_readings(
+    db: Session, side_ids: Iterable[UUID], *, again: bool = False, only: str | None = None
+) -> int:
+    """Queues a reading per side and enabled reader (just `only`, if given), once per edit version
+    and prompt version.
 
     A side that has a reading already, or whose job failed for good, is left alone unless `again`.
     Returns how many jobs are queued; a job that was queued before counts only for `again`.
     """
-    slots = {
-        slot: model
-        for slot, model in db.execute(
-            select(AiReader.slot, AiReader.model)
-            .where(AiReader.enabled.is_(True))
-            .order_by(AiReader.slot)
-        )
-    }
+    readers = select(AiReader.slot, AiReader.model).where(AiReader.enabled.is_(True))
+    if only is not None:
+        readers = readers.where(AiReader.slot == only)
+    slots = {slot: model for slot, model in db.execute(readers.order_by(AiReader.slot))}
     ids = list(side_ids)
     if not slots or not ids:
         return 0
@@ -158,10 +160,37 @@ def enqueue_photo_readings(db: Session, photo_ids: Collection[UUID]) -> int:
     return enqueue_readings(db, ids)
 
 
-def enqueue_all(db: Session) -> int:
-    """After a reader starts reading or changes its model: queues the readings of the library."""
-    ids = db.scalars(select(PhotoSide.id).where(PhotoSide.kind.in_(("front", "back", "envelope"))))
-    return enqueue_readings(db, ids)
+def schedule_all(db: Session, slot: str, model: str) -> None:
+    """After a reader starts reading or changes its model: queues the job that queues the readings
+    of the library, so the request does no work per side. A new model is a new job."""
+    enqueue(
+        db,
+        "readings.enqueue_all",
+        {"slot": slot},
+        priority=Priority.MAINTENANCE,
+        dedupe_key=f"readings.enqueue_all:{slot}:{model}",
+    )
+
+
+@register("readings.enqueue_all")
+def enqueue_all_job(payload: dict[str, Any]) -> None:
+    """Queues the readings of every side for one reader, a page of sides per transaction, so no
+    write lock is held for long. Running it again queues nothing that is queued already."""
+    engine = make_engine(get_settings().database_url)
+    last: UUID | None = None
+    try:
+        while True:
+            with Session(engine) as db, db.begin():
+                page = select(PhotoSide.id).where(PhotoSide.kind.in_(("front", "back", "envelope")))
+                if last is not None:
+                    page = page.where(PhotoSide.id > last)
+                ids = list(db.scalars(page.order_by(PhotoSide.id).limit(CHUNK)))
+                enqueue_readings(db, ids, only=payload["slot"])
+            if len(ids) < CHUNK:
+                return
+            last = ids[-1]
+    finally:
+        engine.dispose()
 
 
 # --- rotation checks (the local classifier, no reader) ----------------------------------------

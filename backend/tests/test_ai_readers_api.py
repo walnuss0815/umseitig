@@ -278,6 +278,11 @@ def jobs(db: Session) -> int:
     return db.query(Job).filter(Job.type.like("ai.read_%")).count()
 
 
+def library_jobs(db: Session) -> int:
+    db.expire_all()
+    return db.query(Job).filter(Job.type == "readings.enqueue_all").count()
+
+
 def test_enabling_a_reader_queues_the_library(
     admin: TestClient, db: Session, fake: FakeModel, settings: Settings
 ) -> None:
@@ -289,9 +294,10 @@ def test_enabling_a_reader_queues_the_library(
     admin.put(f"{BASE}/reader_1", json={"external_confirmed": False})
     assert jobs(db) == 0
     assert admin.put(f"{BASE}/reader_1", json={"enabled": True}).status_code == 200
-    assert jobs(db) == 2
+    assert jobs(db) == 0  # the request queues one job; the job queues the readings
+    assert library_jobs(db) == 1
     assert admin.put(f"{BASE}/reader_1", json={"enabled": True}).status_code == 200
-    assert jobs(db) == 2
+    assert library_jobs(db) == 1
 
 
 def test_a_name_is_resolved_and_external_when_any_address_is_global(

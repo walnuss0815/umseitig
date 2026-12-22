@@ -3,7 +3,7 @@ import io
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 from PIL import Image
 from pydantic import SecretStr
-from sqlalchemy import event, select, update
+from sqlalchemy import Engine, event, select, update
 from sqlalchemy.orm import Session
 
 from tests.modelhelpers import BACK_ANSWER, MODEL, FakeModel, add_photo, add_reader, add_side
@@ -590,23 +590,75 @@ def test_the_model_is_part_of_the_job_and_the_reading(
     assert [r.model for r in readings(db)] == [MODEL, "other"]
 
 
-def test_enqueue_all_reaches_every_readable_side(db: Session, settings: Settings) -> None:
+@pytest.fixture
+def library_job(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Callable[[], None]:
+    monkeypatch.setattr(schedule, "get_settings", lambda: settings)
+    return lambda: registry.get("readings.enqueue_all")({"slot": "reader_1"})
+
+
+def library_jobs(db: Session) -> list[Job]:
+    db.expire_all()
+    return list(db.scalars(select(Job).where(Job.type == "readings.enqueue_all")))
+
+
+def test_the_library_job_reaches_every_readable_side(
+    db: Session, settings: Settings, library_job: Callable[[], None]
+) -> None:
     add_photo(db, settings)
     add_photo(db, settings, visible=False)
     add_reader(db)
-    assert schedule.enqueue_all(db) == 2
-    assert schedule.enqueue_all(db) == 0
+    library_job()
+    assert sorted(j.type for j in ai_jobs(db)) == ["ai.read_back", "ai.read_front"]
+    library_job()  # a second run changes nothing
+    assert len(ai_jobs(db)) == 2
 
 
-def test_enqueue_all_inserts_the_jobs_in_bulk(db: Session, settings: Settings) -> None:
-    for _ in range(3):
-        add_photo(db, settings)
+def test_the_library_job_commits_per_chunk(
+    db: Session,
+    settings: Settings,
+    library_job: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(schedule, "CHUNK", 2)
+    add_photo(db, settings)
+    add_photo(db, settings)
+    photo = Photo(visible=True)
+    db.add(photo)
+    db.flush()
+    add_side(db, settings, "back", photo)
+    db.commit()
     add_reader(db)
-    with statements(db) as seen:
-        assert schedule.enqueue_all(db) == 6
-        assert schedule.enqueue_all(db) == 0
-    assert len([s for s in seen if s.startswith("INSERT INTO job")]) == 1
-    assert not [s for s in seen if s.startswith("SAVEPOINT")]
+    inserted = 0
+    at_commit: list[int] = []
+
+    def insert(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        nonlocal inserted
+        inserted += statement.startswith("INSERT INTO job")
+
+    def commit(conn: Any) -> None:
+        at_commit.append(inserted)
+
+    event.listen(Engine, "before_cursor_execute", insert)
+    event.listen(Engine, "commit", commit)
+    try:
+        library_job()
+    finally:
+        event.remove(Engine, "before_cursor_execute", insert)
+        event.remove(Engine, "commit", commit)
+    assert at_commit == [1, 2, 3]  # each chunk is stored before the next one is read
+    assert len(ai_jobs(db)) == 5
+
+
+def test_the_library_job_skips_open_and_failed_keys(
+    db: Session, settings: Settings, library_job: Callable[[], None]
+) -> None:
+    (_, _, back_1), (_, _, back_2) = add_photo(db, settings), add_photo(db, settings)
+    add_reader(db)
+    schedule.enqueue_readings(db, [back_1.id, back_2.id])
+    db.execute(update(Job).where(Job.dedupe_key.like(f"%{back_2.id}%")).values(state="failed"))
+    db.commit()
+    library_job()
+    assert sorted(j.state for j in ai_jobs(db)) == ["failed", "queued", "queued", "queued"]
 
 
 def test_enqueue_readings_inserts_one_statement_per_chunk(
@@ -637,13 +689,14 @@ def test_config_reader_queues_the_library(db: Session, settings: Settings) -> No
     config = settings.model_copy(update={"model_url": "http://models:8080/v1", "model_name": "a"})
     readers_config.sync_config_reader(db, config)
     db.commit()
-    assert len(ai_jobs(db)) == 2
+    assert ai_jobs(db) == []  # the library is queued by a job of its own
+    assert len(library_jobs(db)) == 1
     readers_config.sync_config_reader(db, config)  # nothing changed
     db.commit()
-    assert len(ai_jobs(db)) == 2
+    assert len(library_jobs(db)) == 1
     readers_config.sync_config_reader(db, config.model_copy(update={"model_name": "b"}))
     db.commit()
-    assert len(ai_jobs(db)) == 4
+    assert len(library_jobs(db)) == 2
 
 
 @pytest.mark.parametrize(("error", "counts"), [("schema_mismatch", True), (None, True)])

@@ -149,7 +149,7 @@ def save_reader(slot: Slot, body: ReaderIn, _: Admin, db: DbSession, request: Re
     stored.from_config = False
     db.flush()
     if reads_again:
-        schedule.enqueue_all(db)
+        schedule.schedule_all(db, slot, model)
     return _out(slot, stored, settings, ask=False).model_copy(
         update={"models": ids, "cloud_models": readers_config.cloud_models(offered)}
     )

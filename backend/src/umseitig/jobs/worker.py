@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.ai import orientation as _orientation  # noqa: F401  (registers orientation.detect)
 from umseitig.ai import read as _read  # noqa: F401  (registers ai.read_*)
+from umseitig.ai import schedule as _schedule  # noqa: F401  (registers readings.enqueue_all)
 from umseitig.ai import suggest as _suggest  # noqa: F401  (registers suggest.photo and .album)
 from umseitig.ai import synonyms as _synonyms  # noqa: F401  (registers ai.place_synonyms)
 from umseitig.ai.readers import all_waiting, waiting_slots

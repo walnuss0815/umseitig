@@ -136,17 +136,17 @@ def sync_config_reader(db: Session, settings: Settings) -> None:
     backoff has a row. A reader saved in the app is left alone."""
     stored = db.scalar(select(AiReader).where(AiReader.slot == CONFIG_SLOT))
     wanted = config_reader(settings)
-    read_again = False
+    read_again = None  # the model to read with, when the library is to be read again
     if stored is None:
         if wanted is not None:
             db.add(wanted)
-            read_again = True
+            read_again = wanted.model
     elif stored.from_config:
         if wanted is None:
             db.delete(stored)
         else:
-            read_again = stored.model != wanted.model
+            read_again = wanted.model if stored.model != wanted.model else None
             stored.url, stored.model = wanted.url, wanted.model
     if read_again:
         db.flush()
-        schedule.enqueue_all(db)
+        schedule.schedule_all(db, CONFIG_SLOT, read_again)
