@@ -493,3 +493,17 @@ def test_apply_checks_the_place_and_the_role(
     assert editor.post(f"{URL}/{uuid.uuid4()}/apply", json={"old": OLD}).status_code == 404
     assert editor.post(url, json={"old": OLD | {"latitude": 91}}).status_code == 422
     assert login_as("viewer").post(url, json={"old": OLD}).status_code == 403
+
+
+def test_a_move_alone_keeps_the_typed_name(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    shouted = photo_at(db, "BRESLAU")
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY | {"name": "Breslau", "aliases": []}).json()
+    url = f"{URL}/{place['id']}"
+    editor.patch(url, json={"version": 1, "latitude": 51.2, "longitude": 17.1})
+    r = editor.post(f"{url}/apply", json={"old": OLD | {"name": "Breslau"}})
+    assert (r.status_code, r.json()["changed"]) == (200, 1)
+    db.expire_all()
+    assert spot(shouted) == ("BRESLAU", 51.2, 17.1)

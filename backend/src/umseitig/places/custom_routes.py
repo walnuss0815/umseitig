@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession, lock_rows
 from umseitig.imports.schemas import AlbumRef
-from umseitig.library.photos import bulk_edit, refuse
+from umseitig.library.photos import bulk_edit, lock_photos, refuse
 from umseitig.library.schemas import BulkIn, BulkItem, BulkSet, PlaceIn
 from umseitig.models import Album, CustomPlace, Photo, User
 from umseitig.places.custom import lock_names, taken
@@ -123,8 +123,14 @@ def _get(db: Session, place_id: uuid.UUID) -> CustomPlace:
     return place
 
 
+def _renamed(old: OldPlace, new: OldPlace) -> bool:
+    return place_key(old.name) != place_key(new.name)
+
+
 def _affected(db: Session, old: OldPlace, new: OldPlace) -> list[Photo]:
     """The photos at the old coordinates that the new coordinates or a rename would change."""
+    # shortcut: every photo at the old coordinates is loaded, slow beyond a few thousand; filter
+    # and count in SQL then
     photos = db.scalars(
         select(Photo)
         .where(
@@ -136,7 +142,7 @@ def _affected(db: Session, old: OldPlace, new: OldPlace) -> list[Photo]:
         .order_by(Photo.id)
     )
     moved = (old.latitude, old.longitude) != (new.latitude, new.longitude)
-    renamed = place_key(old.name) != place_key(new.name)
+    renamed = _renamed(old, new)
     return [p for p in photos if moved or (renamed and _named(p, old))]
 
 
@@ -213,11 +219,16 @@ def apply_custom_place(place_id: uuid.UUID, body: ApplyIn, user: Editor, db: DbS
     new = _spot(_get(db, place_id))
     old = body.old
     batch = uuid.uuid4()
+    # all rows of the round are locked in id order first, so two applies cannot lock groups
+    # crosswise; the photos are read again, as a person may have edited one meanwhile
+    locked = lock_photos(db, [p.id for p in _affected(db, old, new)[:APPLY_LIMIT]])
+    renamed = _renamed(old, new)
     groups: dict[str | None, list[BulkItem]] = {}
-    for photo in _affected(db, old, new)[:APPLY_LIMIT]:
-        name = new.name if _named(photo, old) else photo.place_name
+    for photo in (p for p in _affected(db, old, new) if p.id in locked):
+        name = new.name if renamed and _named(photo, old) else photo.place_name
         groups.setdefault(name, []).append(BulkItem(photo_id=photo.id, version=photo.version))
     for name, items in groups.items():
+        # PlaceIn strips a blank or padded name; the change is logged and can be undone
         place = PlaceIn(name=name, latitude=new.latitude, longitude=new.longitude)
         bulk_edit(db, user, BulkIn(items=items, set=BulkSet(place=place)), batch=batch)
     return ApplyOut(
