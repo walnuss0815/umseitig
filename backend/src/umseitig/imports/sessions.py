@@ -60,7 +60,9 @@ from umseitig.storage.previews import preview_relpaths
 
 PENDING = ("seen", "ready")
 RECHECK = timedelta(seconds=5)
-ABANDONED_UPLOAD = timedelta(hours=1)
+# An upload row is `ready` only while its request imports it, which takes minutes. Older than this
+# and the server died under it. A request that runs longer than this would be failed under its feet.
+ABANDONED_AFTER = timedelta(hours=1)
 
 
 class Rows(NamedTuple):
@@ -479,9 +481,13 @@ def enqueue_session_pairing(db: Session, session_id: UUID) -> None:
 
 
 def fail_abandoned_uploads(db: Session, now: datetime) -> None:
-    """Fails upload rows a restart cut off: nothing else reads them, the session would hang."""
+    """Fails the upload rows (files of an upload and added backs) left `ready` by a server restart.
+
+    Only the request that created a row imports it, so nothing else would ever finish it. A
+    pairing job per session then settles the session, an open one as well as a closed one.
+    """
     stale = (SourceFile.channel == "upload") & (SourceFile.state == "ready")
-    stale &= SourceFile.last_change_at < now - ABANDONED_UPLOAD
+    stale &= SourceFile.last_change_at < now - ABANDONED_AFTER
     sessions = db.scalars(
         update(SourceFile)
         .where(stale)

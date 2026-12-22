@@ -3,7 +3,8 @@ import errno
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,13 +12,14 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, select
+from sqlalchemy import Engine, event, select
 from sqlalchemy.orm import Session
 
 from tests.photos.generate import generate_files
 from umseitig.config import Settings
 from umseitig.imports import importer, sessions, upload_routes
 from umseitig.imports.sessions import fail_abandoned_uploads
+from umseitig.jobs import worker
 from umseitig.jobs.worker import run_worker
 from umseitig.models import Album, ImportLoad, ImportSession, Photo, PhotoSide, SourceFile, User
 from umseitig.storage import originals
@@ -128,37 +130,54 @@ def test_upload_writes_nothing_while_it_streams_the_files(
     assert steps.index("insert") > max(i for i, step in enumerate(steps) if step == "stream")
 
 
-def test_worker_start_settles_an_upload_cut_off_by_a_restart(
-    editor_client: TestClient,
-    db: Session,
-    settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
-    test_photos: dict[str, list[Path]],
-) -> None:
-    class Killed(Exception):  # stands in for the process dying inside the import loop
-        pass
+class Killed(Exception):  # stands in for the server dying inside the request
+    pass
 
+
+def die_on_import(monkeypatch: pytest.MonkeyPatch, which: int) -> list[UUID]:
+    """Lets the import of the `which`-th file of a request raise; returns the imported row ids."""
     real_import = upload_routes._import
     calls: list[UUID] = []
 
     def import_then_die(request: Any, row_id: UUID, path: Path) -> None:
         calls.append(row_id)
-        if len(calls) == 2:
+        if len(calls) == which:
             raise Killed
         real_import(request, row_id, path)
 
     monkeypatch.setattr(upload_routes, "_import", import_then_die)
-    items = [(f"s{n}.jpg", test_photos["front"][n].read_bytes()) for n in range(2)]
-    with pytest.raises(Killed):
-        upload(editor_client, items, pairing_mode="fronts_only")
-    monkeypatch.undo()
+    return calls
+
+
+def cut_off_upload(
+    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch, photos: dict[str, list[Path]]
+) -> tuple[ImportSession, SourceFile]:
+    """A two-file upload whose second file is never imported; the row is old enough to be swept."""
+    with monkeypatch.context() as patch:
+        calls = die_on_import(patch, 2)
+        items = [(f"s{n}.jpg", photos["front"][n].read_bytes()) for n in range(2)]
+        with pytest.raises(Killed):
+            upload(client, items, pairing_mode="fronts_only")
     session = db.scalars(select(ImportSession)).one()
     assert session.state == "stopping"
-    cut_off = db.get_one(SourceFile, calls[1])
-    assert cut_off.state == "ready"
-    cut_off.last_change_at -= timedelta(hours=2)
+    row = db.get_one(SourceFile, calls[1])
+    assert row.state == "ready"
+    row.last_change_at -= timedelta(hours=2)
     db.commit()
+    return session, row
 
+
+def wait_until_settled(db: Session, session: ImportSession) -> None:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        db.expire_all()
+        if db.get_one(ImportSession, session.id).state != "stopping":
+            break
+        time.sleep(0.05)
+
+
+@contextmanager
+def worker_running(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(sessions, "get_settings", lambda: settings)  # the pairing job reads it
     stop = threading.Event()
     thread = threading.Thread(
@@ -166,19 +185,94 @@ def test_worker_start_settles_an_upload_cut_off_by_a_restart(
     )
     thread.start()
     try:
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            db.expire_all()
-            if db.get_one(ImportSession, session.id).state != "stopping":
-                break
-            time.sleep(0.05)
+        yield
     finally:
         stop.set()
         thread.join(10)
+
+
+def test_worker_start_settles_an_upload_cut_off_by_a_restart(
+    editor_client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    session, row = cut_off_upload(editor_client, db, monkeypatch, test_photos)
+    with worker_running(settings, monkeypatch):
+        wait_until_settled(db, session)
     db.expire_all()
     # like any failed file, it sends the session to the check, where a person can finish it
     assert db.get_one(ImportSession, session.id).state == "checking"
-    assert (cut_off.state, cut_off.error_code) == ("failed", "internal_error")
+    assert (row.state, row.error_code) == ("failed", "internal_error")
+
+
+def test_a_running_worker_settles_an_upload_cut_off_by_a_server_restart(
+    editor_client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    # the server dies, the worker keeps running: the sweep is part of its throttled housekeeping
+    monkeypatch.setattr(worker, "PURGE_EVERY", timedelta(seconds=0.1))
+    with worker_running(settings, monkeypatch):
+        time.sleep(0.5)  # the sweep at its start found nothing
+        session, row = cut_off_upload(editor_client, db, monkeypatch, test_photos)
+        wait_until_settled(db, session)
+    db.expire_all()
+    assert db.get_one(ImportSession, session.id).state == "checking"
+    assert (row.state, row.error_code) == ("failed", "internal_error")
+
+
+def test_a_swept_upload_is_not_imported_late(
+    editor_client: TestClient,
+    db: Session,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    _, row = cut_off_upload(editor_client, db, monkeypatch, test_photos)
+    fail_abandoned_uploads(db, datetime.now(UTC))
+    db.commit()
+    importer.import_path(
+        engine,
+        settings,
+        row.id,
+        test_photos["front"][1],
+        delete_source=False,
+        enqueue_pairing=False,
+    )
+    db.expire_all()
+    assert (row.state, row.error_code) == ("failed", "internal_error")
+    assert db.scalars(select(PhotoSide).where(PhotoSide.source_file_id == row.id)).all() == []
+
+
+def test_an_add_back_cut_off_in_a_closed_session_is_swept(
+    editor_client: TestClient,
+    db: Session,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    photo_id, _ = uploaded_photo(editor_client, test_photos)
+    session = db.scalars(select(ImportSession)).one()
+    assert session.state == "closed"
+    with monkeypatch.context() as patch:
+        calls = die_on_import(patch, 1)
+        with pytest.raises(Killed):
+            add_back(editor_client, photo_id, test_photos["back"][0].read_bytes())
+    row = db.get_one(SourceFile, calls[0])
+    assert (row.state, row.added_back, row.session_id) == ("ready", True, session.id)
+    fail_abandoned_uploads(db, row.last_change_at + sessions.ABANDONED_AFTER + timedelta(seconds=1))
+    db.commit()
+    db.expire_all()
+    assert (row.state, row.error_code) == ("failed", "internal_error")
+    sessions.run_pairing_job(engine, settings, {"session_id": str(session.id)})
+    db.expire_all()
+    assert db.get_one(ImportSession, session.id).state == "closed"
 
 
 def test_a_recent_unfinished_upload_is_left_alone(editor_client: TestClient, db: Session) -> None:

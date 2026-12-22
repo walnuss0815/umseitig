@@ -142,6 +142,11 @@ def run_worker(
     def purge(now: datetime) -> None:
         nonlocal last_purge
         if last_purge is None or now - last_purge >= PURGE_EVERY:
+            try:  # the server may die at any time, not only when this worker starts
+                with Session(engine) as db, db.begin():
+                    fail_abandoned_uploads(db, now)
+            except Exception:  # must not keep the loop from picking jobs
+                log.exception("could not fail the abandoned uploads")
             queue.purge_finished(engine, now)
             last_purge = now
 
@@ -151,11 +156,6 @@ def run_worker(
                 trash.schedule(db, _now())
         except Exception:
             log.exception("could not schedule the trash purge")
-        try:
-            with Session(engine) as db, db.begin():
-                fail_abandoned_uploads(db, _now())
-        except Exception:
-            log.exception("could not fail the abandoned uploads")
         try:
             with Session(engine) as db, db.begin():
                 schedule_backfill(db)
