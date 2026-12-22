@@ -72,6 +72,7 @@ def enqueue_readings(db: Session, side_ids: Iterable[UUID], *, again: bool = Fal
     if not slots or not ids:
         return 0
     language = language_name(db)
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
     queued = 0
     for start in range(0, len(ids), CHUNK):
         sides = db.execute(
@@ -91,19 +92,25 @@ def enqueue_readings(db: Session, side_ids: Iterable[UUID], *, again: bool = Fal
             for side, slot, version in wanted
         }
         skip = set() if again else _skip(db, wanted, keys, slots)
-        for side, slot, _ in wanted:
-            key = keys[side.id, slot]
-            if (side.id, slot) in skip:
-                continue
-            payload: dict[str, Any] = {
-                "side_id": str(side.id),
-                "edit_version": side.edit_version,
-                READER_KEY: slot,
+        rows = [
+            {
+                "type": f"ai.read_{side.kind}",
+                "payload": {
+                    "side_id": str(side.id),
+                    "edit_version": side.edit_version,
+                    READER_KEY: slot,
+                    **({"again": True} if again else {}),
+                },
+                "priority": Priority.AI,
+                "dedupe_key": keys[side.id, slot],
             }
-            if again:
-                payload["again"] = True
-            enqueue(db, f"ai.read_{side.kind}", payload, priority=Priority.AI, dedupe_key=key)
-            queued += 1
+            for side, slot, _ in wanted
+            if (side.id, slot) not in skip
+        ]
+        if rows:
+            # an open job with the same key is kept, as `enqueue` does
+            db.execute(insert(Job).on_conflict_do_nothing(), rows)
+        queued += len(rows)
     return queued
 
 
@@ -152,8 +159,6 @@ def enqueue_photo_readings(db: Session, photo_ids: Collection[UUID]) -> int:
 
 def enqueue_all(db: Session) -> int:
     """After a reader starts reading or changes its model: queues the readings of the library."""
-    # shortcut: every job is inserted inside the caller's request or transaction, move this into
-    # a job of its own when a library has so many sides that saving a reader takes seconds
     ids = db.scalars(select(PhotoSide.id).where(PhotoSide.kind.in_(("front", "back", "envelope"))))
     return enqueue_readings(db, ids)
 

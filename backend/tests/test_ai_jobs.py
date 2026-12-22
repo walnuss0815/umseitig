@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 from PIL import Image
 from pydantic import SecretStr
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 from sqlalchemy.orm import Session
 
 from tests.modelhelpers import BACK_ANSWER, MODEL, FakeModel, add_photo, add_reader, add_side
@@ -580,6 +580,25 @@ def test_enqueue_all_reaches_every_readable_side(db: Session, settings: Settings
     add_reader(db)
     assert schedule.enqueue_all(db) == 2
     assert schedule.enqueue_all(db) == 0
+
+
+def test_enqueue_all_inserts_the_jobs_in_bulk(db: Session, settings: Settings) -> None:
+    for _ in range(3):
+        add_photo(db, settings)
+    add_reader(db)
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        statements.append(statement)
+
+    event.listen(db.get_bind(), "before_cursor_execute", record)
+    try:
+        assert schedule.enqueue_all(db) == 6
+        assert schedule.enqueue_all(db) == 0
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", record)
+    assert len([s for s in statements if s.startswith("INSERT INTO job")]) == 1
+    assert not [s for s in statements if s.startswith("SAVEPOINT")]
 
 
 def test_config_reader_queues_the_library(db: Session, settings: Settings) -> None:
