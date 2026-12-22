@@ -5,7 +5,7 @@ import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ parent, depends }) => {
 	const { user } = await parent();
-	if (user?.role !== 'admin' && user?.role !== 'editor') redirect(307, resolve('/settings'));
+	if (user?.role !== 'admin' && user?.role !== 'editor') redirect(307, resolve('/'));
 	depends('app:tags');
 	const { data } = await api.GET('/tags').catch(() => ({ data: undefined }));
 	return { tags: data ?? [], failed: !data };

@@ -292,7 +292,7 @@ test('a viewer sees the album without any editing', async () => {
 	await page.close();
 });
 
-test('tags are renamed and deleted in the settings', async () => {
+test('tags are renamed and deleted in the library', async () => {
 	const listed = await editor.request.get(`/api/v1/photos?album_id=${album.albumId}&limit=100`);
 	const items = ((await listed.json()) as { items: { id: string; version: number }[] }).items;
 	const tagged = await editor.request.post('/api/v1/photos/bulk', {
@@ -304,9 +304,12 @@ test('tags are renamed and deleted in the settings', async () => {
 	});
 	expect(tagged.ok()).toBe(true);
 
-	const page = await open(editor, '/settings');
+	const page = await open(editor, '/albums');
 	await page.getByRole('link', { name: m.tags_title }).click();
-	await expect(page).toHaveURL(/\/settings\/tags$/);
+	await expect(page).toHaveURL(/\/tags$/);
+	await expect(
+		page.getByRole('navigation', { name: m.nav_main }).getByRole('link', { name: m.nav_albums })
+	).toHaveAttribute('aria-current', 'page');
 	const row = (name: string) => page.getByRole('row').filter({ hasText: name });
 	await expect(row('Holiday')).toContainText('3');
 	await expect(row('Beach')).toContainText('3');
@@ -346,10 +349,10 @@ test('tags are renamed and deleted in the settings', async () => {
 });
 
 test('a viewer has no tag settings', async () => {
-	const page = await open(viewer, '/settings');
+	const page = await open(viewer, '/albums');
 	await expect(page.getByRole('link', { name: m.tags_title })).toHaveCount(0);
-	await page.goto('/settings/tags');
-	await expect(page).toHaveURL(/\/settings$/);
+	await page.goto('/tags');
+	await expect(page).toHaveURL(/\/$/);
 	await page.close();
 });
 

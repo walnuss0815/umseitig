@@ -59,8 +59,8 @@
 <div class="grid gap-4 p-4">
 	<div class="grid gap-1">
 		<p class="text-sm text-muted-foreground">
-			<a href={resolve('/settings')} class="underline-offset-4 hover:underline">
-				{m.settings_title()}
+			<a href={resolve('/albums')} class="underline-offset-4 hover:underline">
+				{m.albums_title()}
 			</a>
 		</p>
 		<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.tags_title()}</h1>

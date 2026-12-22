@@ -67,10 +67,9 @@
 	// The route id has no base path, so this holds under a sub-path too.
 	function isActive(route: string) {
 		const id = page.route.id ?? '';
-		// the photo pages and the review belong to Photos
-		return route === '/'
-			? id === '/' || id.startsWith('/photos') || id.startsWith('/review')
-			: id.startsWith(route);
+		// the photo pages and the review belong to Photos, the tags to Albums
+		if (route === '/') return id === '/' || id.startsWith('/photos') || id.startsWith('/review');
+		return id.startsWith(route) || (route === '/albums' && id.startsWith('/tags'));
 	}
 
 	async function logout() {

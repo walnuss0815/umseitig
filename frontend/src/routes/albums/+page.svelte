@@ -15,13 +15,16 @@
 </script>
 
 <div class="grid gap-4 p-4">
-	<div class="flex items-center justify-between gap-2">
+	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h1 class="text-xl font-semibold">{m.albums_title()}</h1>
 		{#if canEdit}
-			<Button onclick={() => (creating = true)}>
-				<PlusIcon aria-hidden="true" />
-				{m.album_create()}
-			</Button>
+			<div class="flex flex-wrap gap-2">
+				<Button variant="outline" href={resolve('/tags')}>{m.tags_title()}</Button>
+				<Button onclick={() => (creating = true)}>
+					<PlusIcon aria-hidden="true" />
+					{m.album_create()}
+				</Button>
+			</div>
 		{/if}
 	</div>
 
