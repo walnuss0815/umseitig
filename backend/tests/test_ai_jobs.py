@@ -3,6 +3,8 @@ import io
 import json
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -60,6 +62,20 @@ def readings(db: Session) -> list[Reading]:
 def ai_jobs(db: Session) -> list[Job]:
     db.expire_all()
     return list(db.scalars(select(Job).where(Job.type.like("ai.%")).order_by(Job.type)))
+
+
+@contextmanager
+def statements(db: Session) -> Iterator[list[str]]:
+    seen: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        seen.append(statement)
+
+    event.listen(db.get_bind(), "before_cursor_execute", record)
+    try:
+        yield seen
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", record)
 
 
 def jpeg_size(data: bytes) -> tuple[int, int]:
@@ -586,19 +602,34 @@ def test_enqueue_all_inserts_the_jobs_in_bulk(db: Session, settings: Settings) -
     for _ in range(3):
         add_photo(db, settings)
     add_reader(db)
-    statements: list[str] = []
-
-    def record(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
-        statements.append(statement)
-
-    event.listen(db.get_bind(), "before_cursor_execute", record)
-    try:
+    with statements(db) as seen:
         assert schedule.enqueue_all(db) == 6
         assert schedule.enqueue_all(db) == 0
-    finally:
-        event.remove(db.get_bind(), "before_cursor_execute", record)
-    assert len([s for s in statements if s.startswith("INSERT INTO job")]) == 1
-    assert not [s for s in statements if s.startswith("SAVEPOINT")]
+    assert len([s for s in seen if s.startswith("INSERT INTO job")]) == 1
+    assert not [s for s in seen if s.startswith("SAVEPOINT")]
+
+
+def test_enqueue_readings_inserts_one_statement_per_chunk(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(schedule, "CHUNK", 2)
+    sides = [side for _ in range(3) for side in add_photo(db, settings)[1:]][:5]
+    add_reader(db)
+    with statements(db) as seen:
+        assert schedule.enqueue_readings(db, [s.id for s in sides]) == 5
+    assert len([s for s in seen if s.startswith("INSERT INTO job")]) == 3
+    assert len(ai_jobs(db)) == 5
+
+
+def test_again_beside_an_open_job_keeps_one_job(db: Session, settings: Settings) -> None:
+    _, _, back = add_photo(db, settings)
+    add_reader(db)
+    assert schedule.enqueue_readings(db, [back.id]) == 1
+    assert schedule.enqueue_readings(db, [back.id], again=True) == 1
+    db.commit()
+    (job,) = ai_jobs(db)
+    assert job.state == "queued"
+    assert job.payload["side_id"] == str(back.id)
 
 
 def test_config_reader_queues_the_library(db: Session, settings: Settings) -> None:
