@@ -44,9 +44,10 @@
 	import type { Neighbours } from '#lib/photos/neighbours.js';
 	import { describeDate, storedReading } from '#lib/photos/dates.js';
 	import { placeProblem } from '#lib/photos/fields.js';
-	import { numberSuggestions } from '#lib/photos/suggestionOrder.js';
+	import { DATE_OFFER, suggestionFor } from '#lib/photos/suggestionOrder.js';
 	import { sortSuggestions } from '#lib/review/format.js';
 	import { editorAction, keyInput } from '#lib/review/keys.js';
+	import { numberOf, sidesOf } from '#lib/suggestions/numbers.js';
 	import DateField from './DateField.svelte';
 	import ExportPreview from './ExportPreview.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
@@ -293,33 +294,17 @@
 			const { data } = await api.GET('/suggestions', {
 				params: { query: { photo_id: photo.id, state: 'open' } }
 			});
-			if (data) suggestions = sortSuggestions(data);
+			if (data) suggestions = sortSuggestions(data, sideIds);
 		} catch {
 			// the suggestions are an extra: the page works without them
 		}
 	}
 	onMount(() => void loadSuggestions());
 
-	// the suggestion buttons in screen order; 1 to 9 accept them
-	const numbered = $derived(
-		canEdit
-			? numberSuggestions({
-					suggestions,
-					frontId: photo.front?.id ?? null,
-					backId: photo.back?.id ?? null,
-					backShown: showBack,
-					dateOffer: dateOffer !== null
-				})
-			: []
-	);
-	const keyOf = (s: SuggestionOut) => {
-		const at = numbered.findIndex((n) => n.kind === 'ai' && n.suggestion.id === s.id);
-		return at < 0 ? undefined : at + 1;
-	};
-	const dateKey = $derived.by(() => {
-		const at = numbered.findIndex((n) => n.kind === 'date');
-		return at < 0 ? undefined : at + 1;
-	});
+	// the digits 1 to 9 accept the suggestion of their type; 1 also the date the field offers
+	const sideIds = $derived(sidesOf(photo));
+	const keyOf = (s: SuggestionOut) => (canEdit ? (numberOf(s, sideIds) ?? undefined) : undefined);
+	const dateKey = $derived(canEdit && dateOffer !== null ? DATE_OFFER : undefined);
 
 	// Both decisions go through the server; the photo and the suggestions are read again after.
 	async function decide(work: () => Promise<{ error?: unknown; response: Response }>) {
@@ -428,8 +413,13 @@
 				void (active === 'front' ? front : back)?.crop();
 				break;
 			case 'accept': {
-				const picked = numbered[action.n - 1];
-				if (!picked || deciding) break;
+				if (!canEdit || deciding) break;
+				const picked = suggestionFor(action.n, {
+					suggestions,
+					sides: sideIds,
+					dateOffer: dateOffer !== null
+				});
+				if (!picked) break;
 				if (picked.kind === 'date') {
 					if (dateOffer) form.date_text = dateOffer;
 				} else void acceptSuggestion(picked.suggestion);

@@ -96,6 +96,11 @@ test('the keys the editor of M9 reserves are not used by the review', () => {
 	);
 });
 
+test('the date offer key is the editor’s alone', () => {
+	expect(keysOf('editor').map((key) => key.id)).toContain('date_offer');
+	expect(keysOf('review').map((key) => key.id)).not.toContain('date_offer');
+});
+
 test('every key is listed once, with its alternatives and a text', () => {
 	expect(new Set(KEYS.map((key) => key.id)).size).toBe(KEYS.length);
 	const shown = KEYS.flatMap((key) => key.keys.map((shortcut) => `${key.id}:${shortcut}`));

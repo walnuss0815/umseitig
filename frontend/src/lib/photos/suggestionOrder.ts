@@ -1,30 +1,17 @@
 import type { SuggestionOut } from '#lib/api/client.js';
+import { numberOf, type Sides } from '#lib/suggestions/numbers.js';
 
 export type Numbered = { kind: 'date' } | { kind: 'ai'; suggestion: SuggestionOut };
 
-// The suggestion buttons of the editor in the order they stand on the screen, numbered from 1 by
-// their place in the list: the rotation of the front, of the back (when shown), the date the field
-// offers, then the readings of the model for the date, back text, names, caption and place. Keys
-// reach nine of them.
-export function numberSuggestions(input: {
-	suggestions: SuggestionOut[];
-	frontId: string | null;
-	backId: string | null;
-	backShown: boolean;
-	dateOffer: boolean;
-}): Numbered[] {
-	const ai = (field: string, side?: string | null) =>
-		input.suggestions
-			.filter((s) => s.field === field && (side === undefined || s.side_id === side))
-			.map((suggestion): Numbered => ({ kind: 'ai', suggestion }));
-	return [
-		...(input.frontId ? ai('rotation', input.frontId) : []),
-		...(input.backShown && input.backId ? ai('rotation', input.backId) : []),
-		...(input.dateOffer ? [{ kind: 'date' } as const] : []),
-		...ai('date'),
-		...ai('back_text'),
-		...ai('names'),
-		...ai('caption'),
-		...ai('place')
-	].slice(0, 9);
+// The "Taken" field offers a date under 1; a photo has no period, so nothing else wants it.
+export const DATE_OFFER = 1;
+
+// What a digit key means in the editor: the offer, the suggestion of that type, or nothing.
+export function suggestionFor(
+	n: number,
+	input: { suggestions: SuggestionOut[]; sides: Sides; dateOffer: boolean }
+): Numbered | null {
+	if (n === DATE_OFFER && input.dateOffer) return { kind: 'date' };
+	const suggestion = input.suggestions.find((s) => numberOf(s, input.sides) === n);
+	return suggestion ? { kind: 'ai', suggestion } : null;
 }

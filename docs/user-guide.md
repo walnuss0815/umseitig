@@ -202,7 +202,7 @@ What can be suggested: the date, the text of the back, names, the place, a capti
 
 To start, open **Review (Prüfen)** in the navigation, or open **Photos (Fotos)**, tick the filter **Open suggestions (Offene Vorschläge)** and press **Review suggestions (Vorschläge prüfen)**. The screen shows one photo at a time (the progress reads like "3 of 12 reviewed"): front and back next to each other (on a phone: one above the other, and both can be zoomed), and the suggestions beside them.
 
-For every suggestion you see the value, where it comes from (the line "From: …", in German "Quelle: …", for example a reader, the orientation check or the album period), and the text as it was read ("Read as: …", in German "Gelesen als: …"). Where both readers agree, it says so. Where the value differs from one you typed yourself, it warns that accepting replaces your value.
+For every suggestion you see the value, where it comes from (the line "From: …", in German "Quelle: …", for example a reader, the orientation check or the album period), and the text as it was read ("Read as: …", in German "Gelesen als: …"). Where both readers agree, it says so. Where the value differs from one you typed yourself, it warns that accepting replaces your value. Each suggestion carries the number of its type (for example 3 for a place), the same on every photo and on the photo page; a number without a suggestion does nothing.
 
 For each suggestion choose:
 
@@ -309,7 +309,8 @@ Photo page:
 | <kbd>B</kbd> | Switch between front and back |
 | <kbd>R</kbd>, <kbd>Shift</kbd>+<kbd>R</kbd> | Rotate clockwise, counter-clockwise |
 | <kbd>C</kbd> | Crop |
-| <kbd>1</kbd> – <kbd>9</kbd> | Accept the numbered suggestion |
+| <kbd>1</kbd> – <kbd>9</kbd> | Accept the suggestion with that number. The number belongs to the type: 1 period, 2 date, 3 place, 4 back text, 5 names, 6 caption, 7 notes, 8 rotation of the front, 9 rotation of the back. |
+| <kbd>1</kbd> | Also takes the date the **Taken (Aufgenommen)** field offers |
 | <kbd>Esc</kbd> | Back to the grid (first closes an open crop) |
 | <kbd>?</kbd> | Show or hide the list |
 
@@ -319,8 +320,8 @@ Review:
 |---|---|
 | <kbd>A</kbd> | Accept all suggestions of the photo |
 | <kbd>I</kbd> | Ignore all suggestions of the photo |
-| <kbd>1</kbd> – <kbd>9</kbd> | Accept the numbered suggestion |
-| <kbd>Shift</kbd>+<kbd>1</kbd> – <kbd>9</kbd> | Ignore the numbered suggestion |
+| <kbd>1</kbd> – <kbd>9</kbd> | Accept the suggestion with that number. The number belongs to the type: 1 period, 2 date, 3 place, 4 back text, 5 names, 6 caption, 7 notes, 8 rotation of the front, 9 rotation of the back. |
+| <kbd>Shift</kbd>+<kbd>1</kbd> – <kbd>9</kbd> | Ignore the suggestion with that number |
 | <kbd>E</kbd> | Edit a suggestion (the one in focus, else the first) |
 | <kbd>J</kbd>, <kbd>→</kbd> | Next photo |
 | <kbd>K</kbd>, <kbd>←</kbd> | Previous photo |

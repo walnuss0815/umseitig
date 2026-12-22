@@ -18,6 +18,7 @@ export const KEYS: KeyDef[] = [
 	{ id: 'accept_all', keys: ['A'], label: () => m.key_accept_all(), scopes: ['review'] },
 	{ id: 'ignore_all', keys: ['I'], label: () => m.key_ignore_all(), scopes: ['review'] },
 	{ id: 'accept', keys: ['1 – 9'], label: () => m.key_accept(), scopes: ['review', 'editor'] },
+	{ id: 'date_offer', keys: ['1'], label: () => m.key_date_offer(), scopes: ['editor'] },
 	{ id: 'ignore', keys: ['Shift + 1 – 9'], label: () => m.key_ignore(), scopes: ['review'] },
 	{ id: 'edit', keys: ['E'], label: () => m.key_edit(), scopes: ['review'] },
 	{ id: 'next', keys: ['J', '→'], label: () => m.key_next(), scopes: ['review', 'editor'] },

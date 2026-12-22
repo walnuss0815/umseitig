@@ -7,6 +7,7 @@ import {
 	type SuggestionOut
 } from '#lib/api/client.js';
 import { errorText } from '#lib/errors.js';
+import { sidesOf } from '#lib/suggestions/numbers.js';
 import { m } from '#lib/paraglide/messages.js';
 import { currentText, fieldLabel, sortSuggestions, valueText } from './format.js';
 import { ALBUM, advance, buildQueue, isDone, reviewed, step, type Entry } from './queue.js';
@@ -49,7 +50,7 @@ export class ReviewSession {
 		return this.entries[this.index] ?? null;
 	}
 	get open(): SuggestionOut[] {
-		return sortSuggestions(this.entry?.open ?? []);
+		return sortSuggestions(this.entry?.open ?? [], sidesOf(this.photo));
 	}
 	get reviewed() {
 		return reviewed(this.entries);

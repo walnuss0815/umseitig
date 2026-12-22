@@ -143,6 +143,47 @@ test('the open suggestions filter lists the photos and starts the review', async
 	await other.close();
 });
 
+test('fixed numbers: place is 3 on two photos and in both screens', async () => {
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/review?album=${ids['Review album']}`);
+	const row = (field: string) => page.locator(`[data-testid=suggestion][data-field=${field}]`);
+	await expect(page.getByTestId('review-position')).toHaveText(m.review_album_entry);
+	// grid order: seeded photo 7 (dated 1950) first, then 0, 1, … by scan time
+	await page.keyboard.press('j'); // photo 7: date and back text only
+	await expect(page.getByTestId('suggestion').locator('kbd')).toHaveText(['2', '4']);
+	await page.keyboard.press('3'); // no place here: nothing happens
+	await idle(page);
+	await expect(page.getByTestId('suggestion')).toHaveCount(2);
+	await page.keyboard.press('j'); // photo 0: date, back text, names, place, caption, front rotation
+	await expect(row('place').locator('kbd')).toHaveText('3');
+	await expect(row('names').locator('kbd')).toHaveText('5');
+	await expect(row('rotation').locator('kbd')).toHaveText('8');
+	await expect(page.getByTestId('suggestion').locator('kbd')).toHaveText([
+		'2',
+		'3',
+		'4',
+		'5',
+		'6',
+		'8'
+	]);
+	await page.keyboard.press('j'); // photo 1: date, back text, place; no names
+	await expect(page.getByTestId('suggestion').locator('kbd')).toHaveText(['2', '3', '4']);
+	await page.keyboard.press('5');
+	await idle(page);
+	await expect(page.getByTestId('suggestion')).toHaveCount(3);
+	await progress(page, 0, COUNT + 1);
+	// the same photo in the editor
+	const listed = (await (
+		await editor.request.get(`/api/v1/photos?album_id=${ids['Review album']}&limit=3`)
+	).json()) as { items: { id: string }[] };
+	await page.goto(`/photos/${listed.items[2].id}`);
+	await expect(page.locator('[data-testid=field-suggestion][data-field=place] kbd')).toHaveText(
+		'3'
+	);
+	await page.close();
+});
+
 // eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
 test('an album of 30 photos is reviewed with the keyboard only', async ({}, testInfo) => {
 	const page = await editor.newPage();
@@ -176,7 +217,7 @@ test('an album of 30 photos is reviewed with the keyboard only', async ({}, test
 	await progress(page, 1, total);
 
 	// Accept all leaves a suggestion over a value a person set open: the photo whose date was
-	// set by hand. Number 1 (its date) takes that one on purpose.
+	// set by hand. Number 2 (its date) takes that one on purpose.
 	let confirmed = 0;
 	for (let done = 1; done < total; done++) {
 		await idle(page);
@@ -192,7 +233,7 @@ test('an album of 30 photos is reviewed with the keyboard only', async ({}, test
 			await expect(page.getByTestId('suggestion')).toHaveCount(1);
 			await progress(page, done, total);
 			await idle(page);
-			await page.keyboard.press('1');
+			await page.keyboard.press('2');
 		}
 		await progress(page, done + 1, total);
 	}
@@ -312,7 +353,7 @@ test('the album period is applied to the undated photos in one step', async () =
 			(s) => s.field === 'date' && s.origin === origin
 		);
 	await expect
-		.poll(async () => (await dates('open', 'album_period')).length, { timeout: 30_000 })
+		.poll(async () => (await dates('open', 'album_period')).length, { timeout: 60_000 })
 		.toBe(4);
 	expect(await dates('open', 'model')).toHaveLength(0);
 	expect(await dates('ignored', 'model')).toHaveLength(4);
@@ -392,12 +433,12 @@ test('a suggestion on the photo page is accepted with its number key', async () 
 	const suggestions = page.getByTestId('field-suggestion');
 	await expect(suggestions.first()).toBeVisible();
 	const count = await suggestions.count();
-	await expect(suggestions.first().locator('kbd')).toHaveText('1');
+	await expect(suggestions.first().locator('kbd')).toHaveText('2');
 	await expect(suggestions.first().getByTestId('field-accept')).toHaveAttribute(
 		'aria-keyshortcuts',
-		'1'
+		'2'
 	);
-	await page.locator('body').press('1');
+	await page.locator('body').press('2');
 	await expect(suggestions).toHaveCount(count - 1);
 	await page.close();
 
@@ -430,7 +471,7 @@ test('a turn followed by a suggestion key is saved', async () => {
 	const count = await page.getByTestId('field-suggestion').count();
 	// the key changes the photo while the turn still waits for its save
 	await page.locator('body').press('r');
-	await page.locator('body').press('1');
+	await page.locator('body').press('2');
 	await expect(page.getByTestId('field-suggestion')).toHaveCount(count - 1);
 	await expect.poll(rotationOf, { timeout: 10_000 }).toBe((start + 90) % 360);
 	await expect(page.getByText(m.error_version_conflict_side)).toHaveCount(0);

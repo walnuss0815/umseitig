@@ -3,6 +3,7 @@ import { periodText } from '#lib/albums/form.js';
 import { m } from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import { formatDate } from '#lib/photos/dates.js';
+import { numberOf, type Sides } from '#lib/suggestions/numbers.js';
 
 // What a suggestion's `value` holds, by field. Everything in it that a model read is data from a
 // photo: it is shown as text by Svelte (escaped) and never as markup.
@@ -12,17 +13,6 @@ const asText = (value: unknown): string =>
 
 const valueOf = (s: Pick<SuggestionOut, 'value'>): Value =>
 	s.value !== null && typeof s.value === 'object' ? (s.value as Value) : {};
-
-export const FIELD_ORDER = [
-	'period',
-	'date',
-	'place',
-	'back_text',
-	'names',
-	'caption',
-	'notes',
-	'rotation'
-] as const;
 
 const LABELS: Record<string, () => string> = {
 	date: () => m.photopage_field_date(),
@@ -37,13 +27,10 @@ const LABELS: Record<string, () => string> = {
 
 export const fieldLabel = (field: string) => (LABELS[field] ?? (() => field))();
 
-// The order a suggestion list is shown in (and numbered by, for the keys 1–9): the fixed field
-// order, a photo's front before its back.
-export function sortSuggestions(list: SuggestionOut[]): SuggestionOut[] {
-	const rank = (s: SuggestionOut) => {
-		const at = FIELD_ORDER.indexOf(s.field as (typeof FIELD_ORDER)[number]);
-		return at < 0 ? FIELD_ORDER.length : at;
-	};
+// The order a suggestion list is shown in: by the fixed number of the type (the keys 1–9), those
+// without a number last.
+export function sortSuggestions(list: SuggestionOut[], sides: Sides): SuggestionOut[] {
+	const rank = (s: SuggestionOut) => numberOf(s, sides) ?? Infinity;
 	return [...list].sort(
 		(a, b) =>
 			rank(a) - rank(b) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)

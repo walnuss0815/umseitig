@@ -1,42 +1,18 @@
 import { expect, test } from 'vitest';
 import type { SuggestionOut } from '#lib/api/client.js';
-import { numberSuggestions, type Numbered } from './suggestionOrder.js';
+import { suggestionFor } from './suggestionOrder.js';
 
 const s = (field: string, side_id: string | null = null) =>
 	({ id: field + side_id, field, side_id }) as SuggestionOut;
-const ids = (list: Numbered[]) => list.map((x) => (x.kind === 'date' ? 'offer' : x.suggestion.id));
 
-test('suggestions are numbered in screen order, the back only when shown', () => {
-	const all = [s('place'), s('rotation', 'B'), s('caption'), s('date'), s('rotation', 'F')];
-	expect(
-		ids(
-			numberSuggestions({
-				suggestions: all,
-				frontId: 'F',
-				backId: 'B',
-				backShown: false,
-				dateOffer: true
-			})
-		)
-	).toEqual(['rotationF', 'offer', 'datenull', 'captionnull', 'placenull']);
-	expect(
-		ids(
-			numberSuggestions({
-				suggestions: all,
-				frontId: 'F',
-				backId: 'B',
-				backShown: true,
-				dateOffer: false
-			})
-		)[1]
-	).toBe('rotationB');
-	expect(
-		numberSuggestions({
-			suggestions: Array.from({ length: 12 }, (_, i) => s('caption', String(i))),
-			frontId: null,
-			backId: null,
-			backShown: false,
-			dateOffer: false
-		})
-	).toHaveLength(9);
+const all = [s('place'), s('rotation', 'B'), s('caption'), s('date')];
+const input = { suggestions: all, sides: { front: 'F', back: 'B' }, dateOffer: true };
+
+test('a number picks its type, the date offer is 1, a gap picks nothing', () => {
+	expect(suggestionFor(1, input)).toEqual({ kind: 'date' });
+	expect(suggestionFor(3, input)).toEqual({ kind: 'ai', suggestion: all[0] });
+	expect(suggestionFor(9, input)).toEqual({ kind: 'ai', suggestion: all[1] });
+	expect(suggestionFor(5, input)).toBeNull(); // no names
+	expect(suggestionFor(8, input)).toBeNull(); // no front rotation
+	expect(suggestionFor(1, { ...input, dateOffer: false })).toBeNull();
 });

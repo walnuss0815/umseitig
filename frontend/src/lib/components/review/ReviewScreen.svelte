@@ -20,12 +20,13 @@
 	import { ALBUM } from '#lib/review/queue.js';
 	import { ReviewSession } from '#lib/review/session.svelte.js';
 	import { swipe } from '#lib/review/swipe.js';
+	import { numberOf, sidesOf } from '#lib/suggestions/numbers.js';
 
 	let { albumId }: { albumId: string | null } = $props();
 
 	const session = new ReviewSession();
 	type Row = { accept: () => void; ignore: () => void; edit: () => Promise<void> };
-	let rows = $state<(Row | undefined)[]>([]);
+	let rows = $state<Record<string, Row | undefined>>({});
 	let heading = $state<HTMLElement>();
 	let helping = $state(false);
 	// the row the keys 'E' act on: the one the focus is in, else the first
@@ -45,6 +46,10 @@
 	const entry = $derived(session.entry);
 	const photo = $derived(session.photo);
 	const album = $derived(session.album);
+	const sides = $derived(sidesOf(photo));
+	// at most one open suggestion per type (and side): a digit without a row finds nothing
+	const byNumber = $derived(new Map(session.open.map((s) => [numberOf(s, sides), s.id])));
+	const rowOf = (id: string | undefined) => (id === undefined ? undefined : rows[id]);
 	const isAlbum = $derived(entry?.key === ALBUM);
 	// A typed date is read against the album the backend uses: where the photo was imported, else
 	// the only album it is in.
@@ -92,13 +97,13 @@
 				void session.ignoreAll();
 				break;
 			case 'accept':
-				rows[action.n - 1]?.accept();
+				rowOf(byNumber.get(action.n))?.accept();
 				break;
 			case 'ignore':
-				rows[action.n - 1]?.ignore();
+				rowOf(byNumber.get(action.n))?.ignore();
 				break;
 			case 'edit':
-				void rows[Math.min(focused, rows.length - 1)]?.edit();
+				void rowOf(session.open[Math.min(focused, session.open.length - 1)]?.id)?.edit();
 				break;
 			case 'next':
 				void session.next();
@@ -272,11 +277,11 @@
 					if (at >= 0) focused = at;
 				}}
 			>
-				{#each session.open as suggestion, i (suggestion.id)}
+				{#each session.open as suggestion (suggestion.id)}
 					<SuggestionRow
-						bind:this={rows[i]}
+						bind:this={rows[suggestion.id]}
 						{suggestion}
-						n={i + 1}
+						n={numberOf(suggestion, sides)}
 						{photo}
 						{album}
 						albumId={dateAlbum}

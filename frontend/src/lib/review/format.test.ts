@@ -80,18 +80,20 @@ test('the source names the reader and its model, the period or the check', () =>
 	);
 });
 
-test('suggestions come in field order, which numbers them', () => {
+test('suggestions are sorted by their fixed number', () => {
 	const list = [
 		sug('caption', 'c'),
-		sug('rotation', { rotation: 90 }),
+		sug('rotation', { rotation: 90 }, { id: 'rb', side_id: 'B' }),
 		sug('date', date),
-		sug('place', {})
+		sug('place', {}),
+		sug('rotation', { rotation: 90 }, { id: 'rf', side_id: 'F' })
 	];
-	expect(sortSuggestions(list).map((x) => x.field)).toEqual([
+	expect(sortSuggestions(list, { front: 'F', back: 'B' }).map((x) => x.id)).toEqual([
 		'date',
 		'place',
 		'caption',
-		'rotation'
+		'rf',
+		'rb'
 	]);
 });
 

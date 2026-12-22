@@ -36,7 +36,7 @@
 	}: {
 		suggestion: SuggestionOut;
 		// the number key that accepts it
-		n: number;
+		n: number | null;
 		photo: PhotoOut | null;
 		album: AlbumDetail | null;
 		// the album a typed date is read against
@@ -130,12 +130,14 @@
 >
 	<div class="grid gap-1">
 		<h3 class="flex items-center gap-2 text-sm font-medium">
-			<kbd
-				class="inline-grid size-6 place-items-center rounded border bg-muted text-xs"
-				aria-hidden="true"
-			>
-				{n}
-			</kbd>
+			{#if n !== null}
+				<kbd
+					class="inline-grid size-6 place-items-center rounded border bg-muted text-xs"
+					aria-hidden="true"
+				>
+					{n}
+				</kbd>
+			{/if}
 			{fieldLabel(suggestion.field)}
 			{#if side}
 				<span class="text-muted-foreground">
@@ -241,7 +243,7 @@
 		<Button
 			disabled={busy || (editing && rejected)}
 			onclick={accept}
-			aria-keyshortcuts={String(n)}
+			aria-keyshortcuts={n === null ? undefined : String(n)}
 			aria-label={editing
 				? m.review_save_edit_field({ field: fieldLabel(suggestion.field) })
 				: m.review_accept_field({ field: fieldLabel(suggestion.field) })}
