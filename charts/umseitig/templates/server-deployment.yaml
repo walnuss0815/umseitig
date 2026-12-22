@@ -9,7 +9,9 @@ metadata:
     {{- include "umseitig.labels" . | nindent 4 }}
     app.kubernetes.io/component: server
 spec:
+  {{- if not $c.autoscaling.enabled }}
   replicas: {{ $c.replicaCount }}
+  {{- end }}
   {{- with $c.strategy }}
   strategy:
     {{- toYaml . | nindent 4 }}

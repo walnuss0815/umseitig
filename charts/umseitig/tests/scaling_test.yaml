@@ -1,0 +1,99 @@
+suite: scaling
+release:
+  name: test
+set:
+  secretKey.value: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  postgres.host: db
+  postgres.password.value: pw
+  models.enabled: false
+templates:
+  - server-deployment.yaml
+  - server-hpa.yaml
+  - server-pdb.yaml
+  - secret.yaml
+tests:
+  - it: replicas 2 with ReadWriteMany
+    set:
+      server.replicaCount: 2
+    template: server-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - notExists:
+          path: spec.strategy
+
+  - it: autoscaling
+    set:
+      server.autoscaling.enabled: true
+    asserts:
+      - equal:
+          path: spec.scaleTargetRef.name
+          value: test-umseitig-server
+        template: server-hpa.yaml
+      - equal:
+          path: spec.minReplicas
+          value: 2
+        template: server-hpa.yaml
+      - equal:
+          path: spec.metrics[0].resource.target.averageUtilization
+          value: 80
+        template: server-hpa.yaml
+      - lengthEqual:
+          path: spec.metrics
+          count: 1
+        template: server-hpa.yaml
+      - notExists:
+          path: spec.replicas
+        template: server-deployment.yaml
+
+  - it: autoscaling on memory
+    set:
+      server.autoscaling:
+        enabled: true
+        targetCPUUtilizationPercentage: ""
+        targetMemoryUtilizationPercentage: 70
+    template: server-hpa.yaml
+    asserts:
+      - equal:
+          path: spec.metrics[0].resource.name
+          value: memory
+      - lengthEqual:
+          path: spec.metrics
+          count: 1
+
+  - it: PDB
+    set:
+      server.podDisruptionBudget.enabled: true
+    template: server-pdb.yaml
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+      - equal:
+          path: spec.selector.matchLabels["app.kubernetes.io/component"]
+          value: server
+
+  - it: PDB minAvailable 0
+    set:
+      server.podDisruptionBudget:
+        enabled: true
+        minAvailable: 0
+    template: server-pdb.yaml
+    asserts:
+      - equal:
+          path: spec.minAvailable
+          value: 0
+      - notExists:
+          path: spec.maxUnavailable
+
+  - it: an existingClaim allows scaling with ReadWriteOnce
+    set:
+      server.replicaCount: 2
+      persistence.data.accessModes: [ReadWriteOnce]
+      persistence.data.existingClaim: photos
+    template: server-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2

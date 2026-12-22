@@ -170,3 +170,48 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/image/digest'"
+
+  - it: more than one server replica needs ReadWriteMany
+    template: server-deployment.yaml
+    set:
+      server.replicaCount: 2
+      persistence.data.accessModes: [ReadWriteOnce]
+    asserts:
+      - failedTemplate:
+          errorMessage: "server.replicaCount above 1 and server.autoscaling need persistence.data.accessModes with ReadWriteMany, or persistence.data.existingClaim"
+
+  - it: autoscaling needs ReadWriteMany
+    template: server-deployment.yaml
+    set:
+      server.autoscaling.enabled: true
+      persistence.data.accessModes: [ReadWriteOnce]
+    asserts:
+      - failedTemplate:
+          errorMessage: "server.replicaCount above 1 and server.autoscaling need persistence.data.accessModes with ReadWriteMany, or persistence.data.existingClaim"
+
+  - it: autoscaling needs a target
+    template: server-deployment.yaml
+    set:
+      server.autoscaling.enabled: true
+      server.autoscaling.targetCPUUtilizationPercentage: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "server.autoscaling requires targetCPUUtilizationPercentage or targetMemoryUtilizationPercentage"
+
+  - it: the PodDisruptionBudget needs a value
+    template: server-deployment.yaml
+    set:
+      server.podDisruptionBudget:
+        enabled: true
+        maxUnavailable: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "server.podDisruptionBudget requires minAvailable or maxUnavailable"
+
+  - it: the ServiceMonitor needs a metrics token
+    template: server-deployment.yaml
+    set:
+      serviceMonitor.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "serviceMonitor.enabled requires metricsToken: set metricsToken.value or metricsToken.secretKeyRef.name and .key"

@@ -232,6 +232,36 @@ postgres:
     name: ""
     key: ""
 
+## @section Monitoring
+
+serviceMonitor:
+  # -- Specifies whether a Prometheus Operator ServiceMonitor should be
+  # created for the server. It scrapes `/metrics` with `metricsToken`, so that
+  # is required
+  # @section -- Monitoring
+  enabled: false
+  # -- Annotations to add to the ServiceMonitor
+  # @section -- Monitoring
+  annotations: {}  # @schema additionalProperties: true; skipProperties
+  # -- Extra labels to add to the ServiceMonitor, e.g. the release label your
+  # Prometheus selects on
+  # @section -- Monitoring
+  labels: {}  # @schema additionalProperties: true; skipProperties
+  # -- Scrape interval
+  # @section -- Monitoring
+  interval: 30s
+  # -- Scrape timeout
+  # @section -- Monitoring
+  scrapeTimeout: 10s
+  # -- Relabeling rules applied to the targets before scraping, in the
+  # Prometheus Operator `relabelings` format
+  # @section -- Monitoring
+  relabelings: []  # @schema itemAdditionalProperties: true
+  # -- Relabeling rules applied to the samples before ingestion, in the
+  # Prometheus Operator `metricRelabelings` format
+  # @section -- Monitoring
+  metricRelabelings: []  # @schema itemAdditionalProperties: true
+
 ## @section Extras
 
 # -- Extra Kubernetes manifests to deploy alongside the chart. Each entry is a
@@ -447,6 +477,41 @@ server:
       # readers. Rendered with `tpl`
       # @section -- Server
       extraEgress: []  # @schema itemAdditionalProperties: true
+  autoscaling:
+    # -- Specifies whether a Horizontal Pod Autoscaler should be created for
+    # the server. Needs the metrics server and `ReadWriteMany`
+    # `persistence.data` or an `existingClaim`. Requires at least one of the
+    # two utilization targets
+    # @section -- Server
+    enabled: false
+    # -- Minimum number of replicas
+    # @section -- Server
+    minReplicas: 2
+    # -- Maximum number of replicas
+    # @section -- Server
+    maxReplicas: 4
+    # -- Target average CPU utilization in percent. Empty disables the CPU metric
+    # @section -- Server
+    targetCPUUtilizationPercentage: 80  # @schema type:[integer,string]
+    # -- Target average memory utilization in percent. Empty disables the memory metric
+    # @section -- Server
+    targetMemoryUtilizationPercentage: ""  # @schema type:[integer,string]
+    # -- Scaling behavior of the HorizontalPodAutoscaler
+    # @section -- Server
+    behavior: {}  # @schema additionalProperties: true; skipProperties
+  podDisruptionBudget:
+    # -- Create a PodDisruptionBudget for the server. Useful with 2+ replicas
+    # @section -- Server
+    enabled: false
+    # -- Minimum number of available pods, e.g. `1`. Takes precedence over
+    # `maxUnavailable` if set. Empty is unset; `0` is a valid value
+    # @section -- Server
+    minAvailable: ""  # @schema type:[integer,string]
+    # -- Maximum number of unavailable pods, used if `minAvailable` is not set.
+    # `0` blocks voluntary evictions, which makes node drains wait until the
+    # pod is moved manually
+    # @section -- Server
+    maxUnavailable: 1  # @schema type:[integer,string]
   # -- CPU and memory requests and limits of the container. Not measured: the
   # requests are the idle usage seen in the compose setup, the limits leave
   # room for uploads and exports. See [Value shapes](#value-shapes)

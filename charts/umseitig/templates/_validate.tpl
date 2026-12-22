@@ -32,4 +32,16 @@ Fail the render on invalid or incomplete values. Included once by server-deploym
 {{- if and (eq (include "umseitig.databaseSslMode" .) "verify-ca") (not (include "umseitig.databaseCaSecretName" .)) -}}
 {{- fail "postgres.caSecretKeyRef.name is required for postgres.sslMode verify-ca" -}}
 {{- end -}}
+{{- if and (or (gt (int .Values.server.replicaCount) 1) .Values.server.autoscaling.enabled) (not (has "ReadWriteMany" .Values.persistence.data.accessModes)) (not .Values.persistence.data.existingClaim) -}}
+{{- fail "server.replicaCount above 1 and server.autoscaling need persistence.data.accessModes with ReadWriteMany, or persistence.data.existingClaim" -}}
+{{- end -}}
+{{- if and .Values.server.autoscaling.enabled (not .Values.server.autoscaling.targetCPUUtilizationPercentage) (not .Values.server.autoscaling.targetMemoryUtilizationPercentage) -}}
+{{- fail "server.autoscaling requires targetCPUUtilizationPercentage or targetMemoryUtilizationPercentage" -}}
+{{- end -}}
+{{- if and .Values.server.podDisruptionBudget.enabled (not (include "umseitig.isSet" .Values.server.podDisruptionBudget.minAvailable)) (not (include "umseitig.isSet" .Values.server.podDisruptionBudget.maxUnavailable)) -}}
+{{- fail "server.podDisruptionBudget requires minAvailable or maxUnavailable" -}}
+{{- end -}}
+{{- if and .Values.serviceMonitor.enabled (not (include "umseitig.secretConfigured" .Values.metricsToken)) -}}
+{{- fail "serviceMonitor.enabled requires metricsToken: set metricsToken.value or metricsToken.secretKeyRef.name and .key" -}}
+{{- end -}}
 {{- end }}

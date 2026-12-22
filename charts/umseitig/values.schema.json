@@ -692,6 +692,43 @@
                     "type": "object",
                     "additionalProperties": true
                 },
+                "autoscaling": {
+                    "type": "object",
+                    "properties": {
+                        "behavior": {
+                            "description": "Scaling behavior of the HorizontalPodAutoscaler",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "enabled": {
+                            "description": "Specifies whether a Horizontal Pod Autoscaler should be created for the server. Needs the metrics server and `ReadWriteMany` `persistence.data` or an `existingClaim`. Requires at least one of the two utilization targets",
+                            "type": "boolean"
+                        },
+                        "maxReplicas": {
+                            "description": "Maximum number of replicas",
+                            "type": "integer"
+                        },
+                        "minReplicas": {
+                            "description": "Minimum number of replicas",
+                            "type": "integer"
+                        },
+                        "targetCPUUtilizationPercentage": {
+                            "description": "Target average CPU utilization in percent. Empty disables the CPU metric",
+                            "type": [
+                                "integer",
+                                "string"
+                            ]
+                        },
+                        "targetMemoryUtilizationPercentage": {
+                            "description": "Target average memory utilization in percent. Empty disables the memory metric",
+                            "type": [
+                                "integer",
+                                "string"
+                            ]
+                        }
+                    },
+                    "additionalProperties": false
+                },
                 "env": {
                     "description": "Additional environment variables as a map of variable name to a value, or to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name: my-secret, key: my-key}}`. An entry replaces the chart's variable of the same name. Use it for every `UMSEITIG_*` setting without its own key, e.g. `UMSEITIG_MAX_FILE_MB`",
                     "type": "object",
@@ -860,6 +897,30 @@
                     "type": "object",
                     "additionalProperties": true
                 },
+                "podDisruptionBudget": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": {
+                            "description": "Create a PodDisruptionBudget for the server. Useful with 2+ replicas",
+                            "type": "boolean"
+                        },
+                        "maxUnavailable": {
+                            "description": "Maximum number of unavailable pods, used if `minAvailable` is not set. `0` blocks voluntary evictions, which makes node drains wait until the pod is moved manually",
+                            "type": [
+                                "integer",
+                                "string"
+                            ]
+                        },
+                        "minAvailable": {
+                            "description": "Minimum number of available pods, e.g. `1`. Takes precedence over `maxUnavailable` if set. Empty is unset; `0` is a valid value",
+                            "type": [
+                                "integer",
+                                "string"
+                            ]
+                        }
+                    },
+                    "additionalProperties": false
+                },
                 "podLabels": {
                     "description": "Labels to add to the server pods",
                     "type": "object",
@@ -980,6 +1041,48 @@
                 },
                 "name": {
                     "description": "Name of the service account to use. If not set and `create` is `true`, a name is generated using the fullname template",
+                    "type": "string"
+                }
+            },
+            "additionalProperties": false
+        },
+        "serviceMonitor": {
+            "type": "object",
+            "properties": {
+                "annotations": {
+                    "description": "Annotations to add to the ServiceMonitor",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "enabled": {
+                    "description": "Specifies whether a Prometheus Operator ServiceMonitor should be created for the server. It scrapes `/metrics` with `metricsToken`, so that is required",
+                    "type": "boolean"
+                },
+                "interval": {
+                    "description": "Scrape interval",
+                    "type": "string"
+                },
+                "labels": {
+                    "description": "Extra labels to add to the ServiceMonitor, e.g. the release label your Prometheus selects on",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "metricRelabelings": {
+                    "description": "Relabeling rules applied to the samples before ingestion, in the Prometheus Operator `metricRelabelings` format",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "relabelings": {
+                    "description": "Relabeling rules applied to the targets before scraping, in the Prometheus Operator `relabelings` format",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "scrapeTimeout": {
+                    "description": "Scrape timeout",
                     "type": "string"
                 }
             },

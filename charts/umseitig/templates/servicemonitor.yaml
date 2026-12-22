@@ -1,0 +1,38 @@
+{{- if .Values.serviceMonitor.enabled }}
+{{- $token := (include "umseitig.secretKeyRef" (dict "root" $ "secret" .Values.metricsToken "path" "metricsToken" "key" "metrics-token" "managedName" (include "umseitig.appSecretName" $)) | fromYaml).secretKeyRef }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "umseitig.fullname" . }}
+  labels:
+    {{- include "umseitig.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.serviceMonitor.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "umseitig.componentSelectorLabels" (dict "root" $ "component" "server") | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      authorization:
+        credentials:
+          name: {{ $token.name | quote }}
+          key: {{ $token.key | quote }}
+      interval: {{ .Values.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+      {{- with .Values.serviceMonitor.relabelings }}
+      relabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.serviceMonitor.metricRelabelings }}
+      metricRelabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

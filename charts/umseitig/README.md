@@ -122,6 +122,18 @@ A required setting that has neither fails rendering and names the key and the op
 | postgres.sslMode | string | `""` | TLS mode of the database connection (libpq `sslmode`), one of `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`. Empty uses `require`. Set `disable` for a database without TLS |
 | postgres.caSecretKeyRef | object | `{"key":"","name":""}` | Secret with the CA certificate (PEM) of the database server, as `name` and `key` (default `ca.crt`). Required for `verify-ca`; `verify-full` without it needs a publicly trusted certificate |
 
+### Monitoring
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| serviceMonitor.enabled | bool | `false` | Specifies whether a Prometheus Operator ServiceMonitor should be created for the server. It scrapes `/metrics` with `metricsToken`, so that is required |
+| serviceMonitor.annotations | object | `{}` | Annotations to add to the ServiceMonitor |
+| serviceMonitor.labels | object | `{}` | Extra labels to add to the ServiceMonitor, e.g. the release label your Prometheus selects on |
+| serviceMonitor.interval | string | `"30s"` | Scrape interval |
+| serviceMonitor.scrapeTimeout | string | `"10s"` | Scrape timeout |
+| serviceMonitor.relabelings | list | `[]` | Relabeling rules applied to the targets before scraping, in the Prometheus Operator `relabelings` format |
+| serviceMonitor.metricRelabelings | list | `[]` | Relabeling rules applied to the samples before ingestion, in the Prometheus Operator `metricRelabelings` format |
+
 ### Extras
 
 | Key | Type | Default | Description |
@@ -179,6 +191,15 @@ A required setting that has neither fails rendering and names the key and the op
 | server.networkPolicy.ingressFrom | list | `[]` | Peers allowed to reach the port `http`, in the NetworkPolicy `from` format, e.g. the namespace of the Ingress controller. Rendered with `tpl`. Empty allows all sources. The Helm test pod needs a peer here too |
 | server.networkPolicy.egress.enabled | bool | `false` | Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress` |
 | server.networkPolicy.egress.extraEgress | list | `[]` | Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, the SSO provider, Immich and external AI readers. Rendered with `tpl` |
+| server.autoscaling.enabled | bool | `false` | Specifies whether a Horizontal Pod Autoscaler should be created for the server. Needs the metrics server and `ReadWriteMany` `persistence.data` or an `existingClaim`. Requires at least one of the two utilization targets |
+| server.autoscaling.minReplicas | int | `2` | Minimum number of replicas |
+| server.autoscaling.maxReplicas | int | `4` | Maximum number of replicas |
+| server.autoscaling.targetCPUUtilizationPercentage | int | `80` | Target average CPU utilization in percent. Empty disables the CPU metric |
+| server.autoscaling.targetMemoryUtilizationPercentage | string | `""` | Target average memory utilization in percent. Empty disables the memory metric |
+| server.autoscaling.behavior | object | `{}` | Scaling behavior of the HorizontalPodAutoscaler |
+| server.podDisruptionBudget.enabled | bool | `false` | Create a PodDisruptionBudget for the server. Useful with 2+ replicas |
+| server.podDisruptionBudget.minAvailable | string | `""` | Minimum number of available pods, e.g. `1`. Takes precedence over `maxUnavailable` if set. Empty is unset; `0` is a valid value |
+| server.podDisruptionBudget.maxUnavailable | int | `1` | Maximum number of unavailable pods, used if `minAvailable` is not set. `0` blocks voluntary evictions, which makes node drains wait until the pod is moved manually |
 | server.resources | object | `{"limits":{"cpu":"2","memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}` | CPU and memory requests and limits of the container. Not measured: the requests are the idle usage seen in the compose setup, the limits leave room for uploads and exports. See [Value shapes](#value-shapes) |
 | server.startupProbe | object | `{"failureThreshold":120,"httpGet":{"path":"/health/live","port":"http"},"periodSeconds":5,"timeoutSeconds":5}` | Startup probe configuration. `null` disables the probe. The server migrates the database before it listens, so the probe allows 10 minutes. See [Value shapes](#value-shapes) |
 | server.livenessProbe | object | `{"httpGet":{"path":"/health/live","port":"http"},"periodSeconds":10,"timeoutSeconds":5}` | Liveness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes) |

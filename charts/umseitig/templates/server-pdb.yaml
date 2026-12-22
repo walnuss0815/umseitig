@@ -1,0 +1,19 @@
+{{- if .Values.server.podDisruptionBudget.enabled }}
+{{- $b := .Values.server.podDisruptionBudget }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "umseitig.fullname" . }}-server
+  labels:
+    {{- include "umseitig.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  {{- if include "umseitig.isSet" $b.minAvailable }}
+  minAvailable: {{ $b.minAvailable }}
+  {{- else }}
+  maxUnavailable: {{ $b.maxUnavailable }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "umseitig.componentSelectorLabels" (dict "root" $ "component" "server") | nindent 6 }}
+{{- end }}
