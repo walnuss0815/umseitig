@@ -60,6 +60,10 @@ def end_user_sessions(db: Session, user_id: uuid.UUID, except_token: str | None 
     db.execute(stmt)
 
 
+def delete_expired_sessions(db: Session, now: datetime) -> None:
+    db.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
+
+
 def set_cookie(response: Response, token: str, settings: Settings) -> None:
     response.set_cookie(
         COOKIE_NAME,

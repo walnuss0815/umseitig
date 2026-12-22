@@ -2,14 +2,17 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
 
+from umseitig.auth.sessions import create_session
 from umseitig.config import Settings
 from umseitig.jobs import worker
+from umseitig.models import LoginSession, User
 
 
 def old_file(path: Path, age: timedelta) -> Path:
@@ -65,3 +68,22 @@ def test_running_worker_removes_stale_tmp_files_hourly(
     thread.join(10)
     assert not late.exists()
 
+
+def test_worker_deletes_expired_login_sessions_only(
+    settings: Settings, db: Session, make_user: Callable[..., User]
+) -> None:
+    user = make_user("viewer")
+    create_session(db, user)
+    create_session(db, user)
+    db.commit()
+    expired, valid = db.scalars(select(LoginSession)).all()
+    expired.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+    kept = valid.id
+
+    def ids() -> list[object]:
+        db.rollback()  # no read snapshot that hides the worker's delete
+        return list(db.scalars(select(LoginSession.id)))
+
+    run_until(settings, lambda: ids() == [kept])
+    assert ids() == [kept]

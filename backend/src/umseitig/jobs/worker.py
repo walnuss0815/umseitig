@@ -20,6 +20,7 @@ from umseitig.ai.readers_config import sync_config_reader
 from umseitig.analysis import front as _front  # noqa: F401  (registers analysis.front)
 from umseitig.analysis import pairs as _pairs  # noqa: F401  (registers duplicates.search)
 from umseitig.analysis.schedule import schedule_search
+from umseitig.auth.sessions import delete_expired_sessions
 from umseitig.config import Settings
 from umseitig.db import make_engine
 from umseitig.export import job as _export_job  # noqa: F401  (registers export.run)
@@ -153,6 +154,11 @@ def run_worker(
                 sweep_tmp(settings.data_dir, now=now.timestamp())
             except Exception:
                 log.exception("could not clean data/tmp")
+            try:
+                with Session(engine) as db, db.begin():
+                    delete_expired_sessions(db, now)
+            except Exception:
+                log.exception("could not delete the expired login sessions")
             queue.purge_finished(engine, now)
             last_purge = now
 
