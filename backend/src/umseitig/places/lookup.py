@@ -76,13 +76,14 @@ def lookup(
         return []
     uri = f"{db_path.resolve().as_uri()}?mode=ro&immutable=1"
     where = "n.norm >= :q AND n.norm < :q || char(1114111)" if prefix else "n.norm = :q"
+    cap = " LIMIT 50" if prefix else ""
     try:
         with closing(sqlite3.connect(uri, uri=True)) as conn:
             rows = conn.execute(
                 "SELECT p.id, p.name, p.country, p.admin1, p.latitude, p.longitude, p.population,"  # noqa: S608
                 " p.feature_code, n.name, n.historic, n.norm = :q"
                 f" FROM place_name n JOIN place p ON p.id = n.place_id WHERE {where}"
-                " ORDER BY n.norm = :q DESC, p.population DESC LIMIT 50",
+                " ORDER BY n.norm = :q DESC, p.population DESC, p.id, n.norm" + cap,
                 {"q": norm},
             ).fetchall()
     except sqlite3.DatabaseError as error:

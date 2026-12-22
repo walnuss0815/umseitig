@@ -1,3 +1,4 @@
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
@@ -73,6 +74,25 @@ def test_geonames_prefix_search(places_db: Path) -> None:
     ]
     assert [c.match for c in lookup("Neustadt", db_path=places_db, prefix=True)] == ["exact"] * 4
     assert [c.name for c in lookup("wr", db_path=places_db, prefix=True)] == ["Wrocław"]
+
+
+def test_near_country_sees_every_exact_hit(tmp_path: Path) -> None:
+    path = tmp_path / "many.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            "CREATE TABLE place (id INTEGER PRIMARY KEY, name, ascii_name, country, admin1,"
+            " feature_code, population, latitude, longitude);"
+            "CREATE TABLE place_name (norm, place_id, name, historic,"
+            " PRIMARY KEY (norm, place_id)) WITHOUT ROWID;"
+        )
+        for i in range(1, 61):
+            country = "AT" if i == 60 else "DE"
+            conn.execute(
+                "INSERT INTO place VALUES (?, 'Neustadt', 'Neustadt', ?, NULL, 'PPL', ?, 0, 0)",
+                (i, country, 1000 - i),
+            )
+            conn.execute("INSERT INTO place_name VALUES ('neustadt', ?, 'Neustadt', 0)", (i,))
+    assert lookup("Neustadt", db_path=path, near_country="AT")[0].country == "AT"
 
 
 def test_search_lists_custom_places_first(db: Session, places_db: Path) -> None:
