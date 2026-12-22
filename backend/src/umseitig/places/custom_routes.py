@@ -5,14 +5,15 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from pydantic.json_schema import SkipJsonSchema
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
-from umseitig.db import DbSession
+from umseitig.db import DbSession, lock_rows
 from umseitig.imports.schemas import AlbumRef
-from umseitig.library.photos import refuse
-from umseitig.models import CustomPlace, User
+from umseitig.library.photos import bulk_edit, refuse
+from umseitig.library.schemas import BulkIn, BulkItem, BulkSet, PlaceIn
+from umseitig.models import Album, CustomPlace, Photo, User
 from umseitig.places.custom import lock_names, taken
 from umseitig.places.normalise import place_key
 
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/api/v1/custom-places")
 Viewer = Annotated[User, Depends(require_role(Role.viewer))]
 Editor = Annotated[User, Depends(require_role(Role.editor))]
 MAX_ALIASES = 50
+APPLY_LIMIT = 1000
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Aliases = Annotated[list[Text], Field(max_length=MAX_ALIASES)]
 Latitude = Annotated[float, Field(ge=-90, le=90)]
@@ -77,6 +79,25 @@ class CustomPlaceSaved(BaseModel):
     albums: list[AlbumRef]
 
 
+class OldPlace(BaseModel):
+    name: str
+    latitude: Latitude
+    longitude: Longitude
+
+
+class ApplyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    old: OldPlace
+
+
+class ApplyOut(BaseModel):
+    batch_id: uuid.UUID | None
+    changed: int
+    remaining: int
+    albums: list[AlbumRef]
+
+
 def _aliases(name: str, aliases: list[str]) -> list[str]:
     """Without duplicates by `place_key` and without the place's own name."""
     seen = {place_key(name)}
@@ -100,6 +121,40 @@ def _get(db: Session, place_id: uuid.UUID) -> CustomPlace:
     if place is None:
         raise HTTPException(status_code=404, detail="not_found")
     return place
+
+
+def _affected(db: Session, old: OldPlace, new: OldPlace) -> list[Photo]:
+    """The photos at the old coordinates that the new coordinates or a rename would change."""
+    photos = db.scalars(
+        select(Photo)
+        .where(
+            Photo.visible.is_(True),
+            Photo.deleted_at.is_(None),
+            Photo.latitude == old.latitude,
+            Photo.longitude == old.longitude,
+        )
+        .order_by(Photo.id)
+    )
+    moved = (old.latitude, old.longitude) != (new.latitude, new.longitude)
+    renamed = place_key(old.name) != place_key(new.name)
+    return [p for p in photos if moved or (renamed and _named(p, old))]
+
+
+def _named(photo: Photo, old: OldPlace) -> bool:
+    return photo.place_name is not None and place_key(photo.place_name) == place_key(old.name)
+
+
+def _albums_at(db: Session, old: OldPlace) -> list[AlbumRef]:
+    found = db.execute(
+        select(Album.id, Album.name)
+        .where(Album.latitude == old.latitude, Album.longitude == old.longitude)
+        .order_by(func.lower(Album.name), Album.id)
+    )
+    return [AlbumRef(id=i, name=n) for i, n in found]
+
+
+def _spot(place: CustomPlace) -> OldPlace:
+    return OldPlace(name=place.name, latitude=place.latitude, longitude=place.longitude)
 
 
 @router.get("")
@@ -134,6 +189,7 @@ def patch_custom_place(
     if place.version != body.version:
         current = CustomPlaceOut.model_validate(place).model_dump(mode="json")
         raise refuse(409, "version_conflict", current=current)
+    old = _spot(place)
     name = body.name or place.name
     aliases = _aliases(name, place.aliases if body.aliases is None else body.aliases)
     _check(db, [name, *aliases], place)
@@ -142,7 +198,34 @@ def patch_custom_place(
         place.latitude, place.longitude = body.latitude, body.longitude
     place.version += 1
     db.flush()
-    return CustomPlaceSaved(place=CustomPlaceOut.model_validate(place), photo_count=0, albums=[])
+    new = _spot(place)
+    changed = old != new
+    return CustomPlaceSaved(
+        place=CustomPlaceOut.model_validate(place),
+        photo_count=len(_affected(db, old, new)) if changed else 0,
+        albums=_albums_at(db, old) if changed else [],
+    )
+
+
+@router.post("/{place_id}/apply")
+def apply_custom_place(place_id: uuid.UUID, body: ApplyIn, user: Editor, db: DbSession) -> ApplyOut:
+    lock_rows(db, CustomPlace, [place_id])
+    new = _spot(_get(db, place_id))
+    old = body.old
+    batch = uuid.uuid4()
+    groups: dict[str | None, list[BulkItem]] = {}
+    for photo in _affected(db, old, new)[:APPLY_LIMIT]:
+        name = new.name if _named(photo, old) else photo.place_name
+        groups.setdefault(name, []).append(BulkItem(photo_id=photo.id, version=photo.version))
+    for name, items in groups.items():
+        place = PlaceIn(name=name, latitude=new.latitude, longitude=new.longitude)
+        bulk_edit(db, user, BulkIn(items=items, set=BulkSet(place=place)), batch=batch)
+    return ApplyOut(
+        batch_id=batch if groups else None,
+        changed=sum(len(items) for items in groups.values()),
+        remaining=len(_affected(db, old, new)),
+        albums=_albums_at(db, old),
+    )
 
 
 @router.delete("/{place_id}", status_code=204)

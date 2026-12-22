@@ -447,7 +447,7 @@ def patch_photo(db: Session, user: User, photo_id: uuid.UUID, body: PhotoPatch) 
     return photo_out(db, photo, quality=True)
 
 
-def bulk_edit(db: Session, user: User, body: BulkIn) -> BulkResult:
+def bulk_edit(db: Session, user: User, body: BulkIn, batch: uuid.UUID | None = None) -> BulkResult:
     # shortcut: several queries per photo in bulk, preload memberships and tags if 1000-item bulks
     # get slow
     ops = body.set
@@ -462,7 +462,7 @@ def bulk_edit(db: Session, user: User, body: BulkIn) -> BulkResult:
     ]
     if stale:
         raise refuse(409, "version_conflict", photo_ids=_ids(stale))
-    batch = uuid.uuid4()
+    batch = batch or uuid.uuid4()
     for item in sorted(body.items, key=lambda i: i.photo_id):
         photo = photos[item.photo_id]
         edits: dict[str, Any] = {}

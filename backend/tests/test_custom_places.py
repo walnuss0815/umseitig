@@ -1,6 +1,7 @@
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -16,7 +17,7 @@ from tests.modelhelpers import MODEL
 from tests.suggesthelpers import make_album, make_photo
 from umseitig.config import Settings
 from umseitig.db import _config, migrate
-from umseitig.models import CustomPlace, Reading, Suggestion
+from umseitig.models import ChangeLog, CustomPlace, Photo, Reading, Suggestion
 from umseitig.places.custom import known_places, lock_names, taken
 
 
@@ -352,3 +353,143 @@ def test_two_writers_cannot_both_take_the_same_new_name(engine: Engine) -> None:
     first.join()
     second.join()
     assert sorted(results) == ["False:False", "True:True"]
+
+
+OLD = {"name": "Grandma's house", "latitude": 51.1, "longitude": 17.0}
+OLD_SPOT = {"latitude": 51.1, "longitude": 17.0}
+UNDO = "/api/v1/changes/{}/undo"
+
+
+def spot(photo: Photo) -> tuple[str | None, float | None, float | None]:
+    return photo.place_name, photo.latitude, photo.longitude
+
+
+def photo_at(db: Session, name: str | None, *, at: bool = True, **fields: Any) -> Photo:
+    photo = Photo(
+        visible=True,
+        place_name=name,
+        latitude=51.1 if at else None,
+        longitude=17.0 if at else None,
+        **fields,
+    )
+    db.add(photo)
+    db.commit()
+    return photo
+
+
+def test_patch_counts_the_photos_an_apply_would_change_and_lists_albums(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    for name, at, gone in [
+        ("Grandma's house", True, False),
+        ("Oma's", True, False),
+        ("Grandma's house", False, False),
+        ("Grandma's house", True, True),
+    ]:
+        photo_at(db, name, at=at, deleted_at=datetime.now(UTC) if gone else None)
+    album = make_album(db, place_name="Oma", latitude=51.1, longitude=17.0)
+    make_album(db, place_name="Elsewhere", latitude=1.0, longitude=2.0)
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    url = f"{URL}/{place['id']}"
+    r = editor.patch(url, json={"version": 1, "name": "Omas Haus"})
+    assert (r.status_code, r.json()["photo_count"]) == (200, 1)
+    assert r.json()["albums"] == [{"id": str(album.id), "name": "Album"}]
+    r = editor.patch(url, json={"version": 2, "latitude": 51.2, "longitude": 17.1})
+    assert r.json()["photo_count"] == 2
+    r = editor.patch(url, json={"version": 3, "aliases": ["Oma"]})
+    assert (r.json()["photo_count"], r.json()["albums"]) == (0, [])
+
+
+def test_apply_moves_and_renames_only_what_it_should(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    a = photo_at(db, "Grandma's house")
+    b = photo_at(db, "Oma's")
+    c = photo_at(db, "Grandma's house", at=False)
+    d = photo_at(db, "Grandma's house", deleted_at=datetime.now(UTC))
+    album = make_album(db, place_name="Grandma's house", latitude=51.1, longitude=17.0)
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    patch = {"version": 1, "name": "Omas Haus", "latitude": 51.2, "longitude": 17.1}
+    editor.patch(f"{URL}/{place['id']}", json=patch)
+    r = editor.post(f"{URL}/{place['id']}/apply", json={"old": OLD})
+    out = r.json()
+    assert (r.status_code, out["changed"], out["remaining"]) == (200, 2, 0)
+    assert out["albums"] == [{"id": str(album.id), "name": "Album"}]
+    db.expire_all()
+    assert spot(a) == ("Omas Haus", 51.2, 17.1)
+    assert spot(b) == ("Oma's", 51.2, 17.1)
+    assert spot(c) == ("Grandma's house", None, None)
+    assert spot(d) == ("Grandma's house", 51.1, 17.0)
+    assert (album.place_name, album.latitude, album.longitude) == ("Grandma's house", 51.1, 17.0)
+    changes = db.scalars(select(ChangeLog)).all()
+    assert [str(c.batch_id) for c in changes] == [out["batch_id"]] * 2
+    assert editor.post(UNDO.format(out["batch_id"])).status_code == 200
+    db.expire_all()
+    assert spot(a) == ("Grandma's house", 51.1, 17.0)
+    assert spot(b) == ("Oma's", 51.1, 17.0)
+
+
+def test_apply_beyond_a_thousand_photos_goes_in_rounds_and_ends(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    db.add_all(Photo(visible=True, **OLD_SPOT, place_name="Grandma's house") for _ in range(1001))
+    db.add_all(Photo(visible=True, **OLD_SPOT, place_name="Oma's") for _ in range(5))
+    db.commit()
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    editor.patch(f"{URL}/{place['id']}", json={"version": 1, "name": "Omas Haus"})
+    url = f"{URL}/{place['id']}/apply"
+    first, second, third = (editor.post(url, json={"old": OLD}).json() for _ in range(3))
+    assert [(x["changed"], x["remaining"]) for x in (first, second, third)] == [
+        (1000, 1),
+        (1, 0),
+        (0, 0),
+    ]
+    assert third["batch_id"] is None
+    names = Counter(db.scalars(select(Photo.place_name)))
+    assert names == {"Omas Haus": 1001, "Oma's": 5}
+    for out in (second, first):
+        assert editor.post(UNDO.format(out["batch_id"])).status_code == 200
+    db.expire_all()
+    assert Counter(db.scalars(select(Photo.place_name))) == {"Grandma's house": 1001, "Oma's": 5}
+
+
+def test_apply_and_undo_respect_edits_made_meanwhile(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    a = photo_at(db, "Grandma's house")
+    b = photo_at(db, "Grandma's house")
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    url = f"{URL}/{place['id']}"
+    editor.patch(url, json={"version": 1, "name": "Omas Haus"})
+    r = editor.patch(
+        f"/api/v1/photos/{a.id}", json={"version": 1, "place": OLD | {"name": "Bei Oma"}}
+    )
+    assert r.status_code == 200
+    r = editor.post(f"{url}/apply", json={"old": OLD})
+    out = r.json()
+    assert (out["changed"], out["remaining"]) == (1, 0)
+    db.expire_all()
+    assert (a.place_name, b.place_name) == ("Bei Oma", "Omas Haus")
+    r = editor.patch(url, json={"version": 1, "name": "Again"})
+    assert (r.status_code, r.json()["detail"]) == (409, "version_conflict")
+    r = editor.patch(f"/api/v1/photos/{b.id}", json={"version": 2, "place": {"name": "Anders"}})
+    assert r.status_code == 200
+    r = editor.post(UNDO.format(out["batch_id"]))
+    assert (r.status_code, r.json()["detail"]) == (409, "changed_since")
+    db.expire_all()
+    assert b.place_name == "Anders"
+
+
+def test_apply_checks_the_place_and_the_role(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    url = f"{URL}/{place['id']}/apply"
+    assert editor.post(f"{URL}/{uuid.uuid4()}/apply", json={"old": OLD}).status_code == 404
+    assert editor.post(url, json={"old": OLD | {"latitude": 91}}).status_code == 422
+    assert login_as("viewer").post(url, json={"old": OLD}).status_code == 403

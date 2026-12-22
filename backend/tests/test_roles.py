@@ -117,6 +117,12 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("PATCH", "/api/v1/custom-places/{custom_place}", {"version": 1, "aliases": ["Alt"]}, "editor"),
     ("DELETE", "/api/v1/custom-places/{custom_place}", None, "editor"),
     ("POST", "/api/v1/custom-places/{custom_place}/aliases", {"alias": "Oma"}, "editor"),
+    (
+        "POST",
+        "/api/v1/custom-places/{custom_place}/apply",
+        {"old": {"name": "Haus", "latitude": 1.0, "longitude": 2.0}},
+        "editor",
+    ),
     ("PATCH", "/api/v1/sides/{side}", {"rotation": 90, "version": 1}, "editor"),
     ("GET", "/api/v1/settings/export", None, "admin"),
     ("PUT", "/api/v1/settings/export", {"content_language": "en"}, "admin"),

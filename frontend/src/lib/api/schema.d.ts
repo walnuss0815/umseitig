@@ -359,6 +359,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/custom-places/{place_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Custom Place */
+        post: operations["apply_custom_place_api_v1_custom_places__place_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dates/parse": {
         parameters: {
             query?: never;
@@ -1630,6 +1647,21 @@ export interface components {
             /** Photo Ids */
             photo_ids?: string[] | null;
         };
+        /** ApplyIn */
+        ApplyIn: {
+            old: components["schemas"]["OldPlace"];
+        };
+        /** ApplyOut */
+        ApplyOut: {
+            /** Albums */
+            albums: components["schemas"]["AlbumRef"][];
+            /** Batch Id */
+            batch_id: string | null;
+            /** Changed */
+            changed: number;
+            /** Remaining */
+            remaining: number;
+        };
         /** AttachIn */
         AttachIn: {
             /**
@@ -2148,6 +2180,15 @@ export interface components {
              * @enum {string}
              */
             pairing_mode: "two_page" | "scan_order" | "fronts_only";
+        };
+        /** OldPlace */
+        OldPlace: {
+            /** Latitude */
+            latitude: number;
+            /** Longitude */
+            longitude: number;
+            /** Name */
+            name: string;
         };
         /** OwnPasswordIn */
         OwnPasswordIn: {
@@ -3930,6 +3971,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomPlaceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_custom_place_api_v1_custom_places__place_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                place_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyOut"];
                 };
             };
             /** @description Validation Error */
