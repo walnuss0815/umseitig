@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from umseitig.ai.origin import clear_origin, is_empty, origin_field, over_confirmed, set_origin
@@ -159,6 +159,22 @@ def list_suggestions(
         members = select(AlbumPhoto.photo_id).where(AlbumPhoto.album_id == album_id)
         query = query.where(or_(Suggestion.album_id == album_id, Suggestion.photo_id.in_(members)))
     return outputs(db, list(db.scalars(query)))
+
+
+def open_count(db: Session) -> int:
+    """Photos the review without an album lists: the same condition as `open_suggestions`."""
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Photo)
+            .where(
+                Photo.visible.is_(True),
+                Photo.deleted_at.is_(None),
+                exists().where(Suggestion.photo_id == Photo.id, Suggestion.state == "open"),
+            )
+        )
+        or 0
+    )
 
 
 def _text(value: Any) -> str:

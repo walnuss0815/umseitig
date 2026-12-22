@@ -36,7 +36,7 @@ from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 99  # the three duplicate pair routes are in test_duplicates.py
+ROUTE_COUNT = 100  # the three duplicate pair routes are in test_duplicates.py
 MODEL_URL = "http://models:8080/v1"
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
@@ -132,6 +132,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api/v1/ai/settings", None, "admin"),
     ("PUT", "/api/v1/ai/settings", {"auto_save_dates": False}, "admin"),
     ("GET", "/api/v1/suggestions", None, "editor"),
+    ("GET", "/api/v1/suggestions/count", None, "editor"),
     ("POST", "/api/v1/suggestions/{suggestion}/accept", {"version": 1}, "editor"),
     ("POST", "/api/v1/suggestions/{suggestion}/ignore", None, "editor"),
     ("POST", "/api/v1/photos/{photo}/suggestions/accept-all", {"version": 1}, "editor"),

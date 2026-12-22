@@ -1115,6 +1115,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/suggestions/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Suggestions
+         * @description The number of photos with an open suggestion: the badge of the review.
+         */
+        get: operations["count_suggestions_api_v1_suggestions_count_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/suggestions/{suggestion_id}/accept": {
         parameters: {
             query?: never;
@@ -2594,6 +2614,11 @@ export interface components {
              * Format: uuid
              */
             reading_id: string;
+        };
+        /** SuggestionCount */
+        SuggestionCount: {
+            /** Open Count */
+            open_count: number;
         };
         /** SuggestionOut */
         SuggestionOut: {
@@ -5269,6 +5294,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    count_suggestions_api_v1_suggestions_count_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionCount"];
                 };
             };
         };

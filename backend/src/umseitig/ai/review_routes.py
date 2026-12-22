@@ -44,6 +44,10 @@ class PeriodOut(BaseModel):
     batch_id: uuid.UUID
 
 
+class SuggestionCount(BaseModel):
+    open_count: int
+
+
 class UndoAutoIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -65,6 +69,12 @@ def list_suggestions(
     return review.list_suggestions(
         db, album_id=album_id, photo_id=photo_id, state=state, limit=limit
     )
+
+
+@router.get("/suggestions/count")
+def count_suggestions(_: Editor, db: DbSession) -> SuggestionCount:
+    """The number of photos with an open suggestion: the badge of the review."""
+    return SuggestionCount(open_count=review.open_count(db))
 
 
 @router.post("/suggestions/{suggestion_id}/accept")

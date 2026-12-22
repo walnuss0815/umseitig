@@ -161,6 +161,33 @@ def test_list_hides_trashed_photos(db: Session, settings: Settings, login_as: Lo
     assert login_as("editor").get("/api/v1/suggestions").json() == []
 
 
+def test_count_counts_what_the_review_shows(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    album = make_album(db)
+    shown = make_photo(db, settings, album=album)
+    decided = make_photo(db, settings)
+    trashed = make_photo(db, settings)
+    hidden = make_photo(db, settings)  # visible while its suggestions are made
+    for one in (shown, decided, trashed, hidden):
+        add_reading(db, one.back, back_result(names=("Opa",)))
+        run(db, one.photo)
+    assert suggestions(db, hidden.photo)  # suggest_photo skips invisible photos: hide it after
+    for s in suggestions(db, decided.photo):
+        s.state = "ignored"
+    trashed.photo.deleted_at = trashed.photo.created_at
+    hidden.photo.visible = False
+    side = envelope(db, settings, album)  # the album's own suggestions are not counted
+    add_reading(db, side, envelope_result())
+    run_album(db, album)
+    db.commit()
+
+    response = login_as("editor").get("/api/v1/suggestions/count")
+
+    assert response.status_code == 200
+    assert response.json() == {"open_count": 1}
+
+
 # --- accept ----------------------------------------------------------------------------------
 
 
