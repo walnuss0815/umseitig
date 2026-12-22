@@ -185,7 +185,7 @@ cp -p .env backup/env
 docker compose start umseitig
 ```
 
-The `tar` runs inside the container as the user that owns the files, so it needs no `sudo` and keeps the ownership. Copy the `backup` folder to another machine or disk. It contains the secret key (`env`): keep it private.
+The `tar` runs inside the container as the user that owns the files, so it needs no `sudo` and keeps the ownership. Check that the archive is complete (`tar -tf backup/data.tar > /dev/null && echo ok` prints `ok`); a full disk leaves a cut-off file. Copy the `backup` folder to another machine or disk. It contains the secret key (`env`): keep it private.
 
 ### Backup with Kubernetes and PostgreSQL
 
@@ -238,6 +238,8 @@ kubectl exec umseitig-data-copy -- tar -C /data --exclude=./tmp -cpf - . > data.
 kubectl delete pod umseitig-data-copy
 kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=1
 ```
+
+Check the archive with `tar -tf data.tar > /dev/null && echo ok`, and that `umseitig.dump` is not empty.
 
 Store the secret key as well, from your password manager or from the Secret: `kubectl get secret umseitig-secrets -o jsonpath='{.data.secret-key}' | base64 -d`. Keep the output private.
 
