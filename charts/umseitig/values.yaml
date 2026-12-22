@@ -752,7 +752,7 @@ models:
     # -- Image pull policy of the model server
     # @section -- Models
     pullPolicy: IfNotPresent  # @schema enum:[Always,IfNotPresent,Never]
-    # renovate: datasource=docker depName=ghcr.io/ggml-org/llama.cpp versioning=regex:^server-v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
+    # renovate: datasource=docker depName=ghcr.io/ggml-org/llama.cpp
     # -- Image tag of the model server. The tag selects the build: `server-v…`
     # runs on a CPU, `server-vulkan-v…` on an Intel or AMD GPU and
     # `server-cuda-v…` on an NVIDIA GPU. A GPU also needs
