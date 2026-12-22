@@ -108,9 +108,9 @@ You can also bring scans in through the browser, for example photos you took wit
 2. Press **Drop scans here or choose files (Scans hierher ziehen oder Dateien auswählen)**. On a phone you can pick from the gallery or the file manager, or take a picture.
 3. Choose the album under **Album (Album)** (or **No album (Kein Album)**) and press **Upload (Hochladen)**.
 
-All uploaded files form one load and are paired like scans in the import folder, in scan order: front, back, front, back.
+All uploaded files form one load and are paired like scans in the import folder: by file name in natural order (`IMG_2` before `IMG_10`), not in the order you picked them, as front, back, front, back. Take or name the files so that the front comes first, for example `IMG_0001` front, `IMG_0002` back, `IMG_0003` front, `IMG_0004` back. If a pair is wrong, the import check shows a warning and **Swap (Tauschen)** or **Shift from here (Ab hier verschieben)** fixes it.
 
-_Add a back with the phone._ on a pair that has no back, in the session screen or in the import check, press **Add back (Rückseite hinzufügen)**. Your phone offers the camera or a file. Take a picture of the back, straight from above and with good light; the back is attached to that photo.
+_Add a back with the phone._ On a pair that has no back, in the session screen or in the import check, press **Add back (Rückseite hinzufügen)**. Your phone offers the camera or a file. Take a picture of the back, straight from above and with good light; the back is attached to that photo.
 
 ## Photos and dates
 
@@ -253,9 +253,9 @@ Exporting turns photos into files that carry their information. Every exported f
 
 What is not exported: the back (never), the album (it only decides the folder or the Immich album), and the quality rating. Photos without a date have `undated` in their file name.
 
-_Download a single photo._ on the photo page press **Download JPEG (JPEG herunterladen)** for the exported file, or **Download original (Original herunterladen)** for the scan as it came from the scanner.
+_Download a single photo._ On the photo page press **Download JPEG (JPEG herunterladen)** for the exported file, or **Download original (Original herunterladen)** for the scan as it came from the scanner.
 
-_Download several photos as a ZIP._ select photos and press **Download (Herunterladen)**. A ZIP holds up to 1000 photos, one folder per album.
+_Download several photos as a ZIP._ Select photos and press **Download (Herunterladen)**. A ZIP holds up to 1000 photos, one folder per album.
 
 _Send an album to a folder or to Immich._
 
