@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { invalidateAll } from '$app/navigation';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
@@ -28,6 +29,7 @@
 
 <div class="grid gap-4 p-4">
 	<div class="flex items-center justify-between gap-2">
+		<PageTitle title={m.users_title()} />
 		<h1 class="text-xl font-semibold">{m.users_title()}</h1>
 		<Button onclick={() => (dialog = { kind: 'create' })}>
 			<PlusIcon aria-hidden="true" />

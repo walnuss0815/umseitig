@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
@@ -69,6 +70,7 @@
 			{m.exports_title()}
 		</a>
 	</p>
+	<PageTitle title={m.export_run_title()} />
 	<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.export_run_title()}</h1>
 
 	{#if updateFailed && run}

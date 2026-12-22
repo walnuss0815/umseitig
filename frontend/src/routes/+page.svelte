@@ -8,6 +8,7 @@
 </script>
 
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -54,6 +55,7 @@
 </script>
 
 <div class="grid gap-4 p-4">
+	<PageTitle title={m.photos_title()} />
 	<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.photos_title()}</h1>
 	<FilterBar {query} albums={data.albums} tags={data.tags} editor={canEdit} onchange={filter} />
 	{#if canEdit && query.open_suggestions}

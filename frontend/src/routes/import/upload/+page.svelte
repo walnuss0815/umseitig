@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import UploadIcon from '@lucide/svelte/icons/upload';
@@ -72,6 +73,7 @@
 </script>
 
 <div class="mx-auto grid max-w-2xl gap-6 p-4">
+	<PageTitle title={m.upload_title()} />
 	<h1 class="text-xl font-semibold">{m.upload_title()}</h1>
 
 	<Card.Root>

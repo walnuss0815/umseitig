@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
@@ -114,6 +115,7 @@
 </script>
 
 <div class="grid gap-4 p-4">
+	<PageTitle title={m.trash_title()} />
 	<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.trash_title()}</h1>
 	<p class="text-sm text-muted-foreground">{m.trash_intro()}</p>
 

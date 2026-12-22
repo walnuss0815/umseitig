@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
@@ -67,6 +68,7 @@
 		<header class="grid gap-4 sm:grid-cols-[14rem_1fr]">
 			<AlbumCover cover={album.cover} alt={m.album_cover_alt({ name: album.name })} />
 			<div class="grid content-start gap-2">
+				<PageTitle title={album.name} />
 				<h1 class="text-xl font-semibold break-words">{album.name}</h1>
 				<p class="text-sm text-muted-foreground">
 					{countsText(album.photo_count, album.dated_count, album.reviewed_count)}

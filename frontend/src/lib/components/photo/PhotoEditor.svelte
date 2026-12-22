@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
@@ -485,6 +486,7 @@
 				{/if}
 			{/await}
 		</div>
+		<PageTitle title={m.photopage_title()} />
 		<h1 class="text-xl font-semibold">{m.photopage_title()}</h1>
 		{#if photo.deleted_at}
 			<p role="status" class="rounded-lg border border-amber-500 p-3 text-sm">

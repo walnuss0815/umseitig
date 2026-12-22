@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { invalidate } from '$app/navigation';
 	import AuthWarnings from '#lib/components/auth/AuthWarnings.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -43,6 +44,7 @@
 </script>
 
 <div class="mx-auto grid max-w-xl gap-4 p-4">
+	<PageTitle title={m.signin_title()} />
 	<h1 class="text-xl font-semibold">{m.signin_title()}</h1>
 
 	{#if !settings}

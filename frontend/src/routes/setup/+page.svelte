@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -54,6 +55,7 @@
 <main class="grid min-h-screen place-items-center p-4">
 	<Card.Root class="w-full max-w-sm">
 		<Card.Header>
+			<PageTitle title={m.setup_title()} />
 			<Card.Title><h1>{m.setup_title()}</h1></Card.Title>
 			<Card.Description>
 				{data.auth.local_login ? m.setup_intro() : m.setup_intro_oidc()}

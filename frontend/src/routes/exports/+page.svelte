@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { resolve } from '$app/paths';
 	import { api, type RunOut } from '#lib/api/client.js';
 	import RunSummary from '#lib/components/export/RunSummary.svelte';
@@ -32,6 +33,7 @@
 </script>
 
 <div class="grid gap-4 p-4">
+	<PageTitle title={m.exports_title()} />
 	<h1 class="text-xl font-semibold">{m.exports_title()}</h1>
 
 	{#if updateFailed && runs.length > 0}

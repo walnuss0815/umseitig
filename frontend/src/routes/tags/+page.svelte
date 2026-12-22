@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
@@ -63,6 +64,7 @@
 				{m.albums_title()}
 			</a>
 		</p>
+		<PageTitle title={m.tags_title()} />
 		<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">{m.tags_title()}</h1>
 	</div>
 

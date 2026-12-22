@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
@@ -137,6 +138,7 @@
 			</a>
 		</p>
 		<div class="flex flex-wrap items-baseline justify-between gap-2">
+			<PageTitle title={m.review_title()} />
 			<h1 class="text-xl font-semibold">{m.review_title()}</h1>
 			{#if session.entries.length > 0}
 				<p class="text-sm" data-testid="review-progress">

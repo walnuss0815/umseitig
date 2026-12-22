@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { api, type AiSettings, type ReaderOut } from '#lib/api/client.js';
@@ -83,6 +84,7 @@
 </script>
 
 <div class="mx-auto grid max-w-2xl gap-4 p-4">
+	<PageTitle title={m.ai_title()} />
 	<h1 class="text-xl font-semibold">{m.ai_title()}</h1>
 	<p class="text-sm text-muted-foreground">{m.ai_intro()}</p>
 

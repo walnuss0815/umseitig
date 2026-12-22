@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import KeyboardIcon from '@lucide/svelte/icons/keyboard';
@@ -320,6 +321,7 @@
 <div class="mx-auto grid max-w-4xl gap-6 p-4">
 	<div class="grid gap-1">
 		<div class="flex flex-wrap items-baseline justify-between gap-2">
+			<PageTitle title={m.check_title()} />
 			<h1 bind:this={ops.heading} tabindex="-1" class="text-xl font-semibold">
 				{m.check_title()}
 			</h1>

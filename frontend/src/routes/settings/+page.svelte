@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { setMode, userPrefersMode } from 'mode-watcher';
@@ -96,6 +97,7 @@
 </script>
 
 <div class="mx-auto grid max-w-xl gap-4 p-4">
+	<PageTitle title={m.settings_title()} />
 	<h1 class="text-xl font-semibold">{m.settings_title()}</h1>
 
 	<AuthWarnings warnings={data.warnings} link />

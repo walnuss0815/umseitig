@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { invalidate } from '$app/navigation';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -91,6 +92,7 @@
 <div class="grid gap-4 p-4">
 	<div class="grid gap-1">
 		<div class="flex items-center justify-between gap-2">
+			<PageTitle title={m.targets_title()} />
 			<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">
 				{m.targets_title()}
 			</h1>

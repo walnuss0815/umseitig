@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
@@ -219,6 +220,7 @@
 					</a>
 					/ {m.session_title()}
 				</p>
+				<PageTitle title={session.album?.name ?? m.upload_album_none()} />
 				<h1 bind:this={ops.heading} tabindex="-1" class="text-xl font-semibold break-words">
 					{session.album?.name ?? m.upload_album_none()}
 				</h1>

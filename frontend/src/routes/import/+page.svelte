@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
@@ -70,6 +71,7 @@
 </script>
 
 <div class="mx-auto grid max-w-2xl gap-6 p-4">
+	<PageTitle title={m.import_title()} />
 	<h1 class="text-xl font-semibold">{m.import_title()}</h1>
 
 	{#if data.folderErrors.length > 0}

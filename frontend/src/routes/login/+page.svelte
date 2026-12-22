@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -47,6 +48,7 @@
 <main class="grid min-h-screen place-items-center p-4">
 	<Card.Root class="w-full max-w-sm">
 		<Card.Header>
+			<PageTitle title={m.login_title()} />
 			<Card.Title><h1>{m.login_title()}</h1></Card.Title>
 		</Card.Header>
 		<Card.Content class="grid gap-4">

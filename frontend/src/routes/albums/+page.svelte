@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { resolve } from '$app/paths';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { countsText } from '#lib/albums/form.js';
@@ -16,6 +17,7 @@
 
 <div class="grid gap-4 p-4">
 	<div class="flex flex-wrap items-center justify-between gap-2">
+		<PageTitle title={m.albums_title()} />
 		<h1 class="text-xl font-semibold">{m.albums_title()}</h1>
 		{#if canEdit}
 			<div class="flex flex-wrap gap-2">

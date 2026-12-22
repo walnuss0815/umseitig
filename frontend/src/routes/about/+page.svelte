@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -54,6 +55,7 @@
 			{m.settings_title()}
 		</a>
 	</p>
+	<PageTitle title={m.about_title()} />
 	<h1 class="text-xl font-semibold">{m.about_title()}</h1>
 	<p class="text-sm">{m.about_text()}</p>
 

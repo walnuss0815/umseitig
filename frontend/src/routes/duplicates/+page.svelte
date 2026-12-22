@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { invalidate } from '$app/navigation';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -212,6 +213,7 @@
 <svelte:window {onkeydown} />
 
 <div class="mx-auto grid max-w-5xl gap-4 p-4">
+	<PageTitle title={m.duplicates_title()} />
 	<h1 class="text-xl font-semibold">{m.duplicates_title()}</h1>
 	<p class="text-sm text-muted-foreground">{m.duplicates_intro()}</p>
 
