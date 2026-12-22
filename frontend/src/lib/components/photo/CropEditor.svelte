@@ -5,9 +5,12 @@
 	import {
 		BIG_STEP,
 		STEP,
+		cornerName,
+		fromView,
 		moveCorner,
-		nudgeCorner,
+		nudgeInView,
 		pointAt,
+		toView,
 		type Corners
 	} from '#lib/photos/crop.js';
 	import { PATIENT_DELAYS, waitForRaw } from '#lib/previewPending.js';
@@ -53,10 +56,25 @@
 	let dragging = $state<number | null>(null);
 	let announcement = $state('');
 
+	// The image is shown turned to the side's rotation; the corners stay those of the unrotated one.
+	let natural = $state({ width: 0, height: 0 });
+	const sideways = $derived(rotation % 180 !== 0);
+	const seen = $derived(
+		sideways
+			? { width: natural.height, height: natural.width }
+			: { width: natural.width, height: natural.height }
+	);
+	const ratio = $derived(seen.height ? seen.width / seen.height : 1);
+	const view = $derived(corners.map((corner) => toView(corner, rotation)));
+
 	const percent = (value: number) => Math.round(value * 100);
 	function announce(index: number) {
-		const [x, y] = corners[index];
-		announcement = m.photopage_crop_position({ n: index + 1, x: percent(x), y: percent(y) });
+		const [x, y] = view[index];
+		announcement = m.photopage_crop_position({
+			n: cornerName(index, rotation) + 1,
+			x: percent(x),
+			y: percent(y)
+		});
 	}
 
 	function start(event: PointerEvent, index: number) {
@@ -70,7 +88,7 @@
 		corners = moveCorner(
 			corners,
 			index,
-			pointAt(event.clientX, event.clientY, box.getBoundingClientRect())
+			fromView(pointAt(event.clientX, event.clientY, box.getBoundingClientRect()), rotation)
 		);
 	}
 
@@ -84,31 +102,39 @@
 		}[event.key];
 		if (!delta || disabled) return;
 		event.preventDefault();
-		corners = nudgeCorner(corners, index, delta[0], delta[1]);
+		corners = nudgeInView(corners, index, delta[0], delta[1], rotation);
 		announce(index);
 	}
 
 	// everything outside the quad is dimmed
-	const outline = $derived(`M0 0H1V1H0Z M${corners.map(([x, y]) => `${x} ${y}`).join(' L')}Z`);
+	const quad = $derived(view.map(([x, y]) => `${x} ${y}`).join(' L'));
+	const outline = $derived(`M0 0H1V1H0Z M${quad}Z`);
 </script>
 
 {#if status === 'ready'}
 	<div class="grid gap-2">
 		<p id={hintId} class="text-sm text-muted-foreground">{m.photopage_crop_hint()}</p>
-		{#if rotation !== 0}
-			<p class="text-sm text-muted-foreground" data-testid="{testid}-unrotated">
-				{m.photopage_crop_unrotated({ degrees: rotation })}
-			</p>
-		{/if}
 		<!-- room for the handles, half of which stick out of the image -->
 		<div class="p-6">
-			<div bind:this={box} class="relative mx-auto w-fit max-w-full touch-none select-none">
+			<div
+				bind:this={box}
+				data-testid="{testid}-box"
+				class="relative mx-auto touch-none select-none"
+				style="aspect-ratio: {ratio}; width: min(100%, calc(70vh * {ratio}){seen.width
+					? `, ${seen.width}px`
+					: ''})"
+			>
 				<img
 					src={raw}
 					alt=""
 					data-testid="{testid}-raw"
 					draggable="false"
-					class="block max-h-[70vh] w-auto max-w-full"
+					bind:naturalWidth={natural.width}
+					bind:naturalHeight={natural.height}
+					class="absolute top-1/2 left-1/2 max-w-none -translate-x-1/2 -translate-y-1/2"
+					style="width: {sideways ? 100 / ratio : 100}%; height: {sideways
+						? 100 * ratio
+						: 100}%; rotate: {rotation}deg"
 				/>
 				<svg
 					class="pointer-events-none absolute inset-0 size-full"
@@ -118,19 +144,22 @@
 				>
 					<path d={outline} fill-rule="evenodd" fill="black" fill-opacity="0.45" />
 					<path
-						d="M{corners.map(([x, y]) => `${x} ${y}`).join(' L')}Z"
+						d="M{quad}Z"
 						fill="none"
 						stroke="white"
 						stroke-width="2"
 						vector-effect="non-scaling-stroke"
 					/>
 				</svg>
-				{#each corners as [x, y], index (index)}
+				{#each view as [x, y], index (index)}
 					<button
 						type="button"
 						{disabled}
 						data-testid="{testid}-handle-{index}"
-						aria-label={m.photopage_crop_corner({ n: index + 1, name: names[index]() })}
+						aria-label={m.photopage_crop_corner({
+							n: cornerName(index, rotation) + 1,
+							name: names[cornerName(index, rotation)]()
+						})}
 						aria-describedby={hintId}
 						class="absolute grid size-11 -translate-x-1/2 -translate-y-1/2 touch-none scroll-mt-20 place-items-center rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring {dragging ===
 						index

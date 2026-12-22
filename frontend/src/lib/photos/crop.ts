@@ -1,3 +1,5 @@
+import { normalize } from './rotate.js';
+
 export type Point = [number, number];
 // Four corners in 0..1 of the upright image, clockwise; the first is the top-left of the result.
 export type Corners = Point[];
@@ -49,6 +51,51 @@ export function moveCorner(corners: Corners, index: number, to: Point): Corners 
 		if (isValid(next)) return next;
 	}
 	return corners;
+}
+
+// A point of the unrotated image as seen when the image is turned clockwise by `rotation`.
+export function toView([x, y]: Point, rotation: number): Point {
+	switch (normalize(rotation)) {
+		case 90:
+			return [round(1 - y), x];
+		case 180:
+			return [round(1 - x), round(1 - y)];
+		case 270:
+			return [y, round(1 - x)];
+		default:
+			return [x, y];
+	}
+}
+
+// The inverse of toView: a point as seen, as a point of the unrotated image.
+export function fromView([x, y]: Point, rotation: number): Point {
+	switch (normalize(rotation)) {
+		case 90:
+			return [y, round(1 - x)];
+		case 180:
+			return [round(1 - x), round(1 - y)];
+		case 270:
+			return [round(1 - y), x];
+		default:
+			return [x, y];
+	}
+}
+
+// The index into the names top left, top right, bottom right, bottom left for stored corner
+// `index` as it is seen when the image is turned by `rotation`.
+export const cornerName = (index: number, rotation: number): number =>
+	(index + normalize(rotation) / 90) % 4;
+
+// Moves a corner by `dx`, `dy` of the image as it is seen.
+export function nudgeInView(
+	corners: Corners,
+	index: number,
+	dx: number,
+	dy: number,
+	rotation: number
+): Corners {
+	const [x, y] = toView(corners[index], rotation);
+	return moveCorner(corners, index, fromView([x + dx, y + dy], rotation));
 }
 
 export function nudgeCorner(corners: Corners, index: number, dx: number, dy: number): Corners {

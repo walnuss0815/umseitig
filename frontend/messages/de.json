@@ -319,7 +319,6 @@
 	"photopage_conflict_mine": "Dein Wert",
 	"photopage_conflict_theirs": "Aktueller Wert",
 	"photopage_conflict_keep": "Meine behalten",
-	"photopage_crop_unrotated": "Ungedreht dargestellt. Die Drehung um {degrees}° wird nach dem Zuschneiden angewendet.",
 	"photopage_leave": "Du hast ungespeicherte Änderungen. Seite verlassen und sie verwerfen?",
 	"photopage_conflict_take": "Deren übernehmen",
 	"photopage_history": "Verlauf",

@@ -352,13 +352,15 @@ test('front and back are rotated and cropped separately', async () => {
 	expect([back2.width, back2.height]).toEqual([back1.height, back1.width]);
 	expect((await shown(front)).version).toBe(1);
 
-	// the editor says the picture is shown unrotated; Escape closes it and the focus comes back
+	// the editor shows the picture turned like the side; Escape closes it and the focus comes back
 	const backCrop = backCard.getByRole('button', { name: m.photopage_crop });
 	await backCrop.click();
-	await expect(page.getByTestId('back-unrotated')).toHaveText(
-		m.photopage_crop_unrotated.replace('{degrees}', '90'),
-		{ timeout: 20_000 }
-	);
+	const raw = page.getByTestId('back-raw');
+	await expect(raw).toBeVisible({ timeout: 20_000 });
+	await expect(page.getByTestId('back-unrotated')).toHaveCount(0);
+	const natural = await raw.evaluate((el: HTMLImageElement) => el.naturalWidth / el.naturalHeight);
+	const turned = (await page.getByTestId('back-box').boundingBox())!;
+	expect(turned.width / turned.height).toBeCloseTo(1 / natural, 1);
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('back-handle-0')).toHaveCount(0);
 	await expect(backCrop).toBeFocused();
@@ -402,6 +404,38 @@ test('front and back are rotated and cropped separately', async () => {
 	await frontCard.getByRole('button', { name: m.photopage_crop_save }).click();
 	const front4 = await previewAt(front, 4);
 	expect([front4.width, front4.height]).toEqual([front0.width, front0.height]);
+});
+
+test('a rotated side is cropped as it is seen', async () => {
+	// the back is turned by 90° from the test before: crop away the left fifth as it is seen
+	const card = page.getByTestId('back-card');
+	const back = page.getByTestId('back-preview');
+	await expect(card).toBeVisible();
+	const before = await shown(back);
+	await card.getByRole('button', { name: m.photopage_crop }).click();
+	// the handles seen on the left are the stored corners 3 (top left seen) and 2 (bottom left seen)
+	for (const corner of [3, 2]) {
+		const handle = page.getByTestId(`back-handle-${corner}`);
+		await expect(handle).toBeVisible({ timeout: 20_000 });
+		await expect(handle).toHaveAccessibleName(
+			new RegExp(corner === 3 ? m.photopage_crop_top_left : m.photopage_crop_bottom_left)
+		);
+		await handle.press('Shift+ArrowRight');
+		await handle.press('Shift+ArrowRight');
+	}
+	await card.getByRole('button', { name: m.photopage_crop_save }).click();
+	const after = await previewAt(back, before.version + 1);
+	// the width as seen shrinks to about 80 %, the height stays
+	expect(after.width).toBeGreaterThan(before.width * 0.75);
+	expect(after.width).toBeLessThan(before.width * 0.85);
+	expect(after.height).toBe(before.height);
+
+	// reset the crop of the back
+	await card.getByRole('button', { name: m.photopage_crop }).click();
+	await expect(page.getByTestId('back-handle-0')).toBeVisible({ timeout: 20_000 });
+	await card.getByRole('button', { name: m.photopage_crop_reset }).click();
+	await card.getByRole('button', { name: m.photopage_crop_save }).click();
+	await previewAt(back, before.version + 2);
 });
 
 test('a turn shows at once and quick turns are saved together', async () => {

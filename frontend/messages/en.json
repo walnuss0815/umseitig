@@ -319,7 +319,6 @@
 	"photopage_conflict_mine": "Your value",
 	"photopage_conflict_theirs": "Current value",
 	"photopage_conflict_keep": "Keep mine",
-	"photopage_crop_unrotated": "Shown unrotated. The rotation of {degrees}° is applied after cropping.",
 	"photopage_leave": "You have unsaved changes. Leave this page and discard them?",
 	"photopage_conflict_take": "Take theirs",
 	"photopage_history": "History",

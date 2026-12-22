@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
 	FULL,
 	area,
+	cornerName,
+	fromView,
 	isValid,
 	moveCorner,
 	nudgeCorner,
+	nudgeInView,
 	pointAt,
 	sameCorners,
-	type Corners
+	toView,
+	type Corners,
+	type Point
 } from './crop.js';
 
 describe('crop geometry', () => {
@@ -84,5 +89,33 @@ describe('crop geometry', () => {
 		expect(sameCorners(FULL, null)).toBe(false);
 		expect(sameCorners(FULL, structuredClone(FULL))).toBe(true);
 		expect(sameCorners(FULL, moveCorner(FULL, 2, [0.9, 0.9]))).toBe(false);
+	});
+});
+
+describe('crop on a rotated side', () => {
+	it('view and stored points map back and forth for every rotation', () => {
+		for (const r of [0, 90, 180, 270]) {
+			for (const p of [
+				[0, 0],
+				[0.2, 0.7],
+				[1, 1]
+			] as Point[]) {
+				expect(fromView(toView(p, r), r)).toEqual(p);
+			}
+		}
+		expect(toView([0, 0], 90)).toEqual([1, 0]); // the stored top-left is seen top-right
+		expect(toView([0.25, 0], 270)).toEqual([0, 0.75]);
+	});
+
+	it('a corner is named as it is seen', () => {
+		expect(cornerName(0, 0)).toBe(0);
+		expect(cornerName(3, 90)).toBe(0); // stored bottom-left is the top-left on screen
+		expect(cornerName(1, 180)).toBe(3);
+	});
+
+	it('arrow keys move a corner the way it is seen', () => {
+		// rotation 90: "right" on screen is "up" (towards y = 0) in the stored image
+		expect(nudgeInView(FULL, 3, 0.1, 0, 90)[3]).toEqual([0, 0.9]);
+		expect(nudgeInView(FULL, 0, 0.1, 0.1, 0)[0]).toEqual([0.1, 0.1]);
 	});
 });
