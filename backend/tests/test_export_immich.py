@@ -174,6 +174,31 @@ def test_full_run_sends_every_photo_into_its_album(
     assert {a["file_name"] for a in immich.assets.values()} == {r.file_name for r in rows}
 
 
+def test_one_http_client_serves_the_whole_batch(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[httpx2.Client] = []
+
+    class Counted(httpx2.Client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+    monkeypatch.setattr(httpx2, "Client", Counted)
+    photos = [make.photo() for _ in range(3)]
+    run_all(engine, settings, start_in_album(editor, db, target, photos))
+    assert made
+    assert all(c.is_closed for c in made)
+    assert len(made) <= 2  # the batch's main client plus one lane; never one per request
+
+
 def test_second_run_with_send_anyway_finds_every_photo_there(
     immich: FakeImmich,
     editor: TestClient,

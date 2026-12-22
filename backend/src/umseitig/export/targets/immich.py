@@ -45,6 +45,12 @@ class ImmichTarget:
             raise TargetUnreachable("immich_key_missing")
         self._key = secrets.decrypt(settings, target.secret)
         self._transport = transport
+        self._client: httpx2.Client | None = None
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
 
     # --- HTTP ---------------------------------------------------------------------------------
 
@@ -54,13 +60,14 @@ class ImmichTarget:
         """One request. A server that cannot be reached or a key that is refused raises
         TargetUnreachable; `asset` marks a call about one photo, whose 5xx counts as a try of it."""
         try:
-            with httpx2.Client(
-                base_url=self.url,
-                headers={"x-api-key": self._key, "accept": "application/json"},
-                timeout=TIMEOUT,
-                transport=self._transport,
-            ) as client:
-                response = client.request(method, path, **options)
+            if self._client is None:  # one client keeps its connection for the whole batch
+                self._client = httpx2.Client(
+                    base_url=self.url,
+                    headers={"x-api-key": self._key, "accept": "application/json"},
+                    timeout=TIMEOUT,
+                    transport=self._transport,
+                )
+            response = self._client.request(method, path, **options)
         except httpx2.InvalidURL as error:
             raise TargetUnreachable("immich_url_invalid") from error
         except httpx2.HTTPError as error:

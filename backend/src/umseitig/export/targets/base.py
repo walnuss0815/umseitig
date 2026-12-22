@@ -74,3 +74,6 @@ class TargetClient(Protocol):
 
     def describe_error(self, error: Exception) -> str:
         """A short code for the failed item."""
+
+    def close(self) -> None:
+        """Frees what the client holds; called once at the end of its batch."""

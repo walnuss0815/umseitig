@@ -192,7 +192,11 @@ def check_target(target_id: uuid.UUID, _: Admin, db: DbSession, request: Request
     """Tries the target without sending anything; the reason of a failure is a code, not a 4xx."""
     target = _target(db, target_id)
     try:
-        return open_target(request.app.state.settings, target).test()
+        client = open_target(request.app.state.settings, target)
+        try:
+            return client.test()
+        finally:
+            client.close()
     except SecretUnreadable:
         return CheckResult(ok=False, error="target_key_unreadable")
     except TargetUnreachable as error:  # the target could not even be opened

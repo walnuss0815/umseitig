@@ -191,3 +191,6 @@ class FolderTarget:
         if isinstance(error, OSError):
             return ERROR_CODES.get(error.errno or 0, "folder_write_failed")
         return "unexpected_error"
+
+    def close(self) -> None:
+        pass

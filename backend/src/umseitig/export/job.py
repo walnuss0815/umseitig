@@ -130,6 +130,7 @@ def _client(db: Session, settings: Settings, run: ExportRun) -> TargetClient | N
             .values(state="failed", error="target_disabled")
         )
         return None
+    client = None
     try:
         client = open_target(settings, target)
         client.check()
@@ -137,6 +138,8 @@ def _client(db: Session, settings: Settings, run: ExportRun) -> TargetClient | N
         log.warning("target %s: target_key_unreadable (the secret key changed?)", target.name)
         _wait(db, run, "target_key_unreadable", KEY_DELAY)
     except TargetUnreachable as error:
+        if client is not None:
+            client.close()
         log.warning("target %s unreachable: %s", target.name, error)
         _wait(db, run, error.code, _delay(error))
     return client
@@ -180,22 +183,26 @@ def run_batch(engine: Engine, settings: Settings, run_id: uuid.UUID) -> bool:
                 run.state, run.finished_at = "running", None
         db.commit()
         albums: dict[str, Any] = {}
-        for _ in range(BATCH_ITEMS):
-            if client is None or time.monotonic() - started >= BATCH_SECONDS:
-                break
-            item = db.scalars(
-                select(ExportItem)
-                .where(ExportItem.run_id == run_id, ExportItem.state.in_(OPEN))
-                .order_by(ExportItem.album_name, ExportItem.file_name, ExportItem.photo_id)
-                .limit(1)
-            ).first()
-            if item is None:
-                break
-            try:
-                _process(db, settings, run, item, client, albums)
-            except TargetUnreachable as error:
-                log.warning("target went away during an export: %s", error)
-                _wait(db, run, error.code, _delay(error))
+        try:
+            for _ in range(BATCH_ITEMS):
+                if client is None or time.monotonic() - started >= BATCH_SECONDS:
+                    break
+                item = db.scalars(
+                    select(ExportItem)
+                    .where(ExportItem.run_id == run_id, ExportItem.state.in_(OPEN))
+                    .order_by(ExportItem.album_name, ExportItem.file_name, ExportItem.photo_id)
+                    .limit(1)
+                ).first()
+                if item is None:
+                    break
+                try:
+                    _process(db, settings, run, item, client, albums)
+                except TargetUnreachable as error:
+                    log.warning("target went away during an export: %s", error)
+                    _wait(db, run, error.code, _delay(error))
+        finally:
+            if client is not None:
+                client.close()
         return _finish(db, run)
 
 
