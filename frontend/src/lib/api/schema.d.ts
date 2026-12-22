@@ -818,6 +818,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/photos/{photo_id}/export-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Export */
+        get: operations["preview_export_api_v1_photos__photo_id__export_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/photos/{photo_id}/history": {
         parameters: {
             query?: never;
@@ -1802,6 +1819,22 @@ export interface components {
              */
             target_id: string;
         };
+        /** ExportPreviewOut */
+        ExportPreviewOut: {
+            /** Date Approximate */
+            date_approximate: boolean;
+            /** Date Precision */
+            date_precision: string | null;
+            /**
+             * Scanned At
+             * Format: date-time
+             */
+            scanned_at: string;
+            /** Tags */
+            tags: components["schemas"]["ExportTag"][];
+            /** Targets */
+            targets: components["schemas"]["TargetPreview"][];
+        };
         /** ExportSettings */
         ExportSettings: {
             /**
@@ -1818,6 +1851,13 @@ export interface components {
             content_language?: ("de" | "en") | null;
             /** Template */
             template?: string | null;
+        };
+        /** ExportTag */
+        ExportTag: {
+            /** Tag */
+            tag: string;
+            /** Value */
+            value: string;
         };
         /** FailedFileOut */
         FailedFileOut: {
@@ -2682,6 +2722,28 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** TargetPreview */
+        TargetPreview: {
+            /** Extra Keywords */
+            extra_keywords: string[];
+            /** File Created At */
+            file_created_at: string | null;
+            /** File Modified At */
+            file_modified_at: string | null;
+            /** File Name */
+            file_name: string;
+            /** Folder */
+            folder: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
         };
         /** TemplatePreviewIn */
         TemplatePreviewIn: {
@@ -4561,6 +4623,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_export_api_v1_photos__photo_id__export_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportPreviewOut"];
                 };
             };
             /** @description Validation Error */

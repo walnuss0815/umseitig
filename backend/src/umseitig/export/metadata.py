@@ -226,6 +226,44 @@ def _check(
         raise ExportError("metadata_check_failed", "; ".join(problems))
 
 
+def _cleaned(
+    description: str, names: list[str], city: str | None
+) -> tuple[str, list[str], str | None]:
+    description = CONTROL.sub("", description).strip()
+    names = list(dict.fromkeys(n for n in (CONTROL.sub("", n).strip() for n in names) if n))
+    return description, names, CONTROL.sub("", city).strip() if city else None
+
+
+def planned_tags(
+    *,
+    date: dt.datetime | None,
+    description: str,
+    names: list[str],
+    place: tuple[float, float] | None,
+    city: str | None,
+) -> list[tuple[str, str]]:
+    """The (tag, value) pairs an export writes, in the order it writes them."""
+    description, names, city = _cleaned(description, names, city)
+    tags: list[tuple[str, str]] = []
+    if date:
+        tags += [("EXIF:DateTimeOriginal", _stamp(date)), ("EXIF:CreateDate", _stamp(date))]
+    if description:
+        tags += [("EXIF:ImageDescription", description), ("XMP-dc:Description", description)]
+    for name in names:
+        tags += [("XMP-digiKam:TagsList", name), ("XMP-dc:Subject", name)]
+    if place:
+        latitude, longitude = place
+        tags += [
+            ("GPS:GPSLatitude", f"{abs(latitude):.8f}"),
+            ("GPS:GPSLatitudeRef", "N" if latitude >= 0 else "S"),
+            ("GPS:GPSLongitude", f"{abs(longitude):.8f}"),
+            ("GPS:GPSLongitudeRef", "E" if longitude >= 0 else "W"),
+        ]
+    if city:
+        tags.append(("XMP-photoshop:City", city))
+    return tags
+
+
 def write_metadata(
     exiftool: str | ExifTool,
     path: Path,
@@ -242,30 +280,15 @@ def write_metadata(
     Everything the scanner wrote is removed first, except the colour profile and, for a file that
     was copied unchanged, its orientation, colour space and interoperability index.
     """
-    description = CONTROL.sub("", description).strip()
-    names = list(dict.fromkeys(n for n in (CONTROL.sub("", n).strip() for n in names) if n))
-    city = CONTROL.sub("", city).strip() if city else None
+    description, names, city = _cleaned(description, names, city)
     args = ["-charset", "exif=UTF8", "-charset", "iptc=UTF8", "-ec", "-overwrite_original"]
     args += ["-all=", "-tagsFromFile", "@", "-ICC_Profile"]
     if keep_orientation:
         args += ["-Orientation", "-ColorSpace", "-InteropIndex"]
-    if date:
-        args += [f"-EXIF:DateTimeOriginal={_stamp(date)}", f"-EXIF:CreateDate={_stamp(date)}"]
-    if description:
-        text = _escape(description)
-        args += [f"-EXIF:ImageDescription={text}", f"-XMP-dc:Description={text}"]
-    for name in names:
-        args += [f"-XMP-digiKam:TagsList={_escape(name)}", f"-XMP-dc:Subject={_escape(name)}"]
-    if place:
-        latitude, longitude = place
-        args += [
-            f"-GPS:GPSLatitude={abs(latitude):.8f}",
-            f"-GPS:GPSLatitudeRef={'N' if latitude >= 0 else 'S'}",
-            f"-GPS:GPSLongitude={abs(longitude):.8f}",
-            f"-GPS:GPSLongitudeRef={'E' if longitude >= 0 else 'W'}",
-        ]
-    if city:
-        args.append(f"-XMP-photoshop:City={_escape(city)}")
+    for tag, value in planned_tags(
+        date=date, description=description, names=names, place=place, city=city
+    ):
+        args.append(f"-{tag}={_escape(value)}")
     args += ["-XMP-x:XMPToolkit=", str(path)]  # the ExifTool version must not change the bytes
     fd, argfile = tempfile.mkstemp(suffix=".args")
     try:

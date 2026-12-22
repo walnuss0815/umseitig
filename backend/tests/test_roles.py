@@ -36,7 +36,7 @@ from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 98  # the three duplicate pair routes are in test_duplicates.py
+ROUTE_COUNT = 99  # the three duplicate pair routes are in test_duplicates.py
 MODEL_URL = "http://models:8080/v1"
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
@@ -84,6 +84,7 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api/v1/photos/{photo}", None, "viewer"),
     ("GET", "/api/v1/photos/{photo}/download", None, "viewer"),
     ("GET", "/api/v1/photos/{photo}/export", None, "viewer"),
+    ("GET", "/api/v1/photos/{photo}/export-preview", None, "editor"),
     ("GET", "/api/v1/settings/auth", None, "admin"),
     ("PUT", "/api/v1/settings/auth", {"local_login": True}, "admin"),
     ("DELETE", "/api/v1/settings/auth/warnings/last_admin_kept", None, "admin"),

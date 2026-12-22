@@ -12,6 +12,7 @@ from umseitig.db import DbSession
 from umseitig.export import settings as export_settings
 from umseitig.export.build import build_planned, file_name, plan_export
 from umseitig.export.errors import ExportError
+from umseitig.export.preview import ExportPreviewOut, export_preview
 from umseitig.export.template import (
     render_description,
     unknown_placeholders,
@@ -26,6 +27,7 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1")
 
 Viewer = Annotated[User, Depends(require_role(Role.viewer))]
+Editor = Annotated[User, Depends(require_role(Role.editor))]
 Admin = Annotated[User, Depends(require_role(Role.admin))]
 
 BUILDS = threading.BoundedSemaphore(2)
@@ -84,6 +86,17 @@ def export_photo(
         "Cache-Control": "private, no-store",
     }
     return ClosingResponse(file, media_type="image/jpeg", headers=headers)
+
+
+@router.get("/photos/{photo_id}/export-preview")
+def preview_export(
+    photo_id: uuid.UUID, _: Editor, db: DbSession, request: Request
+) -> ExportPreviewOut:
+    photo = photos.get_photo(db, photo_id, editor=False)
+    try:
+        return export_preview(db, request.app.state.settings, photo)
+    except ExportError as error:
+        raise _refusal(photo_id, error) from error
 
 
 @router.post("/export/template/preview")

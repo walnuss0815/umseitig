@@ -85,7 +85,7 @@ def already_exported(
     )
 
 
-def _album_names(
+def album_names(
     db: Session, photos: Sequence[Photo]
 ) -> tuple[dict[uuid.UUID, list[str]], dict[uuid.UUID, str]]:
     own: dict[uuid.UUID, list[str]] = defaultdict(list)
@@ -129,7 +129,7 @@ def create_run(
     db.flush()
     pattern = target.settings.get("pattern", DEFAULT_PATTERN)
     done = set() if send_anyway else already_exported(db, target.id, [p.id for p in photos])
-    own, origin_names = _album_names(db, photos)
+    own, origin_names = album_names(db, photos)
     albums = {
         photo.id: album_for(
             chosen=chosen,

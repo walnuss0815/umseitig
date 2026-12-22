@@ -18,6 +18,17 @@ DATE_UNKNOWN = {"de": "Datum unbekannt", "en": "date unknown"}
 TIMEOUT = httpx2.Timeout(30.0, read=300.0)  # Immich may think a while about a large upload
 
 
+def upload_date(photo: Photo) -> str:
+    """The `fileCreatedAt` and `fileModifiedAt` of an upload; undated photos use the scan date."""
+    when = photo.date_value or photo.scanned_at
+    return when.replace(tzinfo=when.tzinfo or dt.UTC).isoformat()
+
+
+def date_unknown(photo: Photo, language: str) -> tuple[str, ...]:
+    """The tag an undated photo gets in Immich."""
+    return (DATE_UNKNOWN.get(language, DATE_UNKNOWN["en"]),) if photo.date_value is None else ()
+
+
 def _is_tls(error: BaseException | None) -> bool:
     while error is not None:
         if isinstance(error, ssl.SSLError):
@@ -139,7 +150,7 @@ class ImmichTarget:
     # --- sending ------------------------------------------------------------------------------
 
     def extra_tags(self, photo: Photo, language: str) -> tuple[str, ...]:
-        return (DATE_UNKNOWN.get(language, DATE_UNKNOWN["en"]),) if photo.date_value is None else ()
+        return date_unknown(photo, language)
 
     def prepare_album(self, name: str) -> str:
         """The id of the own album called exactly `name`; created when there is none."""
@@ -204,8 +215,7 @@ class ImmichTarget:
         name = item.file_name or ""
         if not name.lower().endswith(".jpg"):
             name = built.path.name
-        when = photo.date_value or photo.scanned_at  # an undated photo keeps its scan date
-        stamp = when.replace(tzinfo=when.tzinfo or dt.UTC).isoformat()
+        stamp = upload_date(photo)
         with built.path.open("rb") as file:
             body = self._json(
                 "POST",
