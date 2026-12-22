@@ -116,6 +116,7 @@ You need:
        key: secret-key
    postgres:
      host: umseitig-db-rw
+     sslMode: require
      username:
        value: umseitig
      password:
@@ -143,6 +144,8 @@ You need:
        UMSEITIG_IMPORT_POLLING: "true"
    ```
 
+   `sslMode: require` encrypts the connection to PostgreSQL without checking the server. Use `disable` for a database without TLS (otherwise the server pod fails with "server does not support SSL"), or `verify-full` with `caSecretKeyRef` to check the certificate (see the chart README).
+
    Use an `httpRoute` instead of the `ingress` for the Gateway API. Both workloads need the same settings, so set `env` in both. Behind ingress-nginx also set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `server.ingress.annotations`. Set `models.enabled: false` to run without the AI model server, see [AI models](#ai-models).
 
 3. Install from the checkout:
@@ -153,7 +156,7 @@ You need:
 
 4. Wait until the pods are ready (`kubectl get pods -w`), open the address and create the [first admin](#first-admin) on the setup screen, or run `kubectl exec -it deploy/umseitig-server -- umseitig create-admin --username <name> --display-name <name>`.
 
-Scanned files get into the cluster through the web upload (a phone or computer browser). Folder import works too, but the `import` folder is an `emptyDir` unless you enable `persistence.import`.
+Scanned files get into the cluster through the web upload (a phone or computer browser). Folder import works too: the worker watches `/import/<username>/`, which is an `emptyDir` of the worker pod unless you enable `persistence.import` (then share it between server and worker with `ReadWriteMany`). With `UMSEITIG_IMPORT_POLLING=true` the worker also notices files that arrive over NFS or are copied in with `kubectl cp`.
 
 The name of the Deployments is `<release>-umseitig`, or just the release name if it already contains `umseitig`. This guide uses the release name `umseitig`, so the Deployments are `umseitig-server` and `umseitig-worker` and the data volume claim is `umseitig-data`.
 
@@ -202,7 +205,7 @@ kubectl run pg-backup --rm -i -q --restart=Never --image=postgres:18 \
   -- pg_dump -Fc -h umseitig-db-rw -U umseitig umseitig > umseitig.dump
 ```
 
-Copy the data volume with a temporary pod that mounts the claim. It uses the image of the release and runs as the same user:
+Copy the data volume with the **data copy pod**: a temporary pod that mounts the claim while the server and the worker are down. It uses the image of the release and runs as the same user (1000, `fsGroup` 1000), so files it writes get the owner the app needs. Start it:
 
 ```sh
 IMAGE=$(kubectl get deploy/umseitig-server -o jsonpath='{.spec.template.spec.containers[0].image}')
@@ -226,6 +229,11 @@ spec:
       persistentVolumeClaim: {claimName: umseitig-data}
 EOF
 kubectl wait --for=condition=Ready pod/umseitig-data-copy
+```
+
+Then copy the data, remove the pod and start the app again:
+
+```sh
 kubectl exec umseitig-data-copy -- tar -C /data --exclude=./tmp -cpf - . > data.tar
 kubectl delete pod umseitig-data-copy
 kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=1
@@ -261,7 +269,7 @@ Restore onto an empty installation: a new folder or cluster, with no photos in i
 
    ```sh
    docker compose run --rm --no-deps -T --entrypoint tar umseitig \
-     -C /data -xpf - < /path/to/backup/data.tar
+     -C /data -xpf - --no-overwrite-dir < /path/to/backup/data.tar
    ```
 
 4. If the address you open in the browser changed, set `UMSEITIG_BASE_URL` in `.env` to the new one. Start it, and check that it is ready:
@@ -279,7 +287,14 @@ Check the result: sign in, open a photo, and open Admin → Export targets (Verw
 
 ### Restore with Kubernetes and PostgreSQL
 
-1. Create an empty database and a user for it, as in [Install on Kubernetes](#install-on-kubernetes), and the Secret with the **saved** secret key.
+1. Create an empty database and a user for it, as in [Install on Kubernetes](#install-on-kubernetes), and the Secret with the **saved** secret key instead of a new one:
+
+   ```sh
+   kubectl create secret generic umseitig-secrets \
+     --from-literal=secret-key='<saved secret key>' \
+     --from-literal=db-password='<database password>'
+   ```
+
 2. Install the chart with the same `values.yaml`, then stop the app at once, before it can write anything:
 
    ```sh
@@ -295,10 +310,10 @@ Check the result: sign in, open a photo, and open Admin → Export targets (Verw
      -- pg_restore --clean --if-exists --no-owner -h umseitig-db-rw -U umseitig -d umseitig < umseitig.dump
    ```
 
-4. Extract the data into the volume with the temporary pod of the [backup](#backup-with-kubernetes-and-postgresql) (the same manifest), and scale up:
+4. Start the data copy pod (the first block of the [Kubernetes backup](#backup-with-kubernetes-and-postgresql) that creates it, `IMAGE=…` through `kubectl wait`), extract the data into the volume and scale up:
 
    ```sh
-   kubectl exec -i umseitig-data-copy -- tar -C /data -xpf - < data.tar
+   kubectl exec -i umseitig-data-copy -- tar -C /data -xpf - --no-overwrite-dir < data.tar
    kubectl delete pod umseitig-data-copy
    kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=1
    ```
