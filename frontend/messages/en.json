@@ -888,7 +888,7 @@
 	"error_no_period": "The album has no period.",
 	"error_not_a_candidate": "This place is not one of the candidates.",
 	"error_one_target_required": "Name exactly one target.",
-	"error_place_name_empty": "The place needs a name.",
+	"error_place_name_empty": "The name needs letters or digits.",
 	"error_place_name_taken": "Another place already has this name.",
 	"error_style_url_not_https": "The style address must start with https://.",
 	"error_too_many_aliases": "A place can have at most 50 other names.",

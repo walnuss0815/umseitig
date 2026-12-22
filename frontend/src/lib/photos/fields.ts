@@ -25,31 +25,37 @@ export function placeProblem(latitude: string, longitude: string): 'pair' | 'ran
 	return lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180 ? 'range' : null;
 }
 
-const NUMBER = String.raw`(-?\d{1,3}(?:[.,]\d+)?)`;
-const PAIR = new RegExp(
-	`^${NUMBER}\\s*°?(?:\\s*([NS]))?(\\s*;\\s*|\\s*,\\s+|\\s+|,)${NUMBER}\\s*°?(?:\\s*([EOW]))?$`,
-	'i'
-);
+const part = (letters: string) =>
+	`(?:([${letters}])\\s*)?([+-]?\\d{1,3}(?:[.,]\\d+)?)\\s*°?(?:\\s*([${letters}]))?`;
+const PAIR = new RegExp(`^${part('NS')}(\\s*;\\s*|\\s*,\\s+|\\s+|,)${part('EOW')}$`, 'i');
+const MAX_PAIR_LENGTH = 80;
 
-// "51.1079, 17.0385", "51,1079; 17,0385", "(51.1 17.0)", "33.9° S 18.4° O" as degrees; anything
-// else, or out of range, is null.
+// "51.1079, 17.0385", "51,1079; 17,0385", "(51.1 17.0)", "33.9° S 18.4° O", "N 51.1, E 17.0" as
+// degrees; anything else, or out of range, is null.
 // shortcut: degrees-minutes-seconds are not read, add them when people paste them
 export function parsePair(text: string): { latitude: number; longitude: number } | null {
+	if (text.length > MAX_PAIR_LENGTH) return null;
 	const match = PAIR.exec(
 		text
+			.replace(/\s+/g, ' ')
 			.trim()
 			.replace(/^\((.*)\)$/, '$1')
 			.trim()
+			.replace(/º/g, '°')
+			.replace(/\u2212/g, '-')
 	);
 	if (!match) return null;
-	const [, first, south, separator, second, west] = match;
+	const [, latBefore, first, latAfter, separator, lonBefore, second, lonAfter] = match;
 	// a bare comma is a separator only when it cannot be a decimal comma
 	if (separator === ',' && !(first.includes('.') && second.includes('.'))) return null;
-	const sign = (value: string, negative: string | undefined, letters: string) =>
-		negative && letters.includes(negative.toUpperCase())
-			? -Math.abs(Number(value.replace(',', '.')))
-			: Number(value.replace(',', '.'));
-	const latitude = sign(first, south, 'S');
-	const longitude = sign(second, west, 'W');
+	const degrees = (value: string, before?: string, after?: string, negative = '') => {
+		const letter = before ?? after;
+		// one hemisphere letter, at one end, and no minus sign next to it
+		if ((before && after) || (letter && value.startsWith('-'))) return NaN;
+		const number = Number(value.replace(',', '.'));
+		return letter && negative.includes(letter.toUpperCase()) ? -number : number;
+	};
+	const latitude = degrees(first, latBefore, latAfter, 'S');
+	const longitude = degrees(second, lonBefore, lonAfter, 'W');
 	return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : null;
 }

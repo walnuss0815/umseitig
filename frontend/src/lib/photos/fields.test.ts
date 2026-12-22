@@ -39,8 +39,25 @@ test.each([
 	['91, 10', null],
 	['10, 181', null],
 	[`51°06'28"N 17°02'18"E`, null],
-	['Breslau', null]
+	['Breslau', null],
+	['+51.1, +17.0', [51.1, 17.0]],
+	['N 51.1, E 17.0', [51.1, 17.0]],
+	['S 33.9 O 18.4', [-33.9, 18.4]],
+	['S33.9, W70.6', [-33.9, -70.6]],
+	['51.1º N, 17.0º E', [51.1, 17.0]],
+	['\u221233.9, \u221270.6', [-33.9, -70.6]],
+	['-51 N, 17 E', null],
+	['51 N, -17 E', null],
+	['N -51, 17 E', null],
+	['N 51 N, 17 E', null],
+	['51 E, 17 N', null]
 ])('parsePair(%s)', (text, want) => {
 	const got = parsePair(text);
 	expect(got && [got.latitude, got.longitude]).toEqual(want);
+});
+
+test('a long or padded text is refused fast', () => {
+	const start = performance.now();
+	expect(parsePair(`51.1,${' '.repeat(20000)}17.0`)).toBeNull();
+	expect(performance.now() - start).toBeLessThan(50);
 });

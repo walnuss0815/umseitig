@@ -888,7 +888,7 @@
 	"error_no_period": "Das Album hat keinen Zeitraum.",
 	"error_not_a_candidate": "Dieser Ort gehört nicht zu den Kandidaten.",
 	"error_one_target_required": "Nenne genau ein Ziel.",
-	"error_place_name_empty": "Der Ort braucht einen Namen.",
+	"error_place_name_empty": "Der Name braucht Buchstaben oder Ziffern.",
 	"error_place_name_taken": "Ein anderer Ort hat schon diesen Namen.",
 	"error_style_url_not_https": "Die Stiladresse muss mit https:// beginnen.",
 	"error_too_many_aliases": "Ein Ort kann höchstens 50 weitere Namen haben.",
