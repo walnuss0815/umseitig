@@ -1095,6 +1095,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read */
+        get: operations["read_api_v1_settings_map_get"];
+        /** Update */
+        put: operations["update_api_v1_settings_map_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/setup": {
         parameters: {
             query?: never;
@@ -2138,6 +2156,24 @@ export interface components {
             password: string;
             /** Username */
             username: string;
+        };
+        /** MapSettings */
+        MapSettings: {
+            /** Dark Style */
+            dark_style: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Light Style */
+            light_style: string;
+        };
+        /** MapSettingsIn */
+        MapSettingsIn: {
+            /** Dark Style */
+            dark_style?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Light Style */
+            light_style?: string | null;
         };
         /** MergeIn */
         MergeIn: {
@@ -5450,6 +5486,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_api_v1_settings_map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapSettings"];
+                };
+            };
+        };
+    };
+    update_api_v1_settings_map_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapSettings"];
                 };
             };
             /** @description Validation Error */
