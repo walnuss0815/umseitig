@@ -131,14 +131,15 @@ def _skip(
         )
     }
     # a finished job does not count: it may have ended without a reading, say a reader was off
-    known = set(
-        db.scalars(
-            select(Job.dedupe_key).where(
-                Job.dedupe_key.in_(set(keys.values())),
-                Job.state.in_(("queued", "running", "failed")),
-            )
+    # the state is checked here, not in the query: with it PostgreSQL ran the prepared query on
+    # the state index and compared every open job with every key
+    known = {
+        key
+        for key, state in db.execute(
+            select(Job.dedupe_key, Job.state).where(Job.dedupe_key.in_(set(keys.values())))
         )
-    )
+        if state in ("queued", "running", "failed")
+    }
     return {
         (side.id, slot)
         for side, slot, version in wanted
