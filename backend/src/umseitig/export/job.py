@@ -24,6 +24,7 @@ from umseitig.export.targets.base import (
     DEFAULT_PARALLEL_EXPORTS,
     MAX_PARALLEL_EXPORTS,
     TargetClient,
+    TargetError,
     TargetUnreachable,
 )
 from umseitig.jobs.queue import RetryLater
@@ -68,7 +69,7 @@ def _process(
             raise ExportError("photo_gone")
         assert photo is not None  # noqa: S101
         if item.state == "waiting":
-            item.photo_version = photo.version
+            version = photo.version
             built = build_export_file(
                 db,
                 settings,
@@ -79,6 +80,8 @@ def _process(
                 exiftool=exiftool,
             )
             earlier = item.file_sha1  # an earlier try may have sent a file with other bytes
+            # written only now: a change before the build would keep SQLite's write lock through it
+            item.photo_version = version
             item.file_sha256, item.file_sha1 = built.sha256, built.sha1
             if earlier and earlier != built.sha1:
                 built = replace(built, earlier_sha1=earlier)
@@ -87,7 +90,7 @@ def _process(
         if item.album_name is not None:
             album = albums[item.album_name]
             if isinstance(album, Exception):  # its preparation failed: so does this item
-                raise album
+                raise TargetError(client.describe_error(album))
         result = client.send(built, item, album, photo)
         item.state, item.remote_id, item.error = result.state, result.remote_id, None
         if result.file_name:
@@ -154,6 +157,10 @@ def _client(db: Session, settings: Settings, run: ExportRun) -> TargetClient | N
             client.close()
         log.warning("target %s unreachable: %s", target.name, error)
         _wait(db, run, error.code, _delay(error))
+    except BaseException:
+        if client is not None:
+            client.close()
+        raise
     return client
 
 
@@ -259,12 +266,18 @@ def run_batch(engine: Engine, settings: Settings, run_id: uuid.UUID) -> bool:
             return _finish(db, run)
         try:
             lanes = parallel_exports(db.get_one(ExportTarget, run.target_id))
-            rows = db.execute(
+            open_items = (
                 select(ExportItem.photo_id, ExportItem.album_name)
                 .where(ExportItem.run_id == run_id, ExportItem.state.in_(OPEN))
                 .order_by(ExportItem.album_name, ExportItem.file_name, ExportItem.photo_id)
-                .limit(BATCH_ITEMS * lanes)
-            ).all()
+            )
+            # An item with a charged try may have been in flight when a worker died. Those go one
+            # at a time, so that only the item that kills the worker keeps being charged.
+            rows = db.execute(open_items.where(ExportItem.attempts > 0).limit(BATCH_ITEMS)).all()
+            if rows:
+                lanes = 1
+            else:
+                rows = db.execute(open_items.limit(BATCH_ITEMS * lanes)).all()
             if rows:
                 names = dict.fromkeys(name for _, name in rows if name is not None)
                 albums = _prepare_albums(db, run, client, names)

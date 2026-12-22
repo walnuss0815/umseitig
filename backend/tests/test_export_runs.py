@@ -1,6 +1,8 @@
 import datetime as dt
+import errno
 import hashlib
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
@@ -9,7 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, delete, func, select
+from sqlalchemy import Engine, delete, event, func, select, update
 from sqlalchemy.orm import Session
 
 from tests.exporthelpers import make_image, read_tags, seed_photo
@@ -20,7 +22,7 @@ from umseitig.export.errors import ExportError
 from umseitig.export.metadata import ExifTool
 from umseitig.export.secrets import SecretUnreadable
 from umseitig.export.targets import REGISTRY
-from umseitig.export.targets.base import TargetUnreachable
+from umseitig.export.targets.base import TargetError, TargetUnreachable
 from umseitig.export.targets.folder import FolderTarget
 from umseitig.jobs import queue
 from umseitig.jobs.queue import Priority, RetryLater
@@ -956,3 +958,143 @@ def test_a_run_without_the_setting_uses_four_lanes() -> None:
     assert job.parallel_exports(ExportTarget(name="x", type="folder", settings={})) == 4
     too_many = ExportTarget(name="x", type="folder", settings={"parallel_exports": 99})
     assert job.parallel_exports(too_many) == 8
+
+
+# --- what a lane holds, what a crash charges, what a failed check closes -----------------------
+
+
+def test_no_write_lock_is_held_while_a_photo_is_built(
+    editor: TestClient,
+    db: Session,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = [make.photo().id for _ in range(4)]
+    run = start(editor, folder_target(db, "k", 2), ids).json()
+    db.execute(update(Photo).values(version=Photo.version + 1))  # the photos changed since
+    db.commit()
+    if engine.dialect.name == "sqlite":  # the build below outlasts this wait for the write lock
+        engine.dispose()
+        event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA busy_timeout=300"))
+    real = build_export_file
+
+    def slow(db: Session, settings: Settings, photo: Photo, **kwargs: Any) -> Any:
+        built = real(db, settings, photo, **kwargs)
+        time.sleep(1)
+        return built
+
+    monkeypatch.setattr(job, "build_export_file", slow)
+    run_all(engine, settings, run["id"])
+    assert {i.state for i in items(db, run["id"])} == {"done"}
+    assert {i.photo_version for i in items(db, run["id"])} == {2}
+
+
+def test_a_failed_album_gives_each_item_its_own_error(
+    editor: TestClient,
+    db: Session,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_space(self: FolderTarget, name: str) -> Any:
+        raise OSError(errno.ENOSPC, "full")
+
+    seen: list[Exception] = []
+    real = FolderTarget.describe_error
+
+    def record(self: FolderTarget, error: Exception) -> str:
+        seen.append(error)
+        return real(self, error)
+
+    monkeypatch.setattr(FolderTarget, "prepare_album", no_space)
+    monkeypatch.setattr(FolderTarget, "describe_error", record)
+    ids = [make.photo().id for _ in range(3)]
+    run = start(editor, folder_target(db, "k", 3), ids).json()
+    run_all(engine, settings, run["id"])
+    assert {(i.state, i.error) for i in items(db, run["id"])} == {("failed", "disk_full")}
+    own = [error for error in seen if isinstance(error, TargetError)]
+    assert len({id(error) for error in own}) == 3  # one shared instance would collect tracebacks
+
+
+def test_a_client_that_fails_its_check_is_closed(
+    editor: TestClient,
+    db: Session,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed: list[bool] = []
+
+    class Broken(FolderTarget):
+        def check(self) -> None:
+            raise RuntimeError("boom")
+
+        def close(self) -> None:
+            closed.append(True)
+
+    monkeypatch.setitem(REGISTRY, "folder", Broken)
+    run = start(editor, folder_target(db, "k", 2), [make.photo().id]).json()
+    with pytest.raises(RuntimeError):
+        job.run_batch(engine, settings, uuid.UUID(run["id"]))
+    assert closed == [True]
+
+
+class Crash(BaseException):
+    """What a killed worker is for the lanes: nothing catches it, nothing is undone."""
+
+
+def test_items_left_charged_by_a_crash_are_tried_one_at_a_time(
+    editor: TestClient,
+    db: Session,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = [make.photo().id for _ in range(8)]
+    run = start(editor, folder_target(db, "k", 4), ids).json()
+    real = build_export_file
+    meeting = threading.Barrier(4)
+    crashing = [True]
+    poison = items(db, run["id"])[0].photo_id
+    running, widest, guard = [0], [0], threading.Lock()
+    charged_ids: set[uuid.UUID] = set()
+
+    def build(db: Session, settings: Settings, photo: Photo, **kwargs: Any) -> Any:
+        if crashing[0]:
+            meeting.wait(30)  # the four lanes are all in flight when the process dies
+            raise Crash
+        suspect = photo.id in charged_ids
+        with guard:
+            running[0] += suspect
+            widest[0] = max(widest[0], running[0])
+        try:
+            if photo.id == poison:
+                raise Crash
+            time.sleep(0.2)
+            return real(db, settings, photo, **kwargs)
+        finally:
+            with guard:
+                running[0] -= suspect
+
+    monkeypatch.setattr(job, "build_export_file", build)
+    with pytest.raises(Crash):
+        job.run_batch(engine, settings, uuid.UUID(run["id"]))
+    charged = [i for i in items(db, run["id"]) if i.attempts]
+    assert len(charged) == 4
+    charged_ids.update(i.photo_id for i in charged)
+    crashing[0] = False
+    for _ in range(10):
+        try:
+            if not job.run_batch(engine, settings, uuid.UUID(run["id"])):
+                break
+        except Crash:
+            continue
+    states = {i.photo_id: (i.state, i.error) for i in items(db, run["id"])}
+    assert states.pop(poison) == ("failed", "too_many_attempts")
+    assert {state for state, _ in states.values()} == {"done"}
+    assert widest[0] == 1  # what a crash may have charged runs alone, so only the culprit pays
