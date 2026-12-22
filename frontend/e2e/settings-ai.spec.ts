@@ -252,7 +252,15 @@ test('the settings are usable on a phone and the About page names its sources', 
 		false
 	);
 	await page.goto('/about');
-	for (const credit of ['geonames', 'orientation', 'onnxruntime', 'llamacpp', 'gemma']) {
+	for (const credit of [
+		'geonames',
+		'orientation',
+		'onnxruntime',
+		'exiftool',
+		'llamacpp',
+		'gemma',
+		'webdav'
+	]) {
 		await expect(page.getByTestId(`credit-${credit}`)).toBeVisible();
 	}
 	await expect(page.getByTestId('credit-geonames')).toContainText('CC BY 4.0');

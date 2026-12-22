@@ -31,6 +31,14 @@
 			text: () => m.about_onnxruntime()
 		},
 		{
+			id: 'exiftool',
+			name: 'ExifTool',
+			licence: 'Artistic-1.0 or GPL-1.0+',
+			url: 'https://exiftool.org/',
+			licenceUrl: 'https://exiftool.org/#license',
+			text: () => m.about_exiftool()
+		},
+		{
 			id: 'llamacpp',
 			name: 'llama.cpp',
 			licence: 'MIT',
@@ -45,6 +53,14 @@
 			url: 'https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF',
 			licenceUrl: 'https://ai.google.dev/gemma/docs/gemma_4_license',
 			text: () => m.about_gemma()
+		},
+		{
+			id: 'webdav',
+			name: 'hacdias/webdav',
+			licence: 'MIT',
+			url: 'https://github.com/hacdias/webdav',
+			licenceUrl: 'https://github.com/hacdias/webdav/blob/main/LICENSE',
+			text: () => m.about_webdav()
 		}
 	];
 </script>

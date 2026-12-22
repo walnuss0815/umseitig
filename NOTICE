@@ -17,6 +17,12 @@ ONNX Runtime
   onnxruntime, Copyright (c) Microsoft Corporation, MIT License.
   https://github.com/microsoft/onnxruntime
 
+ExifTool
+  The unmodified Debian package libimage-exiftool-perl, run as a separate
+  program to write the metadata of exported photos. It is not linked.
+  Copyright Phil Harvey, Artistic License or GPL (version 1 or later).
+  https://exiftool.org/
+
 Place names come from GeoNames (https://www.geonames.org/), licensed under
 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: reduced to
 places with at least 500 inhabitants and selected name languages, and
@@ -33,3 +39,9 @@ Gemma 4
   by that container on first start into the `models` volume and is not part
   of the Umseitig image. Copyright Google DeepMind, Apache-2.0.
   https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF
+
+hacdias/webdav
+  The optional `webdav` profile of the Compose file runs the official image
+  ghcr.io/hacdias/webdav as a separate container. It is not part of the
+  Umseitig image. Copyright (c) Henrique Dias, MIT License.
+  https://github.com/hacdias/webdav

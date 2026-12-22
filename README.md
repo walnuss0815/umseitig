@@ -126,7 +126,15 @@ The defaults of these arguments in the `Dockerfile` pin the asset shipped with t
 
 ## Software in the image
 
-The container image contains ExifTool, which writes the metadata of exported photos. It is the unmodified Debian package `libimage-exiftool-perl`, licensed under the Artistic License or the GPL (see `/usr/share/doc/libimage-exiftool-perl/copyright` in the image). Umseitig runs it as a separate program and does not link to it.
+Third-party material, the same list as in [NOTICE](NOTICE) and on the About page of the app:
+
+- [GeoNames](https://www.geonames.org/), CC BY 4.0: the place database (changed: filtered and converted to SQLite).
+- [tinylens/image-orientation-small](https://huggingface.co/tinylens/image-orientation-small), Apache-2.0: the rotation model in the image, used unchanged.
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime), MIT: runs the rotation model inside the app.
+- [ExifTool](https://exiftool.org/), Artistic-1.0 or GPL-1.0+: writes the metadata of exported photos. It is the unmodified Debian package `libimage-exiftool-perl` (see `/usr/share/doc/libimage-exiftool-perl/copyright` in the image). Umseitig runs it as a separate program and does not link to it.
+- [llama.cpp](https://github.com/ggml-org/llama.cpp), MIT: the official image runs as the separate `models` container, not part of the Umseitig image.
+- [Gemma 4 E4B](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF) (GGUF files by unsloth), Apache-2.0 ([Gemma terms](https://ai.google.dev/gemma/docs/gemma_4_license)): downloaded by the `models` container on first start, not part of the Umseitig image.
+- [hacdias/webdav](https://github.com/hacdias/webdav), MIT: the optional `webdav` profile runs its official image as a separate container.
 
 ## Operations
 
