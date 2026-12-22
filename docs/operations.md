@@ -179,33 +179,59 @@ Run this in the folder with `compose.yaml`:
 ```sh
 docker compose stop umseitig
 mkdir -p backup
-docker compose run --rm --no-deps -T --entrypoint tar umseitig \
-  -C /data --exclude=./tmp -cpf - . > backup/data.tar
+docker compose run --rm --no-deps -T --entrypoint sh umseitig \
+  -c 'cd /data && tar -cpf - $(ls -A | grep -v "^tmp$")' > backup/data.tar
 cp -p .env backup/env
+for f in compose.override.yaml ca.pem webdav.yml; do [ -f "$f" ] && cp -p "$f" backup/; done
+docker compose images > backup/versions.txt
 docker compose start umseitig
 ```
 
-The `tar` runs inside the container as the user that owns the files, so it needs no `sudo` and keeps the ownership. Check that the archive is complete (`tar -tf backup/data.tar > /dev/null && echo ok` prints `ok`); a full disk leaves a cut-off file. Copy the `backup` folder to another machine or disk. It contains the secret key (`env`): keep it private.
+The `tar` runs inside the container as the user that owns the files, so it needs no `sudo` and keeps the ownership. It names the entries of `/data` one by one and leaves out `tmp`; an archive of the folder itself (`.`) could not be restored on a volume whose root belongs to root. Check that the archive is complete (`tar -tf backup/data.tar > /dev/null && echo ok` prints `ok`); a full disk leaves a cut-off file. Copy the `backup` folder to another machine or disk. It contains the secret key (`env`): keep it private.
+
+The `for` line keeps what you changed next to `compose.yaml`, if it exists: `compose.override.yaml` (a GPU, other ports), the CA file for Immich (`ca.pem`, see [Immich](#immich)) and the WebDAV settings (`webdav.yml`). `versions.txt` records the image version that made the backup.
+
+With PostgreSQL (`UMSEITIG_DATABASE_URL` set) the data folder holds no database. Dump it after the `docker compose stop`, before the `start`, with the client of your PostgreSQL (`-Fc` writes the compressed custom format that `pg_restore` reads), and check the dump:
+
+```sh
+pg_dump -Fc -h <host> -U <user> <database> > backup/umseitig.dump
+pg_restore -f /dev/null backup/umseitig.dump && echo ok
+```
 
 ### Backup with Kubernetes and PostgreSQL
 
-The server and the worker write files and database rows one after the other, so stop both for the backup:
+Note the version first: `helm list` shows the chart and image version of the installation. Keep it with the backup, a restore uses the same version.
+
+The server and the worker write files and database rows one after the other, so stop both for the backup, and wait until their pods are gone:
 
 ```sh
 kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=0
+kubectl wait --for=delete pod -l 'app.kubernetes.io/instance=umseitig,app.kubernetes.io/component in (server,worker)' --timeout=5m
 ```
 
 With `server.autoscaling.enabled` switch the autoscaler off first, or it scales the server up again.
 
-Dump the database from a temporary pod. `-Fc` writes the compressed custom format, which `pg_restore` reads:
+Start the [helper pods](#helper-pods), then dump the database (`-Fc` writes the compressed custom format, which `pg_restore` reads), copy the data volume, and check both:
 
 ```sh
-kubectl run pg-backup --rm -i -q --restart=Never --image=postgres:18 \
-  --env=PGPASSWORD="$(kubectl get secret umseitig-secrets -o jsonpath='{.data.db-password}' | base64 -d)" \
-  -- pg_dump -Fc -h umseitig-db-rw -U umseitig umseitig > umseitig.dump
+kubectl exec umseitig-pg-tools -- pg_dump -Fc > umseitig.dump
+kubectl exec umseitig-data-copy -- sh -c 'cd /data && tar -cpf - $(ls -A | grep -v "^tmp$")' > data.tar
+tar -tf data.tar > /dev/null && echo ok
+kubectl exec -i umseitig-pg-tools -- pg_restore -f /dev/null < umseitig.dump && echo ok
 ```
 
-Copy the data volume with the **data copy pod**: a temporary pod that mounts the claim while the server and the worker are down. It uses the image of the release and runs as the same user (1000, `fsGroup` 1000), so files it writes get the owner the app needs. Start it:
+Both checks print `ok`. Then remove the helper pods and start the app again:
+
+```sh
+kubectl delete pod umseitig-pg-tools umseitig-data-copy
+kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=1
+```
+
+Store the secret key as well, from your password manager or from the Secret: `kubectl get secret umseitig-secrets -o jsonpath='{.data.secret-key}' | base64 -d`. Keep the output private.
+
+#### Helper pods
+
+Two temporary pods do the work while the server and the worker are down. `umseitig-pg-tools` runs the PostgreSQL client tools as user 999; its connection settings, including the password from the Secret, are environment variables of the pod, so no password appears on a command line. `umseitig-data-copy` mounts the data claim and runs as the user of the app (1000, `fsGroup` 1000), so files it writes get the owner the app needs. Both run as non-root with the `RuntimeDefault` seccomp profile and no capabilities, which a namespace with the "restricted" Pod Security level accepts. If your database needs a different `sslMode` or CA, set `PGSSLMODE` and `PGSSLROOTCERT` in the first pod to match.
 
 ```sh
 IMAGE=$(kubectl get deploy/umseitig-server -o jsonpath='{.spec.template.spec.containers[0].image}')
@@ -213,45 +239,66 @@ kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
+  name: umseitig-pg-tools
+spec:
+  securityContext:
+    runAsUser: 999
+    runAsGroup: 999
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: pg
+      image: postgres:18
+      command: [sleep, "3600"]
+      env:
+        - {name: PGHOST, value: umseitig-db-rw}
+        - {name: PGUSER, value: umseitig}
+        - {name: PGDATABASE, value: umseitig}
+        - name: PGPASSWORD
+          valueFrom: {secretKeyRef: {name: umseitig-secrets, key: db-password}}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Pod
+metadata:
   name: umseitig-data-copy
 spec:
-  securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    runAsNonRoot: true
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile: {type: RuntimeDefault}
   containers:
     - name: copy
       image: $IMAGE
       command: [sleep, "3600"]
       securityContext:
         allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
         capabilities: {drop: [ALL]}
       volumeMounts: [{name: data, mountPath: /data}]
   volumes:
     - name: data
       persistentVolumeClaim: {claimName: umseitig-data}
 EOF
-kubectl wait --for=condition=Ready pod/umseitig-data-copy
+kubectl wait --for=condition=Ready pod/umseitig-pg-tools pod/umseitig-data-copy --timeout=5m
 ```
 
-Then copy the data, remove the pod and start the app again:
-
-```sh
-kubectl exec umseitig-data-copy -- tar -C /data --exclude=./tmp -cpf - . > data.tar
-kubectl delete pod umseitig-data-copy
-kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=1
-```
-
-Check the archive with `tar -tf data.tar > /dev/null && echo ok`, and that `umseitig.dump` is not empty.
-
-Store the secret key as well, from your password manager or from the Secret: `kubectl get secret umseitig-secrets -o jsonpath='{.data.secret-key}' | base64 -d`. Keep the output private.
+Use the same values as in your `values.yaml` for the host, user, database and Secret keys if they differ from the ones in this guide.
 
 ## Restore
 
-Restore onto an empty installation: a new folder or cluster, with no photos in it. Restoring over a running installation is not supported.
+Restore onto an empty installation: a new folder or cluster, with no photos in it. Restoring over a running installation is not supported. Restore with the same version that made the backup (the image tag in `compose.yaml`, the chart version of `helm list`), then [update](#update) as a separate step.
 
 **Use the same secret key as the backup.** With another key everything restores, but the stored target keys (Immich) cannot be decrypted. Admin → Export targets (Verwaltung → Exportziele) still lists the target, but "Test connection" ("Verbindung testen") and every export to it fail with "The saved key cannot be read. Enter the API key again." ("Der gespeicherte Schlüssel ist nicht lesbar. Gib den API-Schlüssel noch einmal ein."). Edit the target and enter its key again; nothing else is lost. Folder targets have no key and are not affected.
 
 ### Restore with Docker Compose and SQLite
 
-1. In a fresh folder, get `compose.yaml` (and `.env.example`) as in [Install](#install-with-docker-compose), and create the folders with the right owner:
+1. In a fresh folder, get `compose.yaml` (and `.env.example`) as in [Install](#install-with-docker-compose), at the version of the backup (`backup/versions.txt`), and create the folders with the right owner:
 
    ```sh
    mkdir data import export
@@ -260,18 +307,19 @@ Restore onto an empty installation: a new folder or cluster, with no photos in i
 
    (Rootless Docker or Podman: skip the `chown`, as in the install.)
 
-2. Put the saved `.env` in place:
+2. Put the saved `.env` and the files you kept next to `compose.yaml` in place:
 
    ```sh
    cp /path/to/backup/env .env
    chmod 600 .env
+   for f in compose.override.yaml ca.pem webdav.yml; do [ -f "/path/to/backup/$f" ] && cp -p "/path/to/backup/$f" .; done
    ```
 
 3. Extract the data, as the container user, so the files get the right owner:
 
    ```sh
    docker compose run --rm --no-deps -T --entrypoint tar umseitig \
-     -C /data -xpf - --no-overwrite-dir < /path/to/backup/data.tar
+     -C /data -xpf - < /path/to/backup/data.tar
    ```
 
 4. If the address you open in the browser changed, set `UMSEITIG_BASE_URL` in `.env` to the new one. Start it, and check that it is ready:
@@ -283,11 +331,13 @@ Restore onto an empty installation: a new folder or cluster, with no photos in i
 
    Use `docker compose up -d umseitig` if you [run without the model](#run-without-the-model).
 
-Do not start the app before step 3: it would create an empty database next to the restored files.
+Do not start the app before step 3: it would create an empty database next to the restored files. With PostgreSQL, restore the dump into an empty database before the first start (step 3 then extracts only the files): `pg_restore --no-owner -d <database> /path/to/backup/umseitig.dump`.
 
 Check the result: sign in, open a photo, and open Admin → Export targets (Verwaltung → Exportziele) and use "Test connection" ("Verbindung testen") on each target. If you import one new file and change a photo's date, the restore is complete.
 
 ### Restore with Kubernetes and PostgreSQL
+
+Restore into a new namespace. In the namespace of the old installation `helm uninstall` keeps the data claim (`umseitig-data`) on purpose: delete it first (`kubectl delete pvc umseitig-data`) when you are sure nothing needs it, or the restore would mix old and restored files.
 
 1. Create an empty database and a user for it, as in [Install on Kubernetes](#install-on-kubernetes), and the Secret with the **saved** secret key instead of a new one:
 
@@ -297,41 +347,40 @@ Check the result: sign in, open a photo, and open Admin → Export targets (Verw
      --from-literal=db-password='<database password>'
    ```
 
-2. Install the chart with the same `values.yaml`, then stop the app at once, before it can write anything:
+2. Check out the version of the backup (`git checkout v<version>` in your clone, and the same `values.yaml`), install the chart, then stop the app at once, before it can write anything, and wait until the pods are gone:
 
    ```sh
    helm install umseitig ./charts/umseitig -f values.yaml
    kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=0
+   kubectl wait --for=delete pod -l 'app.kubernetes.io/instance=umseitig,app.kubernetes.io/component in (server,worker)' --timeout=5m
    ```
 
-3. Restore the database into the empty one. `--clean --if-exists` also replaces what the first start may have created:
+3. Start the [helper pods](#helper-pods). Reset the database schema, which the first start may have filled, and restore the dump into it:
 
    ```sh
-   kubectl run pg-restore --rm -i -q --restart=Never --image=postgres:18 \
-     --env=PGPASSWORD="$(kubectl get secret umseitig-secrets -o jsonpath='{.data.db-password}' | base64 -d)" \
-     -- pg_restore --clean --if-exists --no-owner -h umseitig-db-rw -U umseitig -d umseitig < umseitig.dump
+   kubectl exec umseitig-pg-tools -- psql -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+   kubectl exec -i umseitig-pg-tools -- pg_restore --no-owner --exit-on-error -d umseitig < umseitig.dump
    ```
 
-4. Start the data copy pod (the first block of the [Kubernetes backup](#backup-with-kubernetes-and-postgresql) that creates it, `IMAGE=…` through `kubectl wait`), extract the data into the volume and scale up:
+4. Extract the data into the volume, remove the helper pods and scale up:
 
    ```sh
-   kubectl exec -i umseitig-data-copy -- tar -C /data -xpf - --no-overwrite-dir < data.tar
-   kubectl delete pod umseitig-data-copy
+   kubectl exec -i umseitig-data-copy -- tar -C /data -xpf - < data.tar
+   kubectl delete pod umseitig-pg-tools umseitig-data-copy
    kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=1
    ```
 
-   The pod runs as user 1000 with `fsGroup` 1000, so the files get the owner the app needs.
-
-5. Wait for the pods, then check as for Compose: sign in, open a photo, test the export targets, run `helm test umseitig`.
+5. Wait for the pods, then check as for Compose: sign in, open a photo, test the export targets, run `helm test umseitig`. To move to a newer version, [update](#update) now.
 
 ## Update
 
 **Back up first**, see [Backup](#backup). A new version migrates the database when it starts. There is no way back across a migration: an older version cannot read the migrated database. To go back, restore the backup with the older image.
 
-Docker Compose, from a checkout:
+Docker Compose, from a checkout. Check out the release you want, not the head of `main`; the releases are listed at https://github.com/walnuss0815/umseitig/releases:
 
 ```sh
-git pull
+git fetch --tags
+git checkout v<version>
 docker compose pull
 docker compose up -d
 ```
@@ -343,7 +392,8 @@ The first update to a version with AI reading downloads about 5.6 GB in the new 
 Kubernetes:
 
 ```sh
-git pull
+git fetch --tags
+git checkout v<version>
 helm upgrade umseitig ./charts/umseitig -f values.yaml --wait --timeout 15m
 ```
 
