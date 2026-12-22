@@ -41,6 +41,7 @@ from umseitig.models import (
     User,
     now,
 )
+from umseitig.places.backfill import queue_completion
 from umseitig.places.normalise import place_key
 from umseitig.storage.previews import rerender
 
@@ -328,7 +329,7 @@ def _open_photo(db: Session, photo_id: uuid.UUID, version: int) -> Photo:
     return photo
 
 
-def _album_place(album: Album, s: Suggestion, value: Any) -> bool:
+def _album_place(db: Session, album: Album, s: Suggestion, value: Any) -> bool:
     new, edited, place_id = _place(s, value)
     album.place_name, album.latitude, album.longitude = (
         new["name"],
@@ -336,10 +337,12 @@ def _album_place(album: Album, s: Suggestion, value: Any) -> bool:
         new["longitude"],
     )
     album.place_id = place_id
+    if new["name"] and new["latitude"] is None:
+        queue_completion(db, album)
     return edited
 
 
-def apply_to_album(album: Album, s: Suggestion, value: Any) -> bool:
+def apply_to_album(db: Session, album: Album, s: Suggestion, value: Any) -> bool:
     """Writes the suggestion into the locked album. Returns whether a person edited the value."""
     edited: bool
     match s.field:
@@ -348,7 +351,7 @@ def apply_to_album(album: Album, s: Suggestion, value: Any) -> bool:
             set_period(album, text)
             edited = text != s.value["text"]
         case "place":
-            edited = _album_place(album, s, value)
+            edited = _album_place(db, album, s, value)
         case _:
             text = s.value if value is None else _text(value)
             album.notes = text
@@ -378,7 +381,7 @@ def accept(
         db.refresh(s, with_for_update=True)
         if s.state != "open":
             raise refuse(409, "not_open")
-        _decide(s, user, edited=apply_to_album(album, s, value))
+        _decide(s, user, edited=apply_to_album(db, album, s, value))
         if s.field == "period":
             queue_period(db, album)  # its photos may be dated by the new period
     db.flush()

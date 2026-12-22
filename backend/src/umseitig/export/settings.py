@@ -3,15 +3,14 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from umseitig.auth.deps import Role, require_role
 from umseitig.db import DbSession
 from umseitig.export.template import DEFAULT_TEMPLATE, unknown_placeholders
 from umseitig.library.photos import refuse
-from umseitig.models import AppSetting, User, now
+from umseitig.models import User
+from umseitig.settings_store import get_setting, set_setting
 
 router = APIRouter(prefix="/api/v1/settings/export")
 
@@ -23,39 +22,20 @@ TEMPLATE_KEY = "export.template"
 MAX_TEMPLATE = 2000
 
 
-def _get(db: Session, key: str, default: str) -> str:
-    row = db.get(AppSetting, key, populate_existing=True)
-    return default if row is None else str(row.value)
-
-
-def _set(db: Session, key: str, value: str, user_id: uuid.UUID | None) -> None:
-    # an upsert: two first saves at once must not fail on the primary key
-    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
-    stamp = now()
-    db.execute(
-        insert(AppSetting)
-        .values(key=key, value=value, updated_by=user_id, created_at=stamp, updated_at=stamp)
-        .on_conflict_do_update(
-            index_elements=["key"],
-            set_={"value": value, "updated_by": user_id, "updated_at": stamp},
-        )
-    )
-
-
 def get_content_language(db: Session) -> Language:
-    return "en" if _get(db, LANGUAGE_KEY, "de") == "en" else "de"
+    return "en" if str(get_setting(db, LANGUAGE_KEY, "de")) == "en" else "de"
 
 
 def set_content_language(db: Session, value: Language, user_id: uuid.UUID | None) -> None:
-    _set(db, LANGUAGE_KEY, value, user_id)
+    set_setting(db, LANGUAGE_KEY, value, user_id)
 
 
 def get_template(db: Session) -> str:
-    return _get(db, TEMPLATE_KEY, DEFAULT_TEMPLATE)
+    return str(get_setting(db, TEMPLATE_KEY, DEFAULT_TEMPLATE))
 
 
 def set_template(db: Session, value: str, user_id: uuid.UUID | None) -> None:
-    _set(db, TEMPLATE_KEY, value, user_id)
+    set_setting(db, TEMPLATE_KEY, value, user_id)
 
 
 class ExportSettings(BaseModel):

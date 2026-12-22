@@ -25,6 +25,7 @@ from umseitig.models import (
     Suggestion,
     User,
 )
+from umseitig.places.backfill import queue_completion
 from umseitig.storage.cleanup import delete_unreferenced_files, delete_unused_source_files
 from umseitig.storage.previews import drop_queued_renders
 
@@ -248,6 +249,11 @@ def _apply(album: Album, body: AlbumFields) -> None:
         raise HTTPException(status_code=422, detail="invalid_place")
 
 
+def _complete(db: Session, album: Album) -> None:
+    if album.place_name and album.latitude is None:
+        queue_completion(db, album)
+
+
 def set_period(album: Album, text: str | None) -> None:
     text = (text or "").strip()
     if not text:
@@ -277,6 +283,7 @@ def create_album(body: AlbumIn, _: Editor, db: DbSession) -> AlbumDetail:
     _apply(album, body)
     db.add(album)
     db.flush()
+    _complete(db, album)
     return album_detail(db, album)
 
 
@@ -302,6 +309,7 @@ def patch_album(
     if "name" in body.model_fields_set and body.name is None:
         raise HTTPException(status_code=422, detail="invalid_name")
     period = album.period_text
+    place = (album.place_name, album.latitude, album.longitude)
     _apply(album, body)
     if body.name is not None:
         album.name = body.name
@@ -309,8 +317,11 @@ def patch_album(
         if body.cover_side_id is not None and not _may_cover(db, album, body.cover_side_id):
             raise HTTPException(status_code=422, detail="invalid_cover")
         album.cover_side_id = body.cover_side_id
+    changed = (album.place_name, album.latitude, album.longitude) != place
     album.version += 1
     db.flush()
+    if changed:
+        _complete(db, album)
     if album.period_text != period:
         queue_period(db, album)  # its photos may be dated by the new period
     return album_detail(db, album)

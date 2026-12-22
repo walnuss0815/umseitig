@@ -14,7 +14,7 @@ from umseitig.imports.schemas import AlbumRef
 from umseitig.library.photos import bulk_edit, lock_photos, refuse
 from umseitig.library.schemas import BulkIn, BulkItem, BulkSet, PlaceIn
 from umseitig.models import Album, CustomPlace, Photo, User
-from umseitig.places.custom import lock_names, taken
+from umseitig.places.custom import lock_names, reset_backfill, taken
 from umseitig.places.normalise import place_key
 
 router = APIRouter(prefix="/api/v1/custom-places")
@@ -183,6 +183,7 @@ def create_custom_place(body: CustomPlaceIn, user: Editor, db: DbSession) -> Cus
     )
     db.add(place)
     db.flush()
+    reset_backfill(db)
     return CustomPlaceOut.model_validate(place)
 
 
@@ -204,6 +205,7 @@ def patch_custom_place(
         place.latitude, place.longitude = body.latitude, body.longitude
     place.version += 1
     db.flush()
+    reset_backfill(db)
     new = _spot(place)
     changed = old != new
     return CustomPlaceSaved(
@@ -257,4 +259,5 @@ def add_alias(place_id: uuid.UUID, body: AliasIn, _: Editor, db: DbSession) -> C
     place.aliases = [*place.aliases, body.alias]
     place.version += 1
     db.flush()
+    reset_backfill(db)
     return CustomPlaceOut.model_validate(place)

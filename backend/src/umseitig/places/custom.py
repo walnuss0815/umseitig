@@ -5,7 +5,9 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from umseitig.models import CustomPlace
+from umseitig.places.backfill import MARKER, schedule_places_backfill
 from umseitig.places.normalise import place_key
+from umseitig.settings_store import delete_setting
 
 
 def lock_names(db: Session) -> None:
@@ -36,3 +38,9 @@ def known_places(db: Session, limit: int = 200) -> list[str]:
         for n in (name, *aliases):
             found.setdefault(place_key(n), n)
     return list(found.values())[:limit]
+
+
+def reset_backfill(db: Session) -> None:
+    """After places or their names changed: saved names may find a place now."""
+    delete_setting(db, MARKER)
+    schedule_places_backfill(db)

@@ -5,13 +5,25 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from umseitig.config import Settings
 from umseitig.export.targets.folder import FolderTarget
 from umseitig.imports import importer, watcher
 from umseitig.jobs import queue
 from umseitig.jobs.registry import register
 from umseitig.jobs.worker import run_worker
+from umseitig.models import Job
 from umseitig.storage.originals import store_original
+
+
+def queued(db: Session, type: str) -> list[dict[str, Any]]:
+    """Payloads of the queued jobs of a type, oldest first."""
+    db.expire_all()
+    jobs = select(Job.payload).where(Job.type == type, Job.state == "queued")
+    return list(db.scalars(jobs.order_by(Job.created_at, Job.id)))
+
 
 echoed: list[dict[str, Any]] = []
 

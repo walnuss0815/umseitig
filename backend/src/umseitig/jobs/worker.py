@@ -25,6 +25,7 @@ from umseitig.imports import importer as _importer  # noqa: F401  (registers imp
 from umseitig.imports.watcher import run_watcher
 from umseitig.jobs import heartbeat, queue, registry
 from umseitig.library import trash
+from umseitig.places.backfill import schedule_places_backfill  # also registers places.backfill
 from umseitig.storage import previews as _previews  # noqa: F401  (registers previews.render)
 from umseitig.storage.autocrop import schedule_backfill  # also registers crop.detect
 
@@ -153,6 +154,11 @@ def run_worker(
                 schedule_backfill(db)
         except Exception:
             log.exception("could not schedule the crop backfill")
+        try:
+            with Session(engine) as db, db.begin():
+                schedule_places_backfill(db)
+        except Exception:
+            log.exception("could not schedule the places backfill")
         try:  # also queues the analysis of fronts that have none: the backfill for old libraries
             with Session(engine) as db, db.begin():
                 schedule_search(db)

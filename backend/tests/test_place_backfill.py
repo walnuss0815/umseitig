@@ -1,0 +1,189 @@
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from tests.jobhelpers import queued
+from tests.modelhelpers import add_reader
+from tests.suggesthelpers import add_custom, make_album, make_photo, run, suggestions
+from umseitig.ai import review
+from umseitig.config import Settings, get_settings
+from umseitig.export.settings import (
+    get_content_language,
+    get_template,
+    set_content_language,
+    set_template,
+)
+from umseitig.jobs import registry
+from umseitig.models import AppSetting, Job, Photo, Suggestion, User, now
+from umseitig.places import backfill
+from umseitig.places.backfill import MARKER, schedule_places_backfill
+from umseitig.settings_store import get_setting
+
+BODY = {"name": "Grandma's house", "aliases": [], "latitude": 51.1, "longitude": 17.0}
+
+
+@pytest.fixture(autouse=True)
+def job_env(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setenv("UMSEITIG_SECRET_KEY", "t" * 32)
+    monkeypatch.setenv("UMSEITIG_DATABASE_URL", settings.database_url)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def photo_with(db: Session, settings: Settings, name: str | None, **fields: Any) -> Photo:
+    return make_photo(db, settings, place_name=name, **fields).photo
+
+
+def run_backfill() -> None:
+    registry.get("places.backfill")({})
+
+
+def test_backfill_queues_names_without_coordinates_and_marks_itself_done(
+    db: Session, settings: Settings
+) -> None:
+    a = photo_with(db, settings, "Breslau")
+    photo_with(db, settings, "Breslau", latitude=51.1, longitude=17.0)
+    photo_with(db, settings, None)
+    photo_with(db, settings, "Breslau", deleted_at=now())
+    e = make_album(db, place_name="Breslau")
+    make_album(db, place_name="Breslau", latitude=51.1, longitude=17.0)
+    run_backfill()
+    assert queued(db, "suggest.photo") == [{"photo_id": str(a.id)}]
+    assert queued(db, "suggest.album") == [{"album_id": str(e.id)}]
+    assert queued(db, "ai.place_synonyms") == []  # no custom place, no reader
+    assert db.get_one(AppSetting, MARKER).value is True
+
+
+def test_synonym_jobs_need_a_custom_place_and_a_reader(db: Session, settings: Settings) -> None:
+    a = photo_with(db, settings, "Breslau")
+    e = make_album(db, place_name="Breslau")
+    add_custom(db, "Oma")
+    run_backfill()
+    assert queued(db, "ai.place_synonyms") == []  # a place but no reader
+    add_reader(db)
+    db.query(Job).delete()
+    db.commit()
+    run_backfill()
+    assert queued(db, "ai.place_synonyms") == [
+        {"photo_id": str(a.id), "reader": "reader_1"},
+        {"album_id": str(e.id), "reader": "reader_1"},
+    ]
+
+
+def test_backfill_is_scheduled_until_done_and_again_after_a_new_place(
+    db: Session, login_as: Callable[[str], TestClient]
+) -> None:
+    schedule_places_backfill(db)
+    schedule_places_backfill(db)
+    db.commit()
+    assert len(queued(db, "places.backfill")) == 1
+    db.query(Job).delete()
+    db.commit()
+    run_backfill()
+    schedule_places_backfill(db)
+    db.commit()
+    assert queued(db, "places.backfill") == []
+    assert login_as("editor").post("/api/v1/custom-places", json=BODY).status_code == 201
+    db.expire_all()
+    assert db.get(AppSetting, MARKER) is None
+    assert queued(db, "places.backfill") == [{}]
+
+
+def test_a_place_added_during_the_backfill_is_not_missed(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    photo_with(db, settings, "Breslau")
+    real = backfill.queue_completion
+    calls: list[Any] = []
+
+    def add_place_first(session: Session, target: Any) -> None:
+        if not calls:
+            add_custom(db, "Oma")
+        calls.append(target)
+        real(session, target)
+
+    monkeypatch.setattr(backfill, "queue_completion", add_place_first)
+    run_backfill()
+    db.expire_all()
+    assert db.get(AppSetting, MARKER) is None
+    assert len(queued(db, "places.backfill")) == 1
+    run_backfill()
+    db.expire_all()
+    assert db.get_one(AppSetting, MARKER).value is True
+
+
+def test_a_second_backfill_makes_no_second_suggestion(
+    db: Session, settings: Settings, places_db: Path, make_user: Callable[..., User]
+) -> None:
+    photo = photo_with(db, settings, "Breslau")
+    run_backfill()
+    run(db, photo, places_db)
+    (found,) = suggestions(db, photo, "place")
+    assert found.origin == "lookup"
+    review.ignore(db, make_user("editor"), found.id)
+    db.commit()
+    db.query(Job).delete()
+    db.query(AppSetting).delete()
+    db.commit()
+    run_backfill()
+    run(db, photo, places_db)
+    assert suggestions(db, photo, "place") == []
+    assert db.scalar(select(func.count()).select_from(Suggestion)) == 1
+
+
+def test_saving_a_name_without_coordinates_queues_its_completion(
+    login_as: Callable[[str], TestClient], db: Session, settings: Settings
+) -> None:
+    editor = login_as("editor")
+    photo = photo_with(db, settings, None)
+    key = f"suggest:place:{photo.id}:{photo.version}"
+    r = editor.patch(
+        f"/api/v1/photos/{photo.id}", json={"version": photo.version, "place": {"name": "Breslau"}}
+    )
+    assert r.status_code == 200
+    assert queued(db, "suggest.photo") == [{"photo_id": str(photo.id)}]
+    assert db.scalar(select(Job.dedupe_key).where(Job.type == "suggest.photo")) == key
+    place = {"name": "Breslau", "latitude": 51.1, "longitude": 17.0}
+    version = r.json()["version"]
+    r = editor.patch(f"/api/v1/photos/{photo.id}", json={"version": version, "place": place})
+    assert r.status_code == 200
+    assert len(queued(db, "suggest.photo")) == 1
+
+    album = make_album(db)
+    r = editor.patch(f"/api/v1/albums/{album.id}", json={"version": 1, "place_name": "Breslau"})
+    assert r.status_code == 200
+    assert queued(db, "suggest.album") == [{"album_id": str(album.id)}]
+
+
+def test_accepting_an_edited_album_place_queues_its_completion(
+    db: Session, settings: Settings, make_user: Callable[..., User]
+) -> None:
+    album = make_album(db)
+    s = Suggestion(
+        album_id=album.id,
+        field="place",
+        value={"name": "Wroclaw", "latitude": 51.1, "longitude": 17.0},
+        value_key="name:wroclaw",
+        origin="model",
+    )
+    db.add(s)
+    db.commit()
+    review.accept(db, make_user("editor"), s.id, album.version, {"name": "Breslau"})
+    db.commit()
+    assert queued(db, "suggest.album") == [{"album_id": str(album.id)}]
+
+
+def test_export_settings_still_read_and_write(db: Session) -> None:
+    set_content_language(db, "en", None)
+    set_template(db, "{caption}", None)
+    assert (get_content_language(db), get_template(db), get_setting(db, "nope", 7)) == (
+        "en",
+        "{caption}",
+        7,
+    )

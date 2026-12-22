@@ -487,6 +487,8 @@ docker build --build-arg PLACES_URL=<asset url> --build-arg PLACES_SHA256=<sha25
 
 The defaults of these arguments in the `Dockerfile` pin the asset shipped with the image; CI image builds pass no arguments and rely on them. After each places release, update `PLACES_URL` and `PLACES_SHA256` there. While both are empty, which is the case until the first release exists, the image has no place database and lookups simply find nothing. To use your own file, mount it and point `UMSEITIG_PLACES_DB` at it.
 
+Saved place names without coordinates are completed in the background: the worker runs one pass (`places.backfill`) at the first start and again after a custom place is created, gets an alias or changes its name or aliases. The pass only queues lookups and, with a reader enabled, the question which custom place a name means; every result is a suggestion that someone accepts in the review.
+
 ## Export targets
 
 Every exported photo is a JPEG with its caption, date, place and tags written into the file (ExifTool is part of the image). The album is not written into the file: it only decides the folder of a folder target and the Immich album. Admins add targets under Admin → Export targets (Verwaltung → Exportziele) and set the file name pattern (`{date}_{number}.jpg` by default) and the description template under Admin → Export settings (Verwaltung → Export-Einstellungen). How editors use them is in the [User guide](user-guide.md#export).
