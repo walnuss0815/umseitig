@@ -148,6 +148,7 @@ def test_the_reader_gets_at_most_200_known_places_newest_first(
     run("back", back)
     text = fake.chats[0]["messages"][0]["content"][1]["text"]
     assert "- Place 209" in text
+    assert "- Place 010" in text
     assert not any(f"- Place {i:03d}\n" in text + "\n" for i in range(10))
     assert readings(db)[0].prompt_version == "back-2"
 
