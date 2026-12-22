@@ -27,6 +27,7 @@
 		cropping = $bindable(false),
 		active = false,
 		onedited,
+		onreload,
 		onstale,
 		ondirty
 	}: {
@@ -39,6 +40,8 @@
 		// the side the keys act on, marked when both sides are shown
 		active?: boolean;
 		onedited: (out: SideEditOut) => void;
+		// reads the photo again, with its new version
+		onreload: () => Promise<void>;
 		onstale: () => void;
 		// whether an open crop has changes that are not saved
 		ondirty: (dirty: boolean) => void;
@@ -67,7 +70,10 @@
 
 	// The generated type wants the rotation every time; sending the current one changes nothing.
 	// Only a crop locks the card: turns go on while the previous one is saved.
-	async function send(change: { rotation?: Rotation; crop?: Corners | null }): Promise<boolean> {
+	async function send(
+		change: { rotation?: Rotation; crop?: Corners | null },
+		retry = true
+	): Promise<boolean> {
 		const locks = 'crop' in change;
 		if (locks) busy = true;
 		try {
@@ -83,8 +89,15 @@
 				onedited(data);
 				return true;
 			}
-			if (response.status === 409) onstale();
-			else toast.error(errorText(error, response));
+			if (response.status === 409) {
+				// A turn is an absolute rotation the person asked for: when another change of the
+				// photo (the other side, a suggestion) came first, it is sent again on the new version.
+				if (!locks && retry) {
+					await onreload();
+					return await send(change, false);
+				}
+				onstale();
+			} else toast.error(errorText(error, response));
 		} catch {
 			toast.error(m.error_unknown());
 		} finally {

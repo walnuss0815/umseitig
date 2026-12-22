@@ -354,3 +354,31 @@ test('a suggestion on the photo page is accepted with its number key', async () 
 	await expect(other.getByTestId('photo-page')).toBeVisible();
 	await other.close();
 });
+
+test('a turn followed by a suggestion key is saved', async () => {
+	const open = (await (
+		await editor.request.get(`/api/v1/suggestions?album_id=${ids['Auto album']}&limit=10`)
+	).json()) as { photo_id: string }[];
+	const photoId = open[0].photo_id;
+	const rotationOf = async () =>
+		(
+			(await (await editor.request.get(`/api/v1/photos/${photoId}`)).json()) as {
+				front: { rotation: number };
+			}
+		).front.rotation;
+	const start = await rotationOf();
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/photos/${photoId}`);
+	await expect(page.getByTestId('field-suggestion').first()).toBeVisible();
+	const count = await page.getByTestId('field-suggestion').count();
+	// the key changes the photo while the turn still waits for its save
+	await page.locator('body').press('r');
+	await page.locator('body').press('1');
+	await expect(page.getByTestId('field-suggestion')).toHaveCount(count - 1);
+	await expect.poll(rotationOf, { timeout: 10_000 }).toBe((start + 90) % 360);
+	await expect(page.getByText(m.error_version_conflict_side)).toHaveCount(0);
+	await page.locator('body').press('Shift+R');
+	await expect.poll(rotationOf, { timeout: 10_000 }).toBe(start);
+	await page.close();
+});

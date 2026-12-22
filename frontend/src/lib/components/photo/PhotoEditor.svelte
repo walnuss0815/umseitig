@@ -528,6 +528,7 @@
 				bind:cropping={sides.front}
 				active={twoShown && active === 'front'}
 				onedited={(out: SideEditOut) => sideEdited('front', out)}
+				onreload={reload}
 				onstale={sideStale}
 				ondirty={(dirty: boolean) => (cropsDirty.front = dirty)}
 			/>
@@ -554,6 +555,7 @@
 					bind:cropping={sides.back}
 					active={active === 'back'}
 					onedited={(out: SideEditOut) => sideEdited('back', out)}
+					onreload={reload}
 					onstale={sideStale}
 					ondirty={(dirty: boolean) => (cropsDirty.back = dirty)}
 				/>

@@ -7,6 +7,7 @@ import {
 	type Browser,
 	type Locator,
 	type Page,
+	type Route,
 	type TestInfo
 } from '@playwright/test';
 
@@ -465,6 +466,7 @@ test('a turn shows at once and quick turns are saved together', async () => {
 	await open(page, withBack);
 	const card = page.getByTestId('front-card');
 	const image = page.getByTestId('front-preview');
+	await expect(image).toHaveAttribute('data-version', /^\d+$/);
 	const before = await previewAt(image, (await shown(image)).version);
 	const start = (await photoJson(page.request, withBack)).front.rotation;
 	const patches: { rotation: number }[] = [];
@@ -529,6 +531,49 @@ test('a turn right before leaving the photo is still saved', async () => {
 
 const rotation = (degrees: number) =>
 	m.photopage_rotation.replace('{degrees}', String(((degrees % 360) + 360) % 360));
+
+test('both sides turned within a second are both saved', async () => {
+	await open(page, withBack);
+	await page.getByTestId('toggle-back').click();
+	const turn = async (side: string, name: string) =>
+		page.getByTestId(`${side}-card`).getByRole('button', { name }).click();
+	const before = await photoJson(page.request, withBack);
+	// both saves leave with the same photo version; the second one is refused as stale
+	const held: Route[] = [];
+	const sideUrl = /\/api\/v1\/sides\/[0-9a-f-]+$/;
+	await page.route(sideUrl, async (route) => {
+		if (route.request().method() !== 'PATCH' || held.length >= 2) return route.fallback();
+		held.push(route);
+		if (held.length < 2) return;
+		const first = await held[0].fetch();
+		await held[0].fulfill({ response: first });
+		await held[1].continue();
+	});
+	let refused = 0;
+	page.on('response', (r) => {
+		if (r.request().method() === 'PATCH' && sideUrl.test(r.url()) && r.status() === 409) refused++;
+	});
+	await turn('front', m.photopage_rotate_right);
+	await turn('back', m.photopage_rotate_right);
+	await expect
+		.poll(async () => {
+			const now = await photoJson(page.request, withBack);
+			return [now.front.rotation, now.back!.rotation];
+		})
+		.toEqual([(before.front.rotation + 90) % 360, (before.back!.rotation + 90) % 360]);
+	expect(refused).toBe(1);
+	await expect(page.getByText(m.error_version_conflict_side)).toHaveCount(0);
+	await page.unroute(sideUrl);
+	// turn both back
+	await turn('front', m.photopage_rotate_left);
+	await turn('back', m.photopage_rotate_left);
+	await expect
+		.poll(async () => {
+			const now = await photoJson(page.request, withBack);
+			return [now.front.rotation, now.back!.rotation];
+		})
+		.toEqual([before.front.rotation, before.back!.rotation]);
+});
 
 test('the keys go to the neighbours and back to the library', async () => {
 	const query = `?album_id=${navAlbumId}`;
