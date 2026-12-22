@@ -210,11 +210,19 @@ test('the photo page and the review fit 1024×720 with the most suggestions', as
 		await page.getByTestId('suggestion').last().scrollIntoViewIfNeeded();
 		await expect(page.getByTestId('suggestion').last().getByTestId('accept')).toBeInViewport();
 		expect(await page.evaluate(() => window.scrollY)).toBe(0);
+		const list = page.getByRole('list', { name: m.review_suggestions });
+		expect(await list.evaluate((el) => el.scrollTop), `scrolled ${size.width}`).toBeGreaterThan(0);
 		const front = (await page.getByTestId('review-front').boundingBox())!;
 		const back = (await page.getByTestId('review-back').boundingBox())!;
 		expect(back.y).toBeGreaterThanOrEqual(front.y + front.height - 1);
 		const preview = (await page.getByTestId('rotation-preview').boundingBox())!;
 		expect(preview.width).toBeLessThanOrEqual(96);
+		// the next photo starts at the top of its list
+		await page.keyboard.press('j');
+		await expect(page.getByTestId('review-position')).toHaveText(
+			fill(m.review_position, { at: 4, total: COUNT + 1 })
+		);
+		expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
 		// the same photo in the editor
 		const listed = (await (
 			await editor.request.get(`/api/v1/photos?album_id=${ids['Review album']}&limit=2`)

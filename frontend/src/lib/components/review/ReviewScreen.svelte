@@ -298,6 +298,7 @@
 				</div>
 
 				{#if session.open.length > 0}
+					<!-- relative keeps sr-only text inside the scroll container, so the page cannot scroll -->
 					<ul
 						bind:this={list}
 						class="relative grid content-start gap-2 desk:min-h-0 desk:overflow-y-auto"
