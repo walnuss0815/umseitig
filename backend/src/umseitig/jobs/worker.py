@@ -31,6 +31,7 @@ from umseitig.library import trash
 from umseitig.places.backfill import schedule_places_backfill  # also registers places.backfill
 from umseitig.storage import previews as _previews  # noqa: F401  (registers previews.render)
 from umseitig.storage.autocrop import schedule_backfill  # also registers crop.detect
+from umseitig.storage.cleanup import sweep_tmp
 
 log = logging.getLogger(__name__)
 
@@ -148,6 +149,10 @@ def run_worker(
                     fail_abandoned_uploads(db, now)
             except Exception:  # must not keep the loop from picking jobs
                 log.exception("could not fail the abandoned uploads")
+            try:  # a killed upload or export never reaches its `finally`
+                sweep_tmp(settings.data_dir, now=now.timestamp())
+            except Exception:
+                log.exception("could not clean data/tmp")
             queue.purge_finished(engine, now)
             last_purge = now
 

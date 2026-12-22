@@ -12,6 +12,17 @@ from umseitig.models import PhotoSide, SourceFile
 RECENT_SECONDS = 3600
 
 
+def sweep_tmp(data_dir: Path, *, now: float | None = None) -> None:
+    """Deletes files in data/tmp that a crash left behind, once they are older than an hour."""
+    cutoff = (time.time() if now is None else now) - RECENT_SECONDS
+    for path in (data_dir / "tmp").glob("*"):
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+        except FileNotFoundError:
+            continue  # removed by someone else meanwhile
+
+
 def delete_unused_source_files(db: Session, file_ids: Collection[UUID]) -> set[str]:
     """Deletes the source file rows no side uses any more; returns their sha256s.
 
