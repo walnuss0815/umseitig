@@ -1,4 +1,4 @@
-name: Trivy edge
+name: Trivy images
 
 on:
   schedule:
@@ -15,20 +15,41 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: edge
+            optional: false
+          # the first release creates this tag; until then there is nothing to scan
+          - tag: latest
+            optional: true
     permissions:
       actions: read # code scanning upload on private repositories
       contents: read
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: exists
+        env:
+          TAG: ${{ matrix.tag }}
+          OPTIONAL: ${{ matrix.optional }}
+        run: |
+          if [ "$OPTIONAL" = true ] && ! docker manifest inspect "ghcr.io/walnuss0815/umseitig:${TAG}" >/dev/null 2>&1; then
+            echo "::notice::ghcr.io/walnuss0815/umseitig:${TAG} does not exist yet, nothing to scan"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
       - id: image
+        if: steps.exists.outputs.found == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: ghcr.io/walnuss0815/umseitig:edge
+          image-ref: ghcr.io/walnuss0815/umseitig:${{ matrix.tag }}
           scanners: vuln,secret
           format: sarif
-          output: ${{ runner.temp }}/trivy-edge.sarif
+          output: ${{ runner.temp }}/trivy-${{ matrix.tag }}.sarif
           trivy-config: trivy.yaml
           version: ${{ env.TRIVY_VERSION }}
           cache-dir: ${{ runner.temp }}/trivy-cache
@@ -38,5 +59,5 @@ jobs:
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          sarif_file: ${{ runner.temp }}/trivy-edge.sarif
-          category: trivy-edge
+          sarif_file: ${{ runner.temp }}/trivy-${{ matrix.tag }}.sarif
+          category: trivy-${{ matrix.tag }}
