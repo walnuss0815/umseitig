@@ -175,6 +175,20 @@ Name of the chart-managed Secret with the SSO client ID and secret.
 {{- end }}
 
 {{/*
+Name of the chart-managed Secret with the model server `api-key`.
+*/}}
+{{- define "umseitig.modelsSecretName" -}}
+{{- include "umseitig.fullname" . }}-models
+{{- end }}
+
+{{/*
+Name of the Service of the model server.
+*/}}
+{{- define "umseitig.modelsServiceName" -}}
+{{- include "umseitig.fullname" . }}-models
+{{- end }}
+
+{{/*
 Name of the chart-managed Secret with the database `username` and `password`.
 */}}
 {{- define "umseitig.databaseCredentialName" -}}

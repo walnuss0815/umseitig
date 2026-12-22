@@ -1,0 +1,316 @@
+suite: models
+release:
+  name: test
+set:
+  secretKey.value: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  postgres.host: db
+  postgres.password.value: pw
+templates:
+  - models-deployment.yaml
+  - models-service.yaml
+  - server-deployment.yaml
+  - worker-deployment.yaml
+  - secret.yaml
+  - pvc.yaml
+tests:
+  - it: defaults
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/ggml-org/llama.cpp:server-v1.2.0
+        template: models-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].args[0]
+          value: --model-url
+        template: models-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].args[1]
+          value: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf
+        template: models-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --model-url
+            - https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf
+            - --mmproj-url
+            - https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/mmproj-F16.gguf
+            - -c
+            - "16384"
+            - -np
+            - "1"
+            - --reasoning
+            - "off"
+            - --alias
+            - gemma-4-e4b
+        template: models-deployment.yaml
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+        template: models-deployment.yaml
+      - equal:
+          path: spec.replicas
+          value: 1
+        template: models-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLAMA_ARG_THREADS
+            valueFrom:
+              resourceFieldRef:
+                containerName: llama
+                resource: limits.cpu
+                divisor: "1"
+        template: models-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 12Gi
+        template: models-deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: cache
+            persistentVolumeClaim:
+              claimName: test-umseitig-models
+        template: models-deployment.yaml
+      - equal:
+          path: spec.ports[0].port
+          value: 8080
+        template: models-service.yaml
+      - equal:
+          path: metadata.name
+          value: test-umseitig-models
+        template: models-service.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_MODEL_URL
+            value: http://test-umseitig-models:8080/v1
+        template: server-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_MODEL_NAME
+            value: gemma-4-e4b
+        template: server-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_MODEL_URL
+            value: http://test-umseitig-models:8080/v1
+        template: worker-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_MODEL_NAME
+            value: gemma-4-e4b
+        template: worker-deployment.yaml
+      - hasDocuments:
+          count: 2
+        template: pvc.yaml
+      - notExists:
+          path: spec.template.spec.runtimeClassName
+        template: models-deployment.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == 'LLAMA_API_KEY')]
+        template: models-deployment.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_MODEL_API_KEY')]
+        template: server-deployment.yaml
+
+  - it: disabled
+    set:
+      models.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: models-deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: models-service.yaml
+      - hasDocuments:
+          count: 1
+        template: pvc.yaml
+      - equal:
+          path: metadata.name
+          value: test-umseitig-data
+        template: pvc.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_MODEL_URL')]
+        template: server-deployment.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_MODEL_NAME')]
+        template: worker-deployment.yaml
+
+  - it: apiKey value is shared by the model server and the app
+    set:
+      models.apiKey.value: k3y
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLAMA_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: test-umseitig-models
+                key: api-key
+        template: models-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_MODEL_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: test-umseitig-models
+                key: api-key
+        template: server-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_MODEL_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: test-umseitig-models
+                key: api-key
+        template: worker-deployment.yaml
+      - equal:
+          path: data.api-key
+          value: azN5
+        template: secret.yaml
+        documentSelector:
+          path: metadata.name
+          value: test-umseitig-models
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /health
+        template: models-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /health
+        template: models-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /health
+        template: models-deployment.yaml
+      - exists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+        template: models-deployment.yaml
+
+  - it: apiKey secretKeyRef
+    set:
+      models.apiKey.secretKeyRef: {name: own, key: k}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLAMA_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: own
+                key: k
+        template: models-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_MODEL_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: own
+                key: k
+        template: server-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_MODEL_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: own
+                key: k
+        template: worker-deployment.yaml
+      # the app and the database Secret, none for the model server
+      - hasDocuments:
+          count: 2
+        template: secret.yaml
+
+  - it: env replaces the chart's variable
+    set:
+      models.env.LLAMA_ARG_THREADS: 8
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == 'LLAMA_ARG_THREADS')]
+          value:
+            name: LLAMA_ARG_THREADS
+            value: "8"
+        template: models-deployment.yaml
+
+  - it: GPU tag and runtime class
+    set:
+      models.image.tag: server-cuda-v1.2.0
+      models.runtimeClassName: nvidia
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/ggml-org/llama.cpp:server-cuda-v1.2.0
+        template: models-deployment.yaml
+      - equal:
+          path: spec.template.spec.runtimeClassName
+          value: nvidia
+        template: models-deployment.yaml
+
+  - it: extraArgs follow the chart's arguments
+    set:
+      models.extraArgs: [--n-gpu-layers, "99"]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args[12]
+          value: --n-gpu-layers
+        template: models-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].args[13]
+          value: "99"
+        template: models-deployment.yaml
+
+  - it: the cache falls back to a limited emptyDir
+    set:
+      persistence.models.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: cache
+            emptyDir:
+              sizeLimit: 10Gi
+        template: models-deployment.yaml
+      - hasDocuments:
+          count: 1
+        template: pvc.yaml
+
+  - it: the model cache can be an existing claim
+    set:
+      persistence.models.existingClaim: cache
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: cache
+            persistentVolumeClaim:
+              claimName: cache
+        template: models-deployment.yaml
+      - hasDocuments:
+          count: 1
+        template: pvc.yaml
+
+  - it: apiKey secretKeyRef without key fails
+    set:
+      models.apiKey.secretKeyRef.name: own
+    template: worker-deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: models.apiKey.secretKeyRef.key is required when models.apiKey.secretKeyRef.name is set
+
+  - it: the variant key is rejected by the schema
+    set:
+      models.variant: cuda
+    template: server-deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/models': additional propert(y|ies) 'variant' not allowed"

@@ -1,5 +1,5 @@
 {{- range $name, $p := .Values.persistence }}
-{{- if and $p.enabled (not $p.existingClaim) }}
+{{- if and $p.enabled (not $p.existingClaim) (or (ne $name "models") $.Values.models.enabled) }}
 ---
 kind: PersistentVolumeClaim
 apiVersion: v1

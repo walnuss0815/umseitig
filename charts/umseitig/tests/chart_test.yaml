@@ -5,6 +5,7 @@ set:
   secretKey.value: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   postgres.host: db
   postgres.password.value: pw
+  models.enabled: false
 templates:
   - server-deployment.yaml
   - worker-deployment.yaml

@@ -1,0 +1,160 @@
+{{- if .Values.models.enabled }}
+{{- $c := .Values.models }}
+{{- $env := $c.env | default dict }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "umseitig.fullname" . }}-models
+  labels:
+    {{- include "umseitig.labels" . | nindent 4 }}
+    app.kubernetes.io/component: models
+spec:
+  replicas: 1
+  # a new pod would wait for the ReadWriteOnce model cache held by the old one
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "umseitig.componentSelectorLabels" (dict "root" $ "component" "models") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with $c.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "umseitig.componentSelectorLabels" (dict "root" $ "component" "models") | nindent 8 }}
+        {{- with $c.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "umseitig.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      {{- with $c.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with $c.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds }}
+      {{- with $c.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      {{- with $c.initContainers }}
+      initContainers:
+        {{- tpl (toYaml .) $ | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: llama
+          {{- with $c.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          image: {{ printf "%s:%s" $c.image.repository (toString $c.image.tag) | quote }}
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          args:
+            - --model-url
+            - {{ $c.model.url | quote }}
+            - --mmproj-url
+            - {{ $c.model.mmprojUrl | quote }}
+            - -c
+            - {{ $c.model.contextSize | quote }}
+            - -np
+            - "1"
+            - --reasoning
+            - "off"
+            - --alias
+            - {{ $c.model.alias | quote }}
+            {{- range $c.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          {{- with $c.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- if not (hasKey $env "LLAMA_CACHE") }}
+            - name: LLAMA_CACHE
+              value: /models
+            {{- end }}
+            {{- if not (hasKey $env "HOME") }}
+            - name: HOME
+              value: /tmp
+            {{- end }}
+            {{- /* llama.cpp sizes its threads from the CPUs of the node, not from the cgroup limit */}}
+            {{- if not (hasKey $env "LLAMA_ARG_THREADS") }}
+            - name: LLAMA_ARG_THREADS
+              valueFrom:
+                resourceFieldRef:
+                  containerName: llama
+                  resource: limits.cpu
+                  divisor: "1"
+            {{- end }}
+            {{- if and (include "umseitig.secretConfigured" $c.apiKey) (not (hasKey $env "LLAMA_API_KEY")) }}
+            - name: LLAMA_API_KEY
+              valueFrom:
+                {{- include "umseitig.secretKeyRef" (dict "root" $ "secret" $c.apiKey "path" "models.apiKey" "key" "api-key" "managedName" (include "umseitig.modelsSecretName" $)) | nindent 16 }}
+            {{- end }}
+            {{- with $env }}
+            {{- include "umseitig.env" (dict "env" . "root" $) | nindent 12 }}
+            {{- end }}
+          {{- with $c.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: cache
+              mountPath: /models
+            - name: tmp
+              mountPath: /tmp
+            {{- with $c.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: cache
+          {{- include "umseitig.volumeSource" (dict "root" $ "name" "models" "shared" false) | nindent 10 }}
+        - name: tmp
+          {{- include "umseitig.emptyDir" $c.tmpSizeLimit | nindent 10 }}
+        {{- with $c.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

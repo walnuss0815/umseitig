@@ -101,6 +101,14 @@ A required setting that has neither fails rendering and names the key and the op
 | persistence.export.accessModes | list | `["ReadWriteMany"]` | Access modes of the PersistentVolumeClaim |
 | persistence.export.size | string | `"10Gi"` | Size of the PersistentVolumeClaim |
 | persistence.export.sizeLimit | string | `"1Gi"` | Size limit of the `emptyDir` used if `enabled` is `false` and `existingClaim` is not set |
+| persistence.models.enabled | bool | `true` | Create a PersistentVolumeClaim for the model cache of the model server, mounted at `/models`. The model files (about 5.6 GB) download into it on the first start. If `false` and `existingClaim` is not set, an `emptyDir` is used and the model downloads again after every restart |
+| persistence.models.existingClaim | string | `""` | Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl` |
+| persistence.models.annotations | object | `{}` | Annotations to add to the PersistentVolumeClaim, e.g. `helm.sh/resource-policy: keep` to keep it when the release is uninstalled |
+| persistence.models.labels | object | `{}` | Labels to add to the PersistentVolumeClaim |
+| persistence.models.storageClass | string | `""` | Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: ""` |
+| persistence.models.accessModes | list | `["ReadWriteOnce"]` | Access modes of the PersistentVolumeClaim. Only the model pod uses it |
+| persistence.models.size | string | `"20Gi"` | Size of the PersistentVolumeClaim |
+| persistence.models.sizeLimit | string | `"10Gi"` | Size limit of the `emptyDir` used if `enabled` is `false` and `existingClaim` is not set |
 
 ### Database
 
@@ -198,3 +206,41 @@ A required setting that has neither fails rendering and names the key and the op
 | worker.priorityClassName | string | `""` | Priority class name of the pod |
 | worker.terminationGracePeriodSeconds | int | `120` | Seconds the pod gets to finish the current job after `SIGTERM` before it is killed |
 | worker.initContainers | list | `[]` | Additional init containers, using the Kubernetes `initContainers` syntax. The list is rendered with `tpl` |
+
+### Models
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| models.enabled | bool | `true` | Deploy the model server and make it the default AI reader of the app. The first start downloads about 5.6 GB. `false` runs without AI reading |
+| models.image.repository | string | `"ghcr.io/ggml-org/llama.cpp"` | Container image repository of the model server |
+| models.image.pullPolicy | string | `"IfNotPresent"` | Image pull policy of the model server |
+| models.image.tag | string | `"server-v1.2.0"` | Image tag of the model server. The tag selects the build: `server-v…` runs on a CPU, `server-vulkan-v…` on an Intel or AMD GPU and `server-cuda-v…` on an NVIDIA GPU. A GPU also needs `resources.limits`, usually `runtimeClassName` and `extraArgs` |
+| models.model.url | string | `"https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf"` | URL of the model file (`--model-url`), pinned to a commit |
+| models.model.mmprojUrl | string | `"https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/mmproj-F16.gguf"` | URL of the multimodal projector file that lets the model read images (`--mmproj-url`), pinned to a commit |
+| models.model.alias | string | `"gemma-4-e4b"` | Model name the app sends in its requests (`--alias` and `UMSEITIG_MODEL_NAME`) |
+| models.model.contextSize | int | `16384` | Context size in tokens (`-c`) |
+| models.extraArgs | list | `[]` | Additional arguments of the model server, e.g. `--n-gpu-layers` and `99` for a GPU |
+| models.apiKey | object | not set | Key the model server requires (`LLAMA_API_KEY`) and the server and the worker send as a bearer token (`UMSEITIG_MODEL_API_KEY`). `/health` stays public. Without it any pod that reaches the Service can use the model. See [Value shapes](#value-shapes) |
+| models.runtimeClassName | string | `""` | Runtime class of the model pod, e.g. `nvidia` for an NVIDIA GPU |
+| models.podAnnotations | object | `{}` | Annotations to add to the model pod |
+| models.podLabels | object | `{}` | Labels to add to the model pod |
+| models.podSecurityContext | object | `{"fsGroup":1000,"fsGroupChangePolicy":"OnRootMismatch"}` | Pod-level security context. Runs as UID and GID `1000`; `fsGroup` makes the model cache writable for that user. See [Value shapes](#value-shapes) |
+| models.securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":1000,"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}}` | Container-level security context. The root filesystem is read-only: the server writes to the model cache and `/tmp` only. See [Value shapes](#value-shapes) |
+| models.service.port | int | `8080` | Service port. The model server listens on `8080` |
+| models.service.annotations | object | `{}` | Annotations to add to the Service |
+| models.resources | object | `{"limits":{"cpu":"4","memory":"12Gi"},"requests":{"cpu":"2","memory":"8Gi"}}` | CPU and memory requests and limits of the container. Not measured in Kubernetes: the memory limit is the 12 GB of the compose setup, the model and its image encoder take about 6 GB. The thread count of llama.cpp comes from `limits.cpu`. For a GPU add the device under `limits`, e.g. `nvidia.com/gpu: 1`. See [Value shapes](#value-shapes) |
+| models.startupProbe | object | `{"failureThreshold":720,"httpGet":{"path":"/health","port":"http"},"periodSeconds":10,"timeoutSeconds":5}` | Startup probe configuration. `null` disables the probe. The first start downloads the model, so the probe allows 2 hours. See [Value shapes](#value-shapes) |
+| models.livenessProbe | object | `{"failureThreshold":5,"httpGet":{"path":"/health","port":"http"},"periodSeconds":30,"timeoutSeconds":5}` | Liveness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes) |
+| models.readinessProbe | object | `{"httpGet":{"path":"/health","port":"http"},"periodSeconds":10,"timeoutSeconds":5}` | Readiness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes) |
+| models.env | object | `{}` | Additional environment variables as a map of variable name to a value, or to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name: my-secret, key: my-key}}`. An entry replaces the chart's variable of the same name |
+| models.envFrom | list | `[]` | Additional environment variables from ConfigMaps or Secrets, using the Kubernetes `envFrom` list syntax |
+| models.volumes | list | `[]` | Additional volumes, using the Kubernetes `volumes` syntax |
+| models.volumeMounts | list | `[]` | Additional volume mounts, using the Kubernetes `volumeMounts` syntax |
+| models.tmpSizeLimit | string | `"1Gi"` | Size limit of the `emptyDir` mounted at `/tmp`. Not measured. Empty for no limit |
+| models.nodeSelector | object | `{}` | Node labels for pod assignment, e.g. `nvidia.com/gpu.present: "true"` |
+| models.tolerations | list | `[]` | Tolerations for pod assignment |
+| models.affinity | object | `{}` | Affinity rules for pod assignment |
+| models.topologySpreadConstraints | list | `[]` | Topology spread constraints for pod assignment |
+| models.priorityClassName | string | `""` | Priority class name of the pod |
+| models.terminationGracePeriodSeconds | int | `30` | Seconds the pod gets to shut down before it is killed |
+| models.initContainers | list | `[]` | Additional init containers, using the Kubernetes `initContainers` syntax. The list is rendered with `tpl` |

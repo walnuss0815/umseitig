@@ -80,6 +80,210 @@
             },
             "additionalProperties": false
         },
+        "models": {
+            "type": "object",
+            "properties": {
+                "affinity": {
+                    "description": "Affinity rules for pod assignment",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "apiKey": {
+                    "description": "Key the model server requires (`LLAMA_API_KEY`) and the server and the worker send as a bearer token (`UMSEITIG_MODEL_API_KEY`). `/health` stays public. Without it any pod that reaches the Service can use the model. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "properties": {
+                        "secretKeyRef": {
+                            "type": "object",
+                            "properties": {
+                                "key": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "value": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "enabled": {
+                    "description": "Deploy the model server and make it the default AI reader of the app. The first start downloads about 5.6 GB. `false` runs without AI reading",
+                    "type": "boolean"
+                },
+                "env": {
+                    "description": "Additional environment variables as a map of variable name to a value, or to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name: my-secret, key: my-key}}`. An entry replaces the chart's variable of the same name",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "envFrom": {
+                    "description": "Additional environment variables from ConfigMaps or Secrets, using the Kubernetes `envFrom` list syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "extraArgs": {
+                    "description": "Additional arguments of the model server, e.g. `--n-gpu-layers` and `99` for a GPU",
+                    "type": "array"
+                },
+                "image": {
+                    "type": "object",
+                    "properties": {
+                        "pullPolicy": {
+                            "description": "Image pull policy of the model server",
+                            "type": "string"
+                        },
+                        "repository": {
+                            "description": "Container image repository of the model server",
+                            "type": "string"
+                        },
+                        "tag": {
+                            "description": "Image tag of the model server. The tag selects the build: `server-v…` runs on a CPU, `server-vulkan-v…` on an Intel or AMD GPU and `server-cuda-v…` on an NVIDIA GPU. A GPU also needs `resources.limits`, usually `runtimeClassName` and `extraArgs`",
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "initContainers": {
+                    "description": "Additional init containers, using the Kubernetes `initContainers` syntax. The list is rendered with `tpl`",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "livenessProbe": {
+                    "description": "Liveness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "model": {
+                    "type": "object",
+                    "properties": {
+                        "alias": {
+                            "description": "Model name the app sends in its requests (`--alias` and `UMSEITIG_MODEL_NAME`)",
+                            "type": "string"
+                        },
+                        "contextSize": {
+                            "description": "Context size in tokens (`-c`)",
+                            "type": "integer"
+                        },
+                        "mmprojUrl": {
+                            "description": "URL of the multimodal projector file that lets the model read images (`--mmproj-url`), pinned to a commit",
+                            "type": "string"
+                        },
+                        "url": {
+                            "description": "URL of the model file (`--model-url`), pinned to a commit",
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "nodeSelector": {
+                    "description": "Node labels for pod assignment, e.g. `nvidia.com/gpu.present: \"true\"`",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podAnnotations": {
+                    "description": "Annotations to add to the model pod",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podLabels": {
+                    "description": "Labels to add to the model pod",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podSecurityContext": {
+                    "description": "Pod-level security context. Runs as UID and GID `1000`; `fsGroup` makes the model cache writable for that user. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "priorityClassName": {
+                    "description": "Priority class name of the pod",
+                    "type": "string"
+                },
+                "readinessProbe": {
+                    "description": "Readiness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "resources": {
+                    "description": "CPU and memory requests and limits of the container. Not measured in Kubernetes: the memory limit is the 12 GB of the compose setup, the model and its image encoder take about 6 GB. The thread count of llama.cpp comes from `limits.cpu`. For a GPU add the device under `limits`, e.g. `nvidia.com/gpu: 1`. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "runtimeClassName": {
+                    "description": "Runtime class of the model pod, e.g. `nvidia` for an NVIDIA GPU",
+                    "type": "string"
+                },
+                "securityContext": {
+                    "description": "Container-level security context. The root filesystem is read-only: the server writes to the model cache and `/tmp` only. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "service": {
+                    "type": "object",
+                    "properties": {
+                        "annotations": {
+                            "description": "Annotations to add to the Service",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "port": {
+                            "description": "Service port. The model server listens on `8080`",
+                            "type": "integer"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "startupProbe": {
+                    "description": "Startup probe configuration. `null` disables the probe. The first start downloads the model, so the probe allows 2 hours. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "terminationGracePeriodSeconds": {
+                    "description": "Seconds the pod gets to shut down before it is killed",
+                    "type": "integer"
+                },
+                "tmpSizeLimit": {
+                    "description": "Size limit of the `emptyDir` mounted at `/tmp`. Not measured. Empty for no limit",
+                    "type": "string"
+                },
+                "tolerations": {
+                    "description": "Tolerations for pod assignment",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "topologySpreadConstraints": {
+                    "description": "Topology spread constraints for pod assignment",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "volumeMounts": {
+                    "description": "Additional volume mounts, using the Kubernetes `volumeMounts` syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "volumes": {
+                    "description": "Additional volumes, using the Kubernetes `volumes` syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                }
+            },
+            "additionalProperties": false
+        },
         "nameOverride": {
             "description": "Override the chart name",
             "type": "string"
@@ -264,6 +468,49 @@
                         },
                         "enabled": {
                             "description": "Create a PersistentVolumeClaim for the watched import folders, mounted at `/import`. If `false` and `existingClaim` is not set, an `emptyDir` is used that is lost with the pod",
+                            "type": "boolean"
+                        },
+                        "existingClaim": {
+                            "description": "Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl`",
+                            "type": "string"
+                        },
+                        "labels": {
+                            "description": "Labels to add to the PersistentVolumeClaim",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "size": {
+                            "description": "Size of the PersistentVolumeClaim",
+                            "type": "string"
+                        },
+                        "sizeLimit": {
+                            "description": "Size limit of the `emptyDir` used if `enabled` is `false` and `existingClaim` is not set",
+                            "type": "string"
+                        },
+                        "storageClass": {
+                            "description": "Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: \"\"`",
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "models": {
+                    "type": "object",
+                    "properties": {
+                        "accessModes": {
+                            "description": "Access modes of the PersistentVolumeClaim. Only the model pod uses it",
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "annotations": {
+                            "description": "Annotations to add to the PersistentVolumeClaim, e.g. `helm.sh/resource-policy: keep` to keep it when the release is uninstalled",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "enabled": {
+                            "description": "Create a PersistentVolumeClaim for the model cache of the model server, mounted at `/models`. The model files (about 5.6 GB) download into it on the first start. If `false` and `existingClaim` is not set, an `emptyDir` is used and the model downloads again after every restart",
                             "type": "boolean"
                         },
                         "existingClaim": {

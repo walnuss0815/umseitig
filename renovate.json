@@ -35,7 +35,7 @@
     {
       "customType": "regex",
       "managerFilePatterns": ["/^charts/umseitig/values\\.yaml$/"],
-      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+release: (?<currentValue>\\S+)"]
+      "matchStrings": ["#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?(?:\\s+extractVersion=(?<extractVersion>\\S+))?\\s*\\n(?:\\s*#.*\\n)*\\s*[\\w-]+:\\s*\"?(?<currentValue>[^\"\\s]+)\"?"]
     }
   ],
   "packageRules": [

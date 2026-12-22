@@ -14,6 +14,8 @@ persistence:
     accessModes:
       - ReadWriteOnce
     size: 1Gi
+models:
+  enabled: false
 extraManifests:
   - |
     apiVersion: apps/v1

@@ -16,3 +16,7 @@ baseUrl is empty: set it to the public address, it is required for SSO and for s
 
 /metrics answers 404 until metricsToken is set.
 {{- end }}
+{{- if .Values.models.enabled }}
+
+The model server downloads {{ .Values.models.model.url }} on its first start and stays unready until then. It requests {{ dig "requests" "memory" "no" .Values.models.resources }} memory and {{ dig "requests" "cpu" "no" .Values.models.resources }} CPU, and is slow on a CPU.
+{{- end }}

@@ -125,6 +125,21 @@ spec:
             - name: UMSEITIG_TRUSTED_PROXIES
               value: {{ .Values.trustedProxies | quote }}
             {{- end }}
+            {{- if .Values.models.enabled }}
+            {{- if not (hasKey $env "UMSEITIG_MODEL_URL") }}
+            - name: UMSEITIG_MODEL_URL
+              value: {{ printf "http://%s:%d/v1" (include "umseitig.modelsServiceName" .) (int .Values.models.service.port) | quote }}
+            {{- end }}
+            {{- if not (hasKey $env "UMSEITIG_MODEL_NAME") }}
+            - name: UMSEITIG_MODEL_NAME
+              value: {{ .Values.models.model.alias | quote }}
+            {{- end }}
+            {{- if and (include "umseitig.secretConfigured" .Values.models.apiKey) (not (hasKey $env "UMSEITIG_MODEL_API_KEY")) }}
+            - name: UMSEITIG_MODEL_API_KEY
+              valueFrom:
+                {{- include "umseitig.secretKeyRef" (dict "root" $ "secret" .Values.models.apiKey "path" "models.apiKey" "key" "api-key" "managedName" (include "umseitig.modelsSecretName" $)) | nindent 16 }}
+            {{- end }}
+            {{- end }}
             {{- with $env }}
             {{- include "umseitig.env" (dict "env" . "root" $) | nindent 12 }}
             {{- end }}

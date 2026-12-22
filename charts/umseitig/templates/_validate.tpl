@@ -4,7 +4,7 @@ Fail the render on invalid or incomplete values. Included once by server-deploym
 {{- define "umseitig.validateValues" -}}
 {{- $pg := .Values.postgres -}}
 
-{{- range $name, $entry := dict "secretKey" .Values.secretKey "metricsToken" .Values.metricsToken "oidc.clientId" .Values.oidc.clientId "oidc.clientSecret" .Values.oidc.clientSecret "postgres.username" .Values.postgres.username "postgres.password" .Values.postgres.password -}}
+{{- range $name, $entry := dict "secretKey" .Values.secretKey "metricsToken" .Values.metricsToken "oidc.clientId" .Values.oidc.clientId "oidc.clientSecret" .Values.oidc.clientSecret "postgres.username" .Values.postgres.username "postgres.password" .Values.postgres.password "models.apiKey" .Values.models.apiKey -}}
 {{- $ref := ($entry | default dict).secretKeyRef | default dict -}}
 {{- if and $ref.name (not $ref.key) -}}
 {{- fail (printf "%s.secretKeyRef.key is required when %s.secretKeyRef.name is set" $name $name) -}}
