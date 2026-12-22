@@ -903,5 +903,13 @@
 	"date_part_afternoon": "nachmittags",
 	"date_part_evening": "abends",
 	"date_part_night": "nachts",
-	"error_part_of_day_needs_day": "Eine Tageszeit braucht ein volles Datum, z. B. 14.6.1974 abends."
+	"error_part_of_day_needs_day": "Eine Tageszeit braucht ein volles Datum, z. B. 14.6.1974 abends.",
+	"export_preview_title": "Was exportiert wird",
+	"export_preview_tags": "In die Datei geschrieben",
+	"export_preview_immich": "An Immich gesendet",
+	"export_preview_keywords": "Zusätzliche Schlagwörter",
+	"export_preview_files": "Dateinamen",
+	"export_preview_number_note": "Ist ein Name schon vergeben, wird eine Nummer angehängt.",
+	"export_preview_no_targets": "Kein Exportziel ist aktiv.",
+	"export_preview_failed": "Die Vorschau konnte nicht geladen werden."
 }

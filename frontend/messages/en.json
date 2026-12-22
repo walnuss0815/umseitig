@@ -903,5 +903,13 @@
 	"date_part_afternoon": "afternoon",
 	"date_part_evening": "evening",
 	"date_part_night": "night",
-	"error_part_of_day_needs_day": "A part of the day needs a full date, for example 14.6.1974 evening."
+	"error_part_of_day_needs_day": "A part of the day needs a full date, for example 14.6.1974 evening.",
+	"export_preview_title": "What gets exported",
+	"export_preview_tags": "Written into the file",
+	"export_preview_immich": "Sent to Immich",
+	"export_preview_keywords": "Extra keywords",
+	"export_preview_files": "File names",
+	"export_preview_number_note": "If a name is already taken, a number is added.",
+	"export_preview_no_targets": "No export target is enabled.",
+	"export_preview_failed": "The preview could not be loaded."
 }

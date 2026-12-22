@@ -47,6 +47,7 @@
 	import { sortSuggestions } from '#lib/review/format.js';
 	import { editorAction, keyInput } from '#lib/review/keys.js';
 	import DateField from './DateField.svelte';
+	import ExportPreview from './ExportPreview.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
 	import QualityBars from './QualityBars.svelte';
 	import SideCard from './SideCard.svelte';
@@ -722,6 +723,7 @@
 					<p class="text-sm text-muted-foreground">{m.quality_pending()}</p>
 				{/if}
 			</section>
+			<ExportPreview photoId={photo.id} version={photo.version} />
 			<HistoryPanel
 				photoId={photo.id}
 				version={photo.version}

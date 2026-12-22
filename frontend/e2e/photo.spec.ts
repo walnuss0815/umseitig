@@ -632,9 +632,9 @@ test('the help fits a phone and opens from its button', async () => {
 	await page.setViewportSize({ width: 1280, height: 800 });
 });
 
-test('"Taken" reads a time and a part of the day', async (_fixtures, testInfo) => {
+test('"Taken" reads a time and a part of the day', async () => {
 	await open(page, withBack);
-	const german = testInfo.project.use.locale?.startsWith('de');
+	const german = m.photopage_field_date === 'Aufgenommen';
 	const date = field(page, m.photopage_field_date); // "Taken" / "Aufgenommen"
 	const hint = page.getByTestId('date-hint');
 	const before = await date.inputValue();
@@ -1001,4 +1001,57 @@ test('an album is found among 100 by typing and picked with the keyboard', async
 	await save(page).click();
 	await expect(saved(page)).toBeVisible();
 	for (const id of ids) await page.request.delete(`/api/v1/albums/${id}`, { headers: HEADERS });
+});
+
+test('the editor shows what gets exported', async () => {
+	await open(page, withBack);
+	const panel = page.getByTestId('export-preview');
+	// closed, it says nothing
+	await expect(panel.getByRole('heading')).toHaveCount(0);
+	await panel.locator('summary').focus();
+	await page.keyboard.press('Enter');
+	await expect(panel).toContainText('DateTimeOriginal');
+	await expect(panel.getByText(m.export_preview_no_targets)).toBeVisible();
+
+	// a saved caption with markup is shown as text, after the save and without reopening
+	const caption = field(page, m.photopage_field_caption);
+	const before = await caption.inputValue();
+	await caption.fill('<b>Beach</b>');
+	await save(page).click();
+	await expect(saved(page)).toBeVisible();
+	await expect(panel).toContainText('<b>Beach</b>');
+	await expect(panel.locator('b')).toHaveCount(0);
+	await caption.fill(before);
+	await save(page).click();
+	await expect(panel).not.toContainText('<b>Beach</b>');
+
+	// with a target, the file name and the note about numbers show
+	const created = await page.request.post('/api/v1/targets', {
+		headers: HEADERS,
+		data: { name: 'Preview folder', type: 'folder', settings: { subfolder: 'preview' } }
+	});
+	expect(created.status()).toBe(201);
+	const target = ((await created.json()) as { id: string }).id;
+	await page.reload();
+	await panel.locator('summary').click();
+	await expect(panel.getByText(m.export_preview_number_note)).toBeVisible();
+	await expect(panel).toContainText('Preview folder');
+	await expect(panel).toContainText(/\.jpg/);
+	await page.request.delete(`/api/v1/targets/${target}`, { headers: HEADERS });
+
+	// the open panel does not widen a phone
+	await page.setViewportSize({ width: 360, height: 740 });
+	await page.reload();
+	await panel.locator('summary').click();
+	await expect(panel).toContainText('DateTimeOriginal');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+	await page.setViewportSize({ width: 1280, height: 800 });
+});
+
+test('a viewer has no export panel', async ({ browser }, testInfo) => {
+	const viewer = await signedIn(browser, testInfo, 'photoviewer');
+	await open(viewer, withBack);
+	await expect(viewer.getByTestId('photo-page')).toBeVisible();
+	await expect(viewer.getByTestId('export-preview')).toHaveCount(0);
+	await viewer.context().close();
 });

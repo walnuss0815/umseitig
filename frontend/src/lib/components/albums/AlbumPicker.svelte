@@ -81,6 +81,7 @@
 					oninput={(event: Event & { currentTarget: HTMLInputElement }) => {
 						(props as { oninput: (event: Event) => void }).oninput(event);
 						query = event.currentTarget.value;
+						open = true;
 					}}
 					onfocus={() => (open = true)}
 				/>
