@@ -47,7 +47,7 @@ If `docker compose ps` shows the container restarting, read why with `docker com
 
 Run every `docker compose` command of this guide in the folder with `compose.yaml`: Compose names the installation after that folder.
 
-Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address, and use an https `UMSEITIG_BASE_URL`. Without it every client shares the proxy's address, so failed logins from anyone slow down logins for everyone. Let the proxy accept request bodies of a whole upload: the web upload sends all files of one upload in one request (so a front and its back are paired), and Umseitig accepts up to 50 times `UMSEITIG_MAX_FILE_MB` per request (15000 MB by default). Set the proxy's body size to at least that value (nginx: `client_max_body_size 15000m;`), or the proxy's smaller limit is the upload limit: `1g`, as the Helm chart docs suggest, is enough for about 100 scans of 10 MB. A proxy that refuses a body answers 413, and the upload page then says that the proxy's limit is too low; over the app's own limit it says the upload limit set for the server is exceeded.
+Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address, and use an https `UMSEITIG_BASE_URL`. Without it every client shares the proxy's address, so failed logins from anyone slow down logins for everyone. Let the proxy accept request bodies of a whole upload: the web upload sends all files of one upload in one request (so a front and its back are paired), and Umseitig accepts up to 50 times `UMSEITIG_MAX_FILE_MB` per request (15000 MB by default). Set the proxy's body size to at least that value (nginx: `client_max_body_size 15000m;`), or the proxy's smaller limit is the upload limit. The Helm chart docs suggest the same `15000m`. A proxy that refuses a body answers 413, and the upload page then says that the proxy's limit is too low; over the app's own limit it says the upload limit set for the server is exceeded.
 
 Building the image from source (`docker compose up -d --build`) needs BuildKit (the default in current Docker) and internet access: the build downloads and checks the rotation model from huggingface.co.
 
@@ -146,7 +146,7 @@ You need:
 
    `sslMode: require` encrypts the connection to PostgreSQL without checking the server. Use `disable` for a database without TLS (otherwise the server pod fails with "server does not support SSL"), or `verify-full` with `caSecretKeyRef` to check the certificate (see the chart README).
 
-   Use an `httpRoute` instead of the `ingress` for the Gateway API. Both workloads need the same settings, so set `env` in both. Behind ingress-nginx also set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `server.ingress.annotations` (a cap of 1 GB per upload; raise it as described under [Install with Docker Compose](#install-with-docker-compose) for bigger uploads). Set `models.enabled: false` to run without the AI model server, see [AI models](#ai-models).
+   Use an `httpRoute` instead of the `ingress` for the Gateway API. Both workloads need the same settings, so set `env` in both. Behind ingress-nginx also set `nginx.ingress.kubernetes.io/proxy-body-size: 15000m` in `server.ingress.annotations` (50 times the default `UMSEITIG_MAX_FILE_MB`; see [Install with Docker Compose](#install-with-docker-compose) for the reasoning). Set `models.enabled: false` to run without the AI model server, see [AI models](#ai-models).
 
 3. Install from the checkout:
 

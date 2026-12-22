@@ -127,7 +127,7 @@ The image tag selects the build, and a GPU needs the device in `models.resources
 
 Set `baseUrl`, `oidc.issuer`, `oidc.clientId` and `oidc.clientSecret` to enable single sign-on; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. `/metrics` is served only with a bearer token: set `metricsToken` (for example `openssl rand -base64 32`). The chart does not generate one: while none is set, `/metrics` answers 404. `serviceMonitor.enabled=true` adds a Prometheus Operator ServiceMonitor that reads the token from its Secret; rendering fails without a token.
 
-**Behind an ingress, set `trustedProxies` to the proxy's address range** (e.g. the ingress controller's pod CIDR). Without it the app sees the proxy's IP for every request, so all users share one rate limit and the logs show only the proxy. Behind ingress-nginx, set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `server.ingress.annotations`, because uploads are larger than the controller's default of 1m.
+**Behind an ingress, set `trustedProxies` to the proxy's address range** (e.g. the ingress controller's pod CIDR). Without it the app sees the proxy's IP for every request, so all users share one rate limit and the logs show only the proxy. Behind ingress-nginx, set `nginx.ingress.kubernetes.io/proxy-body-size: 15000m` in `server.ingress.annotations`, because uploads are larger than the controller's default of 1m. One upload request may carry up to 50 times `UMSEITIG_MAX_FILE_MB` (15000 MB by default); with a different `UMSEITIG_MAX_FILE_MB`, set the body size to 50 times that value.
 
 ## Network policies
 

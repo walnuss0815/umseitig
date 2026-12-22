@@ -805,7 +805,7 @@
                             "type": "string"
                         },
                         "enabled": {
-                            "description": "Specifies whether an Ingress should be created. Behind ingress-nginx set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `annotations`, because uploads are larger than the controller's default",
+                            "description": "Specifies whether an Ingress should be created. Behind ingress-nginx set `nginx.ingress.kubernetes.io/proxy-body-size: 15000m` in `annotations` (50 times `UMSEITIG_MAX_FILE_MB`, the most one upload request may carry), because uploads are larger than the controller's default",
                             "type": "boolean"
                         },
                         "hosts": {
