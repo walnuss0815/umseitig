@@ -202,7 +202,9 @@ test('the next photo keeps the filters of the grid', async () => {
 	await expect(tiles(page)).toHaveCount(PAGE);
 	await tiles(page).first().getByRole('link').click();
 	await expect(page.getByTestId('photo-page')).toBeVisible();
-	await expect(page.getByTestId('previous')).toHaveCount(0);
+	// the neighbours are known once next has its link; the first photo has no previous
+	await expect(page.getByTestId('next')).toHaveAttribute('href', /\/photos\//);
+	await expect(page.getByTestId('previous')).toHaveAttribute('aria-disabled', 'true');
 	await page.getByTestId('next').click();
 	await expect(page).toHaveURL(/undated=1/);
 	await expect(page.getByTestId('photo-page')).toBeVisible();

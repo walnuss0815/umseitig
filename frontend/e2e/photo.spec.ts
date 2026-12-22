@@ -304,7 +304,6 @@ test('a year-less date is offered with the year of the album', async () => {
 
 test('front and back are rotated and cropped separately', async () => {
 	await open(page, withBack);
-	await page.getByTestId('toggle-back').click();
 	const front = page.getByTestId('front-preview');
 	const back = page.getByTestId('back-preview');
 	const frontCard = page.getByTestId('front-card');
@@ -462,6 +461,60 @@ test('a rotated side is cropped as it is seen', async () => {
 	await previewAt(back, before.version + 2);
 });
 
+const fits = (p: Page) =>
+	p.evaluate(() => document.scrollingElement!.scrollHeight <= window.innerHeight);
+
+test('the photo page fits the screen, the back under the front', async () => {
+	for (const size of [
+		{ width: 1280, height: 800 },
+		{ width: 1024, height: 720 }
+	]) {
+		await page.setViewportSize(size);
+		await open(page, withBack);
+		await expect(page.getByTestId('toggle-back')).toHaveCount(0);
+		await expect(page.getByTestId('back-preview')).toBeVisible({ timeout: 30_000 });
+		expect(await fits(page), `${size.width}×${size.height}`).toBe(true);
+		const front = (await page.getByTestId('front-card').boundingBox())!;
+		const back = (await page.getByTestId('back-card').boundingBox())!;
+		expect(back.y).toBeGreaterThanOrEqual(front.y + front.height - 1);
+		for (const id of ['front-preview', 'back-preview', 'save', 'previous', 'next'])
+			await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+	}
+	await page.setViewportSize({ width: 1280, height: 800 });
+});
+
+test('previous and next keep their places', async () => {
+	// while the neighbours are asked for, both wait disabled
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	await page.route(/\/api\/v1\/photos\?/, async (route) => {
+		await gate;
+		await route.fallback();
+	});
+	await open(page, nav[1], `?album_id=${navAlbumId}`);
+	for (const id of ['previous', 'next']) {
+		await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+		await expect(page.getByTestId(id)).not.toHaveAttribute('href');
+	}
+	await page.keyboard.press('j'); // the neighbours are not known yet
+	await expect(page).toHaveURL(new RegExp(`/photos/${nav[1]}`));
+	const middle = (await page.getByTestId('next').boundingBox())!;
+	release();
+	await page.unroute(/\/api\/v1\/photos\?/);
+	await expect(page.getByTestId('next')).toHaveAttribute(
+		'href',
+		`/photos/${nav[2]}?album_id=${navAlbumId}`
+	);
+	await page.getByTestId('next').click();
+	const next = page.getByTestId('next');
+	await expect(next).toHaveAttribute('aria-disabled', 'true');
+	await expect(next).not.toHaveAttribute('href');
+	await expect(next).toHaveText(m.photopage_next);
+	expect((await next.boundingBox())!.x).toBeCloseTo(middle.x, 0);
+	await page.keyboard.press('j'); // nothing beyond the last photo
+	await expect(page).toHaveURL(new RegExp(`/photos/${nav[2]}`));
+});
+
 test('a turn shows at once and quick turns are saved together', async () => {
 	await open(page, withBack);
 	const card = page.getByTestId('front-card');
@@ -512,8 +565,12 @@ test('a turn right before leaving the photo is still saved', async () => {
 		.getByTestId('front-card')
 		.getByRole('button', { name: m.photopage_rotate_right })
 		.click();
-	const leave = page.getByTestId('next').or(page.getByTestId('previous')).first();
-	await expect(leave).toBeVisible();
+	const leave = page
+		.locator(
+			'[data-testid=next]:not([aria-disabled=true]), [data-testid=previous]:not([aria-disabled=true])'
+		)
+		.first();
+	await expect(leave).toHaveAttribute('href', /\/photos\//);
 	await leave.click(); // within a second, before the queued save
 	await expect
 		.poll(async () => (await photoJson(page.request, withBack)).front.rotation)
@@ -534,7 +591,6 @@ const rotation = (degrees: number) =>
 
 test('both sides turned within a second are both saved', async () => {
 	await open(page, withBack);
-	await page.getByTestId('toggle-back').click();
 	const turn = async (side: string, name: string) =>
 		page.getByTestId(`${side}-card`).getByRole('button', { name }).click();
 	const before = await photoJson(page.request, withBack);
@@ -586,8 +642,12 @@ test('a waiting turn does not ask within the app, but when the tab is closed', a
 		void dialog.dismiss();
 	});
 	await card.getByRole('button', { name: m.photopage_rotate_right }).click();
-	const leave = page.getByTestId('next').or(page.getByTestId('previous')).first();
-	await expect(leave).toBeVisible();
+	const leave = page
+		.locator(
+			'[data-testid=next]:not([aria-disabled=true]), [data-testid=previous]:not([aria-disabled=true])'
+		)
+		.first();
+	await expect(leave).toHaveAttribute('href', /\/photos\//);
 	await leave.click();
 	await expect(page).not.toHaveURL(new RegExp(`/photos/${withBack}`));
 	await expect.poll(rotationNow).toBe((start + 90) % 360);
@@ -608,17 +668,19 @@ test('a waiting turn does not ask within the app, but when the tab is closed', a
 test('the keys go to the neighbours and back to the library', async () => {
 	const query = `?album_id=${navAlbumId}`;
 	const url = (id: string) => new RegExp(`/photos/${id}\\?album_id=${navAlbumId}$`);
+	const ready = (id: string) =>
+		expect(page.getByTestId(id)).not.toHaveAttribute('aria-disabled', 'true');
 	await open(page, nav[1], query);
-	await expect(page.getByTestId('next')).toBeVisible();
+	await ready('next');
 	await page.keyboard.press('j');
 	await expect(page).toHaveURL(url(nav[2]));
-	await expect(page.getByTestId('previous')).toBeVisible();
+	await ready('previous');
 	await page.keyboard.press('k');
 	await expect(page).toHaveURL(url(nav[1]));
-	await expect(page.getByTestId('next')).toBeVisible();
+	await ready('next');
 	await page.keyboard.press('ArrowRight');
 	await expect(page).toHaveURL(url(nav[2]));
-	await expect(page.getByTestId('previous')).toBeVisible();
+	await ready('previous');
 	await page.keyboard.press('ArrowLeft');
 	await expect(page).toHaveURL(url(nav[1]));
 	await page.keyboard.press('Escape');
@@ -627,7 +689,6 @@ test('the keys go to the neighbours and back to the library', async () => {
 
 test('every editor shortcut works, keyboard only', async () => {
 	await open(page, withBack);
-	await page.getByTestId('toggle-back').click();
 	const own = page.url();
 	const back = (await photoJson(page.request, withBack)).back!.rotation;
 	await page.keyboard.press('b');
@@ -925,8 +986,8 @@ test('previous and next follow the grid filters', async () => {
 	await expect(previous).toHaveAttribute('href', `/photos/${nav[0]}?album_id=${navAlbumId}`);
 	await next.click();
 	await expect(page).toHaveURL(new RegExp(`/photos/${nav[2]}\\?album_id=${navAlbumId}$`));
-	await expect(page.getByTestId('previous')).toBeVisible();
-	await expect(page.getByTestId('next')).toHaveCount(0);
+	await expect(page.getByTestId('previous')).toHaveAttribute('href', /\/photos\//);
+	await expect(page.getByTestId('next')).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('leaving with unsaved changes asks first', async () => {
@@ -934,7 +995,7 @@ test('leaving with unsaved changes asks first', async () => {
 	await open(page, nav[1], query);
 	const next = page.getByTestId('next');
 	const caption = field(page, m.photopage_field_caption);
-	await expect(next).toBeVisible();
+	await expect(next).toHaveAttribute('href', `/photos/${nav[2]}${query}`);
 	await caption.fill('unsaved');
 
 	// cancel: the page and the text stay
@@ -960,12 +1021,14 @@ test('leaving with unsaved changes asks first', async () => {
 		asked.push(dialog.message());
 		void dialog.dismiss();
 	});
+	await expect(page.getByTestId('previous')).toHaveAttribute('href', /\/photos\//);
 	await page.getByTestId('previous').click();
 	await expect.poll(() => asked).toHaveLength(2);
 	await expect(page).toHaveURL(new RegExp(`/photos/${nav[2]}`));
 	await expect(page.getByTestId('front-handle-0')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('front-handle-0')).toHaveCount(0);
+	await expect(page.getByTestId('previous')).toHaveAttribute('href', /\/photos\//);
 	await page.getByTestId('previous').click();
 	await expect(page).toHaveURL(new RegExp(`/photos/${nav[1]}`));
 	expect(asked).toHaveLength(2);
@@ -1001,8 +1064,13 @@ test('a photo is moved to the trash after a confirmation', async () => {
 test('the page works on a phone', async () => {
 	await page.setViewportSize({ width: 360, height: 740 });
 	await open(page, withBack);
-	await page.getByTestId('toggle-back').click();
+	await expect(page.getByTestId('front-preview')).toBeVisible({ timeout: 30_000 });
 	await expect(page.getByTestId('back-preview')).toBeVisible({ timeout: 30_000 });
+	await page.keyboard.press('b');
+	await expect(page.getByTestId('back-card')).toBeFocused();
+	await expect(page.getByTestId('back-card')).toBeInViewport();
+	await page.keyboard.press('b');
+	await expect(page.getByTestId('front-card')).toBeFocused();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 	const root = page.getByTestId('photo-page');
 	for (const button of await root.getByRole('button').all()) {

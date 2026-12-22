@@ -8,7 +8,7 @@
 	import KeyboardIcon from '@lucide/svelte/icons/keyboard';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { toast } from 'svelte-sonner';
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import {
 		api,
 		type AlbumOut,
@@ -84,8 +84,7 @@
 	const canEdit = $derived(isEditor && photo.deleted_at === null);
 
 	let saving = $state(false);
-	let showBack = $state(false);
-	// the side the keys act on; the back only while it is shown
+	// the side the keys act on
 	let activeSide = $state<'front' | 'back'>('front');
 	let helping = $state(false);
 	type Card = {
@@ -93,12 +92,13 @@
 		crop(): Promise<void>;
 		pending(): boolean;
 		flush(keepalive?: boolean): Promise<void>;
+		reveal(): void;
 	};
 	let front = $state<Card>();
 	let back = $state<Card>();
 	const sides = $state({ front: false, back: false });
-	const twoShown = $derived(photo.back !== null && showBack);
-	const active = $derived(twoShown ? activeSide : 'front');
+	const cropping = $derived(sides.front || sides.back);
+	const active = $derived(photo.back ? activeSide : 'front');
 	let dateOffer = $state<string | null>(null);
 	let dateRejected = $state(false);
 	let conflict = $state<{ current: PhotoOut; rows: Field[] } | null>(null);
@@ -383,8 +383,7 @@
 		const action = editorAction(keyInput(event));
 		if (!action) return;
 		// while a crop is open it takes the keys of its own (Escape closes it)
-		if ((sides.front || sides.back) && ['leave', 'crop', 'rotate', 'flip'].includes(action.type))
-			return;
+		if (cropping && ['leave', 'crop', 'rotate', 'flip'].includes(action.type)) return;
 		event.preventDefault();
 		switch (action.type) {
 			case 'next':
@@ -404,7 +403,7 @@
 			case 'flip':
 				if (!photo.back) break;
 				activeSide = active === 'front' ? 'back' : 'front';
-				if (activeSide === 'back') showBack = true;
+				void tick().then(() => (activeSide === 'front' ? front : back)?.reveal());
 				break;
 			case 'rotate':
 				(active === 'front' ? front : back)?.rotate(action.by);
@@ -443,47 +442,14 @@
 {/snippet}
 
 <div
-	class="mx-auto grid max-w-6xl gap-4 p-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
+	class="mx-auto grid max-w-6xl gap-4 p-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] desk:h-[calc(100dvh-3.5rem)] desk:grid-rows-[auto_minmax(0,1fr)]"
 	data-testid="photo-page"
 >
 	<header class="grid gap-2 lg:col-span-2">
-		<div class="flex flex-wrap items-center justify-between gap-2">
-			<Button variant="link" class="px-0" href={keep(resolve('/'))}>{m.photos_title()}</Button>
-			{#await neighbours then near}
-				{#if near}
-					<nav class="flex gap-2" aria-label={m.photopage_neighbours()}>
-						{#if near.prev}
-							<Button
-								variant="outline"
-								href={keep(resolve('/photos/[id]', { id: near.prev }))}
-								data-testid="previous"
-							>
-								<ChevronLeftIcon aria-hidden="true" />
-								{m.photopage_previous()}
-							</Button>
-						{/if}
-						{#if near.next}
-							<Button
-								variant="outline"
-								href={keep(resolve('/photos/[id]', { id: near.next }))}
-								data-testid="next"
-							>
-								{m.photopage_next()}
-								<ChevronRightIcon aria-hidden="true" />
-							</Button>
-						{/if}
-					</nav>
-				{/if}
-			{/await}
-		</div>
 		<PageTitle title={m.photopage_title()} />
-		<h1 class="text-xl font-semibold">{m.photopage_title()}</h1>
-		{#if photo.deleted_at}
-			<p role="status" class="rounded-lg border border-amber-500 p-3 text-sm">
-				{m.photopage_in_trash()}
-			</p>
-		{/if}
-		<div class="flex flex-wrap gap-2">
+		<div class="flex flex-wrap items-center gap-2">
+			<Button variant="link" class="px-0" href={keep(resolve('/'))}>{m.photos_title()}</Button>
+			<h1 class="text-xl font-semibold">{m.photopage_title()}</h1>
 			<Button
 				variant="outline"
 				aria-keyshortcuts="?"
@@ -520,38 +486,63 @@
 					{m.photopage_trash()}
 				</Button>
 			{/if}
-		</div>
-	</header>
-
-	<div class="grid content-start gap-4">
-		{#if photo.front}
-			<SideCard
-				bind:this={front}
-				kind="front"
-				side={photo.front}
-				photoVersion={photo.version}
-				{canEdit}
-				bind:cropping={sides.front}
-				active={twoShown && active === 'front'}
-				onedited={(out: SideEditOut) => sideEdited('front', out)}
-				onreload={reload}
-				onstale={sideStale}
-				ondirty={(dirty: boolean) => (cropsDirty.front = dirty)}
-			/>
-			{#if canEdit}{@render suggested('rotation', photo.front.id)}{/if}
-		{/if}
-		{#if photo.back}
-			<div>
+			<nav class="ml-auto flex gap-2" aria-label={m.photopage_neighbours()}>
 				<Button
 					variant="outline"
-					aria-pressed={showBack}
-					data-testid="toggle-back"
-					onclick={() => (showBack = !showBack)}
+					class="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+					href={keep(resolve('/photos/[id]', { id: near?.prev ?? photo.id }))}
+					disabled={!near?.prev}
+					data-testid="previous"
 				>
-					{showBack ? m.photopage_hide_back() : m.photopage_show_back()}
+					<ChevronLeftIcon aria-hidden="true" />
+					{m.photopage_previous()}
 				</Button>
+				<Button
+					variant="outline"
+					class="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+					href={keep(resolve('/photos/[id]', { id: near?.next ?? photo.id }))}
+					disabled={!near?.next}
+					data-testid="next"
+				>
+					{m.photopage_next()}
+					<ChevronRightIcon aria-hidden="true" />
+				</Button>
+			</nav>
+		</div>
+		{#if photo.deleted_at}
+			<p role="status" class="rounded-lg border border-amber-500 p-3 text-sm">
+				{m.photopage_in_trash()}
+			</p>
+		{/if}
+	</header>
+
+	<div
+		class="relative grid content-start gap-4 desk:min-h-0 {cropping
+			? 'desk:grid-rows-none desk:overflow-y-auto'
+			: photo.back
+				? 'desk:grid-rows-[minmax(0,1fr)_minmax(0,1fr)]'
+				: 'desk:grid-rows-[minmax(0,1fr)_auto]'}"
+	>
+		{#if photo.front}
+			<div class="grid gap-2 {cropping ? '' : 'desk:min-h-0 desk:grid-rows-[minmax(0,1fr)_auto]'}">
+				<SideCard
+					bind:this={front}
+					kind="front"
+					side={photo.front}
+					photoVersion={photo.version}
+					{canEdit}
+					bind:cropping={sides.front}
+					active={photo.back !== null && active === 'front'}
+					onedited={(out: SideEditOut) => sideEdited('front', out)}
+					onreload={reload}
+					onstale={sideStale}
+					ondirty={(dirty: boolean) => (cropsDirty.front = dirty)}
+				/>
+				{#if canEdit}{@render suggested('rotation', photo.front.id)}{/if}
 			</div>
-			{#if showBack}
+		{/if}
+		{#if photo.back}
+			<div class="grid gap-2 {cropping ? '' : 'desk:min-h-0 desk:grid-rows-[minmax(0,1fr)_auto]'}">
 				<SideCard
 					bind:this={back}
 					kind="back"
@@ -566,13 +557,14 @@
 					ondirty={(dirty: boolean) => (cropsDirty.back = dirty)}
 				/>
 				{#if canEdit}{@render suggested('rotation', photo.back.id)}{/if}
-			{/if}
+			</div>
 		{:else}
 			<p class="text-sm text-muted-foreground">{m.session_back_missing()}</p>
 		{/if}
 	</div>
 
-	<div class="grid content-start gap-6">
+	<!-- relative: sr-only text in a scrolling column would otherwise make the page itself scroll -->
+	<div class="relative grid content-start gap-6 desk:min-h-0 desk:overflow-y-auto">
 		<form
 			class="grid gap-4"
 			aria-labelledby="fields-title"
@@ -702,7 +694,9 @@
 			{/if}
 
 			{#if canEdit}
-				<div class="flex flex-wrap items-center gap-3">
+				<div
+					class="sticky bottom-[var(--nav-h)] z-[5] flex flex-wrap items-center gap-3 bg-background py-2 md:bottom-0"
+				>
 					<Button
 						type="submit"
 						disabled={saving || changed.length === 0 || problem !== null || dateRejected}

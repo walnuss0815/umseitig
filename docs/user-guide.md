@@ -116,7 +116,7 @@ _Add a back with the phone._ On a pair that has no back, in the session screen o
 
 Open **Photos (Fotos)** for the grid. It is sorted by date; photos without a date come last, in the order they were scanned (shown as **Undated (Ohne Datum)**). Use the filters (**Filters (Filter)**) to narrow it down: **Album (Album)**, **Tag (Schlagwort)**, **Undated only (Nur ohne Datum)**, **Open suggestions (Offene Vorschläge)**, **Export (Export)**, **Needs crop check (Zuschnitt prüfen)**, **Rescan? (Neu scannen?)** and **Automatic dates (Automatische Daten)**. **Reset filters (Filter zurücksetzen)** clears them.
 
-Press a photo to open it. The photo page shows the front large; **Show back (Rückseite zeigen)** shows the back. Press **Previous (Zurück)** or **Next (Weiter)** (or <kbd>←</kbd>, <kbd>→</kbd>) to go to the neighbours in the grid, and <kbd>Esc</kbd> to go back to the grid.
+Press a photo to open it. The photo page shows the front and, under it, the back. Press **Previous (Zurück)** or **Next (Weiter)** (or <kbd>←</kbd>, <kbd>→</kbd>) to go to the neighbours in the grid; <kbd>Esc</kbd> goes back to the grid. At the first and the last photo the matching button is greyed out.
 
 ### The fields
 
@@ -306,7 +306,7 @@ Photo page:
 |---|---|
 | <kbd>J</kbd>, <kbd>→</kbd> | Next photo |
 | <kbd>K</kbd>, <kbd>←</kbd> | Previous photo |
-| <kbd>B</kbd> | Switch between front and back |
+| <kbd>B</kbd> | Go to the other side (front or back) |
 | <kbd>R</kbd>, <kbd>Shift</kbd>+<kbd>R</kbd> | Rotate clockwise, counter-clockwise |
 | <kbd>C</kbd> | Crop |
 | <kbd>1</kbd> – <kbd>9</kbd> | Accept the suggestion with that number. The number belongs to the type: 1 period, 2 date, 3 place, 4 back text, 5 names, 6 caption, 7 notes, 8 rotation of the front, 9 rotation of the back. |

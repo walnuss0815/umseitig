@@ -4,6 +4,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { FAST_DELAYS, PATIENT_DELAYS, waitForPreview } from '#lib/previewPending.js';
 	import { fitScale, normalize } from '#lib/photos/rotate.js';
 
@@ -13,7 +14,8 @@
 		rotation = 0,
 		savedRotation = 0,
 		alt,
-		testid
+		testid,
+		fill = false
 	}: {
 		sideId: string;
 		editVersion: number;
@@ -22,6 +24,8 @@
 		savedRotation?: number;
 		alt: string;
 		testid: string;
+		// on a desk screen the image takes the height its card leaves
+		fill?: boolean;
 	} = $props();
 
 	const url = (id: string, version: number) => `/api/v1/sides/${id}/preview/2048?v=${version}`;
@@ -57,9 +61,13 @@
 	// quarter turn is scaled to fit and the frame takes the turned height.
 	let innerHeight = $state(0);
 	let frameWidth = $state(0);
+	let rootHeight = $state(0);
 	let image = $state({ width: 0, height: 0 });
+	// the same query as the desk variant of layout.css
+	const desk = new MediaQuery('(min-width: 1024px) and (min-height: 720px)');
+	const frameMax = $derived(fill && desk.current ? rootHeight : innerHeight * 0.75);
 	const turn = $derived(current ? normalize(rotation - current.rotation) : 0);
-	const scale = $derived(fitScale(image.width, image.height, frameWidth, innerHeight * 0.75, turn));
+	const scale = $derived(fitScale(image.width, image.height, frameWidth, frameMax, turn));
 	const sideways = $derived(turn % 180 !== 0);
 	const frameHeight = $derived(sideways ? image.width * scale : undefined);
 	const transform = $derived(
@@ -71,11 +79,16 @@
 
 <svelte:window bind:innerHeight />
 
-<div class="relative overflow-hidden rounded-lg border bg-muted">
+<div
+	class="relative overflow-hidden rounded-lg border bg-muted {fill ? 'desk:h-full' : ''}"
+	bind:clientHeight={rootHeight}
+>
 	{#if current}
 		<button
 			type="button"
-			class="block w-full cursor-zoom-in focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+			class="block w-full cursor-zoom-in focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none {fill
+				? 'desk:h-full'
+				: ''}"
 			style:height={frameHeight === undefined ? undefined : `${frameHeight}px`}
 			aria-label={m.photopage_zoom({ side: alt })}
 			bind:clientWidth={frameWidth}
@@ -89,7 +102,9 @@
 				style:transform
 				bind:clientWidth={image.width}
 				bind:clientHeight={image.height}
-				class="mx-auto max-h-[75vh] w-auto max-w-full object-contain {pending ? 'opacity-50' : ''}"
+				class="mx-auto w-auto max-w-full object-contain {fill
+					? 'max-h-[75vh] desk:h-full desk:max-h-full'
+					: 'max-h-[75vh]'} {pending ? 'opacity-50' : ''}"
 			/>
 		</button>
 	{:else}

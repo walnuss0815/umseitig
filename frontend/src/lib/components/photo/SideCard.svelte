@@ -57,6 +57,13 @@
 	let busy = $state(false);
 	let draft = $state<Corners>(FULL);
 	let cropButton = $state<HTMLElement | null>(null);
+	let root = $state<HTMLElement>();
+
+	// the key to the other side brings its card into view and focuses it
+	export function reveal() {
+		root?.scrollIntoView({ block: 'nearest' });
+		root?.focus({ preventScroll: true });
+	}
 
 	// What would be saved: the full image means no crop.
 	const wanted = $derived(sameCorners(draft, FULL) ? null : draft);
@@ -163,9 +170,13 @@
 <svelte:window {onkeydown} />
 
 <section
-	class="grid gap-2 rounded-lg {active
+	bind:this={root}
+	tabindex="-1"
+	class="grid gap-2 rounded-lg outline-none {cropping
+		? ''
+		: 'desk:h-full desk:min-h-0 desk:grid-rows-[auto_minmax(0,1fr)_auto]'} {active
 		? 'ring-2 ring-ring ring-offset-4 ring-offset-background'
-		: ''}"
+		: 'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background'}"
 	aria-label={label}
 	aria-current={active ? 'true' : undefined}
 	data-testid="{kind}-card"
@@ -206,6 +217,7 @@
 			savedRotation={side.rotation}
 			alt={m.photopage_image({ side: label })}
 			testid="{kind}-preview"
+			fill
 		/>
 		{#if canEdit}
 			<div class="flex flex-wrap gap-2">

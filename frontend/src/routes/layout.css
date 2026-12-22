@@ -2,6 +2,7 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant desk (@media (min-width: 1024px) and (min-height: 720px));
 
 :root {
 	--background: oklch(1 0 0);
