@@ -23,6 +23,7 @@ from umseitig.models import (
     AiReader,
     Album,
     AppSetting,
+    CustomPlace,
     Job,
     Photo,
     PhotoSide,
@@ -126,6 +127,29 @@ def test_back_reading_is_stored_with_everything_needed(
     # the image sent is a JPEG at the long edge setting
     url = fake.chats[0]["messages"][0]["content"][0]["image_url"]["url"]
     assert url.startswith("data:image/jpeg;base64,")
+
+
+def test_the_reader_gets_at_most_200_known_places_newest_first(
+    db: Session, settings: Settings, fake: FakeModel
+) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    for i in range(210):
+        db.add(
+            CustomPlace(
+                name=f"Place {i:03d}",
+                aliases=[],
+                latitude=1.0,
+                longitude=2.0,
+                updated_at=start + timedelta(minutes=i),
+            )
+        )
+    _, _, back = add_photo(db, settings)
+    add_reader(db)
+    run("back", back)
+    text = fake.chats[0]["messages"][0]["content"][1]["text"]
+    assert "- Place 209" in text
+    assert not any(f"- Place {i:03d}\n" in text + "\n" for i in range(10))
+    assert readings(db)[0].prompt_version == "back-2"
 
 
 def test_model_version_comes_from_the_server(

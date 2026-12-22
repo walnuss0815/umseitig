@@ -29,6 +29,7 @@ from umseitig.db import make_engine
 from umseitig.jobs.queue import READER_KEY, RetryLater
 from umseitig.jobs.registry import register
 from umseitig.models import AiReader, Photo, PhotoSide, Reading, SourceFile
+from umseitig.places.custom import known_places
 from umseitig.storage.child import run_in_child
 from umseitig.storage.formats import open_side_image, to_srgb
 from umseitig.storage.previews import apply_edits
@@ -86,6 +87,7 @@ class Plan:
     edit_version: int
     long_edge: int
     max_pixels: int
+    places: list[str]
 
 
 def _plan(db: Session, task: prompts.Task, payload: dict[str, Any]) -> Plan | None:
@@ -133,6 +135,7 @@ def _plan(db: Session, task: prompts.Task, payload: dict[str, Any]) -> Plan | No
         edit_version=side.edit_version,
         long_edge=image_long_edge(db),
         max_pixels=settings.max_megapixels * 1_000_000,
+        places=known_places(db),
     )
 
 
@@ -166,7 +169,7 @@ def _read(task: prompts.Task, payload: dict[str, Any]) -> None:
                 plan.long_edge,
                 timeout=settings.decode_timeout_seconds,
             )
-            prompt = task.prompt(plan.language)
+            prompt = task.prompt(plan.language, plan.places)
             answer = client.ask(reader.url, plan.key, reader.model, task, prompt, image)
         except client.Unreachable as error:
             raise _hold_back(engine, slot, error) from error
