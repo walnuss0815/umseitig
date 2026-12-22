@@ -10,6 +10,14 @@ const SEASONS: Record<number, (params: { year: number }) => string> = {
 	12: m.date_season_winter
 };
 
+// The fixed hours the date rules give a part of the day.
+const PARTS: Record<number, typeof m.date_part_morning> = {
+	9: m.date_part_morning,
+	15: m.date_part_afternoon,
+	19: m.date_part_evening,
+	22: m.date_part_night
+};
+
 // A stored date ("1974-06-01T00:00:00", a calendar value without time zone) as people say it:
 // "1 June 1974" for a day (the day comes before the month in English too), "June 1974",
 // "Summer 1974", "1974" ("1974–1976" with an `end`), "the 1970s".
@@ -24,20 +32,26 @@ export function formatDate(
 	const date = new Date(year, month - 1, day, hour, minute);
 	const format = (options: Intl.DateTimeFormatOptions) =>
 		new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, options).format(date);
+	const part = precision === 'part_of_day' ? PARTS[hour] : undefined;
 	const text =
-		precision === 'minute'
-			? format({ dateStyle: 'long', timeStyle: 'short' })
-			: precision === 'month'
-				? format({ year: 'numeric', month: 'long' })
-				: precision === 'season'
-					? (SEASONS[month] ?? m.date_season_summer)({ year })
-					: precision === 'year'
-						? end
-							? `${year}–${Number(end.split(/\D/)[0])}`
-							: String(year)
-						: precision === 'decade'
-							? m.date_decade({ decade: Math.floor(year / 10) * 10 })
-							: format({ dateStyle: 'long' });
+		precision === 'part_of_day' && part
+			? m.date_part_of_day(
+					{ date: format({ dateStyle: 'long' }), part: part({}, { locale }) },
+					{ locale }
+				)
+			: precision === 'minute' || precision === 'part_of_day'
+				? format({ dateStyle: 'long', timeStyle: 'short' })
+				: precision === 'month'
+					? format({ year: 'numeric', month: 'long' })
+					: precision === 'season'
+						? (SEASONS[month] ?? m.date_season_summer)({ year })
+						: precision === 'year'
+							? end
+								? `${year}–${Number(end.split(/\D/)[0])}`
+								: String(year)
+							: precision === 'decade'
+								? m.date_decade({ decade: Math.floor(year / 10) * 10 })
+								: format({ dateStyle: 'long' });
 	return approximate ? m.date_approximate({ date: text }) : text;
 }
 
@@ -45,7 +59,8 @@ const ERRORS: Record<string, () => string> = {
 	invalid_date: m.error_invalid_date,
 	future: m.error_future,
 	unrecognised: m.error_unrecognised,
-	no_year: m.error_no_year
+	no_year: m.error_no_year,
+	part_of_day_needs_day: m.error_part_of_day_needs_day
 };
 
 // Why `POST /dates/parse` did not read a text.

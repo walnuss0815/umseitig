@@ -632,6 +632,24 @@ test('the help fits a phone and opens from its button', async () => {
 	await page.setViewportSize({ width: 1280, height: 800 });
 });
 
+test('"Taken" reads a time and a part of the day', async (_fixtures, testInfo) => {
+	await open(page, withBack);
+	const german = testInfo.project.use.locale?.startsWith('de');
+	const date = field(page, m.photopage_field_date); // "Taken" / "Aufgenommen"
+	const hint = page.getByTestId('date-hint');
+	const before = await date.inputValue();
+	await expect(date).toHaveAttribute('placeholder', m.photopage_date_placeholder);
+	await date.fill('14.6.1974 15:30');
+	await expect(hint).toContainText('15:30');
+	const part = german ? 'abends' : 'evening';
+	await date.fill(`14.6.1974 ${part}`);
+	await expect(hint).toContainText(`1974, ${part}`);
+	await date.fill(german ? 'Juni 1974 abends' : 'June 1974 evening');
+	await expect(hint).toContainText(m.error_part_of_day_needs_day);
+	await expect(save(page)).toBeDisabled();
+	await date.fill(before); // leave the field as it was
+});
+
 test('an unsure crop is confirmed with "OK as it is"', async () => {
 	// the server only marks a crop unsure after an import; here the page is told so
 	type Front = { id: string; crop: unknown; rotation: number; edit_version: number };

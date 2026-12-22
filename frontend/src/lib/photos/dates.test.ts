@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { ParsedDate } from '#lib/api/client.js';
-import { describeDate, formatDate, isoDay, storedReading } from './dates.js';
+import { m } from '#lib/paraglide/messages.js';
+import { dateErrorText, describeDate, formatDate, isoDay, storedReading } from './dates.js';
 
 const parsed = (patch: Partial<ParsedDate>): ParsedDate => ({
 	approximate: false,
@@ -63,4 +64,29 @@ test('a saved date is read back without asking the server', () => {
 	};
 	expect(describeDate(storedReading(photo)!)).toBe('Sommer 74 → Summer 1974, approximate');
 	expect(storedReading({ ...photo, date_value: null })).toBeNull();
+});
+
+test('a part of the day is shown with its day', () => {
+	expect(formatDate('1974-06-14T19:00:00', 'part_of_day', false, null, 'en')).toBe(
+		'14 June 1974, evening'
+	);
+	expect(formatDate('1974-06-14T09:00:00', 'part_of_day', false, null, 'de')).toBe(
+		'14. Juni 1974, morgens'
+	);
+	expect(formatDate('1974-06-14T15:00:00', 'part_of_day', false, null, 'en')).toBe(
+		'14 June 1974, afternoon'
+	);
+	expect(formatDate('1974-06-14T22:00:00', 'part_of_day', true, null, 'en')).toBe(
+		'14 June 1974, night, approximate'
+	);
+	// an hour that is no fixed part is shown as a time
+	expect(formatDate('1974-06-14T11:00:00', 'part_of_day', false, null, 'en')).toMatch(/11:00/);
+});
+
+test('noon is an exact time', () => {
+	expect(formatDate('1974-06-14T12:00:00', 'minute', false, null, 'en')).toContain('12:00');
+});
+
+test('a part of the day without a day has its own reason', () => {
+	expect(dateErrorText('part_of_day_needs_day')).toBe(m.error_part_of_day_needs_day());
 });

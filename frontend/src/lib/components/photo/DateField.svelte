@@ -42,7 +42,10 @@
 	);
 	const error = $derived(result?.error ?? null);
 	const refused = $derived(
-		error === 'invalid_date' || error === 'future' || error === 'unrecognised'
+		error === 'invalid_date' ||
+			error === 'future' ||
+			error === 'unrecognised' ||
+			error === 'part_of_day_needs_day'
 	);
 	$effect(() => {
 		rejected = refused;

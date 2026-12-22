@@ -288,7 +288,7 @@
 	"photopage_crop_cancel": "Cancel",
 	"photopage_crop_ok": "OK as it is",
 	"photopage_fields": "Details",
-	"photopage_field_date": "Date",
+	"photopage_field_date": "Taken",
 	"photopage_field_own_description": "Own description",
 	"photopage_field_back_text": "Back text",
 	"photopage_field_back_names": "Names on the back",
@@ -302,7 +302,7 @@
 	"photopage_longitude": "Longitude",
 	"photopage_albums_none": "There are no albums yet.",
 	"photopage_none": "none",
-	"photopage_date_placeholder": "for example 14.6.1974 or Summer 74",
+	"photopage_date_placeholder": "for example 14.6.1974 15:30, 14.6.1974 noon or summer 1974",
 	"photopage_date_understood": "{text} → {date}",
 	"photopage_date_understood_approximate": "{text} → {date}, approximate",
 	"photopage_date_use": "Use {date}",
@@ -897,5 +897,11 @@
 	"import_tab_upload": "Upload",
 	"import_tab_check": "Check",
 	"import_check_open": "{count} to review",
-	"photopage_side_active": "Keys act on this side"
+	"photopage_side_active": "Keys act on this side",
+	"date_part_of_day": "{date}, {part}",
+	"date_part_morning": "morning",
+	"date_part_afternoon": "afternoon",
+	"date_part_evening": "evening",
+	"date_part_night": "night",
+	"error_part_of_day_needs_day": "A part of the day needs a full date, for example 14.6.1974 evening."
 }
