@@ -18,6 +18,7 @@ STALE_AFTER = 3600  # seconds a dot-tmp file may be old before the next run remo
 # what `send` names its temporary files: .<file name>.<12 hex>.tmp
 OUR_TMP = re.compile(r"\..+\.jpg\.[0-9a-f]{12}\.tmp", re.IGNORECASE)
 MAX_TRIES = 10_000
+CLAIM_GRACE = 5  # seconds an empty claim may exist while its run is still about to replace it
 NO_HARD_LINKS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV}
 ERROR_CODES = {
     errno.ENOSPC: "disk_full",
@@ -55,7 +56,8 @@ class FolderTarget:
 
     A file is written to a hidden `.<name>.<random>.tmp` in its folder, then hard-linked to its
     name: the link fails when the name is taken, and the final name never shows a half file. Where
-    hard links do not exist, the name is claimed with an exclusive create and filled by a copy.
+    hard links do not exist, the name is claimed with an exclusive create of an empty file, which
+    the finished file then replaces.
     """
 
     def __init__(self, settings: Settings, target: ExportTarget) -> None:
@@ -169,19 +171,40 @@ class FolderTarget:
             if error.errno not in NO_HARD_LINKS:
                 raise
         # no hard links here (SMB, FAT, some FUSE mounts): claim the name with an exclusive
-        # create, which fails when anything is there (FileExistsError, as os.link does), then
-        # copy the bytes in. shortcut: a kill mid-copy leaves a cut-off file under the final
-        # name; the next run sees another size, counts it as taken and uses the next number, so
-        # nothing is overwritten, but the cut-off file stays for a person to delete.
-        claimed = final.open("xb")
+        # create of an empty file, which fails when anything is there (FileExistsError, as
+        # os.link does), then replace that empty claim with the finished file. The replace only
+        # ever overwrites our own empty claim, so a file somebody else puts there is not lost.
+        # A claim left by a run that died in between (empty, older than CLAIM_GRACE) is ours and
+        # is replaced. shortcut: a person writing into the name in the milliseconds between claim
+        # and replace would lose that content; no filesystem call rules that out without hard
+        # links.
         try:
-            with claimed, tmp.open("rb") as source:
-                shutil.copyfileobj(source, claimed, 1 << 20)
-                claimed.flush()
-                os.fsync(claimed.fileno())
-        except Exception:
-            final.unlink(missing_ok=True)  # this run created it a moment ago
+            final.open("xb").close()
+        except FileExistsError:
+            if not self._abandoned_claim(final):
+                raise
+        try:
+            os.replace(tmp, final)
+        except BaseException:
+            self._drop_claim(final)
             raise
+
+    @staticmethod
+    def _abandoned_claim(path: Path) -> bool:
+        """An empty file that is old enough that no live run can still be about to replace it."""
+        try:
+            stat = path.stat()
+        except OSError:
+            return False
+        return path.is_file() and stat.st_size == 0 and stat.st_mtime < time.time() - CLAIM_GRACE
+
+    @staticmethod
+    def _drop_claim(path: Path) -> None:
+        try:
+            if path.stat().st_size == 0:
+                path.unlink()
+        except OSError:
+            pass  # gone already, or not ours to touch
 
     def describe_error(self, error: Exception) -> str:
         if isinstance(error, ExportError | TargetError):

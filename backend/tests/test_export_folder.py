@@ -1,7 +1,6 @@
 import errno
 import hashlib
 import os
-import shutil
 import time
 import uuid
 from pathlib import Path
@@ -148,7 +147,7 @@ def test_failure_before_the_link_removes_the_hidden_file(
 
 
 @pytest.mark.parametrize("code", [errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV])
-def test_without_hard_links_it_renames_and_still_never_overwrites(
+def test_without_hard_links_it_claims_the_name_and_still_never_overwrites(
     target: FolderTarget,
     root: Path,
     tmp_path: Path,
@@ -213,54 +212,88 @@ def test_without_hard_links_a_write_error_removes_only_the_claimed_name(
 ) -> None:
     _no_hard_links(monkeypatch)
     folder = target.prepare_album("Urlaub")
-    (folder / NAME).write_bytes(b"precious")
-    real_copy = shutil.copyfileobj
-    calls: list[int] = []
+    (folder / "1974-06-14_002.jpg").write_bytes(b"precious")
 
-    def full_on_the_claim(source: IO[bytes], target_file: IO[bytes], length: int = 0) -> None:
-        calls.append(1)
-        if len(calls) == 2:  # the first copy fills the hidden file, the second the claimed name
-            raise OSError(errno.ENOSPC, "no space")
-        real_copy(source, target_file, length)
+    def full(*_: object) -> None:
+        raise OSError(errno.ENOSPC, "no space")
 
-    monkeypatch.setattr(shutil, "copyfileobj", full_on_the_claim)
+    monkeypatch.setattr(os, "replace", full)
     with pytest.raises(OSError, match="no space") as caught:
         target.send(built(tmp_path), item(), folder, PHOTO)
     assert target.describe_error(caught.value) == "disk_full"
-    assert files(root) == [f"kids/Urlaub/{NAME}"]
-    assert (folder / NAME).read_bytes() == b"precious"
+    assert files(root) == ["kids/Urlaub/1974-06-14_002.jpg"]  # no claim, no hidden file
+    assert (folder / "1974-06-14_002.jpg").read_bytes() == b"precious"
 
 
-def test_without_hard_links_a_kill_mid_copy_leaves_a_partial_file_that_is_never_reused(
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_without_hard_links_an_interrupt_between_claim_and_replace_removes_the_claim(
+    target: FolderTarget,
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stop: type[BaseException],
+) -> None:
+    _no_hard_links(monkeypatch)
+    folder = target.prepare_album("Urlaub")
+
+    def interrupted(*_: object) -> None:
+        raise stop
+
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(stop):
+        target.send(built(tmp_path), item(), folder, PHOTO)
+    assert [f for f in files(root) if not f.endswith(".tmp")] == []
+
+
+def test_without_hard_links_a_kill_between_claim_and_replace_costs_nothing(
     target: FolderTarget, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _no_hard_links(monkeypatch)
     folder = target.prepare_album("Urlaub")
     content = b"0123456789" * 1000
-    real_copy = shutil.copyfileobj
-    calls: list[int] = []
+    # what a kill between the claim and the replace leaves: an empty claim and the finished
+    # hidden file (nothing runs on SIGKILL, so the state is made by hand)
+    (folder / NAME).write_bytes(b"")
+    (folder / f".{NAME}.0123456789ab.tmp").write_bytes(content)
+    old = time.time() - 60
+    os.utime(folder / NAME, (old, old))
 
-    def killed_half_way(source: IO[bytes], target_file: IO[bytes], length: int = 0) -> None:
-        calls.append(1)
-        if len(calls) == 2:
-            target_file.write(content[:4000])
-            target_file.flush()
-            raise Crash
-        real_copy(source, target_file, length)
+    result = target.send(built(tmp_path, content), item(), folder, PHOTO)
+    assert (result.state, result.file_name) == ("done", NAME)
+    assert (folder / NAME).read_bytes() == content
+    complete = [
+        f for f in files(root) if not f.endswith(".tmp") and (root / f).read_bytes() == content
+    ]
+    assert complete == [f"kids/Urlaub/{NAME}"]  # one complete file, none twice
+    # the killed run's hidden file is removed by a later run once it is an hour old
+    assert [f for f in files(root) if f.endswith(".tmp")] == [
+        f"kids/Urlaub/.{NAME}.0123456789ab.tmp"
+    ]
 
-    monkeypatch.setattr(shutil, "copyfileobj", killed_half_way)
-    with pytest.raises(Crash):
-        target.send(built(tmp_path, content), item(), folder, PHOTO)
-    assert (folder / NAME).read_bytes() == content[:4000]  # cut off, but nothing else was lost
-    monkeypatch.undo()
+
+def test_without_hard_links_a_fresh_empty_file_is_somebody_elses_claim(
+    target: FolderTarget, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _no_hard_links(monkeypatch)
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"")  # a parallel export between its claim and its replace
+    result = target.send(built(tmp_path), item(), folder, PHOTO)
+    assert result.file_name == "1974-06-14_002.jpg"
+    assert (folder / NAME).read_bytes() == b""
+    assert (folder / "1974-06-14_002.jpg").read_bytes() == b"jpeg bytes"
 
-    retry = target.send(built(tmp_path, content), item(), folder, PHOTO)
-    assert (retry.state, retry.file_name) == ("done", "1974-06-14_002.jpg")
-    assert (folder / "1974-06-14_002.jpg").read_bytes() == content
-    assert (folder / NAME).read_bytes() == content[:4000]  # not overwritten, not taken as the photo
-    full = [f for f in files(root) if not f.endswith(".tmp") and (root / f).read_bytes() == content]
-    assert full == ["kids/Urlaub/1974-06-14_002.jpg"]  # exactly one complete copy
+
+def test_without_hard_links_a_file_with_content_is_never_replaced_however_old(
+    target: FolderTarget, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_hard_links(monkeypatch)
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"x")
+    old = time.time() - 10 * 86400
+    os.utime(folder / NAME, (old, old))
+    result = target.send(built(tmp_path), item(), folder, PHOTO)
+    assert result.file_name == "1974-06-14_002.jpg"
+    assert (folder / NAME).read_bytes() == b"x"
 
 
 def test_album_names_cannot_leave_the_folder(
