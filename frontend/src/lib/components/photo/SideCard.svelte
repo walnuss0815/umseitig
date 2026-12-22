@@ -114,6 +114,10 @@
 	);
 	$effect(() => () => void turns.flush());
 
+	// whether a turn waits to be saved, and a way to save it now
+	export const pending = () => turns.pending;
+	export const flush = () => turns.flush();
+
 	export function rotate(by: 90 | -90) {
 		if (canEdit && !cropping && !busy) turns.turn(by);
 	}

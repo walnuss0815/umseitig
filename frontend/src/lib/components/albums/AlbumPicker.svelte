@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Combobox } from 'bits-ui';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { filterAlbums, recentAlbums } from '#lib/albums/recent.js';
@@ -26,6 +26,17 @@
 
 	let query = $state('');
 	let open = $state(false);
+	let chips = $state<HTMLElement | null>(null);
+
+	// The chip that goes takes its remove button along: the focus moves to the next chip's, or to the
+	// input when there is none.
+	async function remove(albumId: string) {
+		const at = value.indexOf(albumId);
+		value = value.filter((other) => other !== albumId);
+		await tick();
+		const buttons = chips?.querySelectorAll<HTMLElement>('button') ?? [];
+		(buttons[at] ?? document.getElementById(id))?.focus();
+	}
 
 	const names = $derived(new Map(albums.map((album) => [album.id, album.name])));
 	const found = $derived(filterAlbums(albums, query, recent));
@@ -52,7 +63,7 @@
 <div class="grid gap-2">
 	<Label for={id}>{label}</Label>
 	{#if value.length > 0}
-		<ul class="flex flex-wrap gap-2" aria-label={label}>
+		<ul class="flex flex-wrap gap-2" aria-label={label} bind:this={chips}>
 			{#each value as albumId (albumId)}
 				{@const name = names.get(albumId) ?? albumId}
 				<li
@@ -64,7 +75,7 @@
 						type="button"
 						class="grid size-11 shrink-0 place-items-center rounded-full focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none md:size-8"
 						aria-label={m.albums_remove({ name })}
-						onclick={() => (value = value.filter((other) => other !== albumId))}
+						onclick={() => remove(albumId)}
 					>
 						<XIcon class="size-4" aria-hidden="true" />
 					</button>

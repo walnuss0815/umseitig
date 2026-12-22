@@ -4,7 +4,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
-	import { FAST_DELAYS, waitForPreview } from '#lib/previewPending.js';
+	import { FAST_DELAYS, PATIENT_DELAYS, waitForPreview } from '#lib/previewPending.js';
 	import { fitScale, normalize } from '#lib/photos/rotate.js';
 
 	let {
@@ -36,9 +36,13 @@
 		const id = sideId;
 		const version = editVersion;
 		const turned = untrack(() => savedRotation);
+		// a render the person just asked for with a turn is asked for often; others back off
+		const delays = untrack(() =>
+			shown?.id === id && shown.rotation !== turned ? FAST_DELAYS : PATIENT_DELAYS
+		);
 		const controller = new AbortController();
 		failed = false;
-		void waitForPreview(url(id, version), controller.signal, FAST_DELAYS).then((ready) => {
+		void waitForPreview(url(id, version), controller.signal, delays).then((ready) => {
 			if (controller.signal.aborted) return;
 			if (ready) shown = { id, version, rotation: turned };
 			else failed = true;

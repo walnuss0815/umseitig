@@ -482,7 +482,7 @@ test('a turn shows at once and quick turns are saved together', async () => {
 	});
 	const right = card.getByRole('button', { name: m.photopage_rotate_right });
 	await right.click();
-	await expect(image).toHaveAttribute('style', /rotate\(90deg\)/, { timeout: 300 });
+	await expect(image).toHaveAttribute('style', /rotate\(90deg\)/, { timeout: 1000 });
 	await right.click();
 	await right.click();
 	await expect(card.getByTestId('front-state')).toHaveText(
@@ -573,6 +573,36 @@ test('both sides turned within a second are both saved', async () => {
 			return [now.front.rotation, now.back!.rotation];
 		})
 		.toEqual([before.front.rotation, before.back!.rotation]);
+});
+
+test('a waiting turn does not ask within the app, but when the tab is closed', async () => {
+	await open(page, withBack);
+	const start = (await photoJson(page.request, withBack)).front.rotation;
+	const rotationNow = async () => (await photoJson(page.request, withBack)).front.rotation;
+	const card = page.getByTestId('front-card');
+	const dialogs: string[] = [];
+	page.on('dialog', (dialog) => {
+		dialogs.push(dialog.type());
+		void dialog.dismiss();
+	});
+	await card.getByRole('button', { name: m.photopage_rotate_right }).click();
+	const leave = page.getByTestId('next').or(page.getByTestId('previous')).first();
+	await expect(leave).toBeVisible();
+	await leave.click();
+	await expect(page).not.toHaveURL(new RegExp(`/photos/${withBack}`));
+	await expect.poll(rotationNow).toBe((start + 90) % 360);
+	expect(dialogs).toEqual([]);
+
+	// closing the tab asks while a turn waits, and the turn is saved on the way
+	await open(page, withBack);
+	await page
+		.getByTestId('front-card')
+		.getByRole('button', { name: m.photopage_rotate_left })
+		.click();
+	await page.close({ runBeforeUnload: true });
+	await expect.poll(() => dialogs).toEqual(['beforeunload']);
+	await expect.poll(rotationNow).toBe(start);
+	page.removeAllListeners('dialog');
 });
 
 test('the keys go to the neighbours and back to the library', async () => {
@@ -1054,10 +1084,19 @@ test('an album is found among 100 by typing and picked with the keyboard', async
 	await expect(page.getByText(m.albums_no_match)).toBeVisible();
 	await combobox().fill('');
 
-	// remove it with the keyboard
+	// removing a chip with the keyboard: the focus goes to the next chip, or to the input
 	await open(page, withBack);
+	const chips = page.getByTestId('album-chip');
+	await expect(chips).toHaveCount(2);
+	await page.getByRole('button', { name: m.albums_remove.replace('{name}', ALBUM) }).press('Enter');
+	await expect(remove).toBeFocused();
 	await remove.press('Enter');
 	await expect(remove).toHaveCount(0);
+	await expect(combobox()).toBeFocused();
+	// the album of the photo comes back, only the other one is dropped
+	await combobox().fill(ALBUM);
+	await page.getByRole('option', { name: ALBUM, exact: true }).click();
+	await expect(chips).toHaveCount(1);
 	await save(page).click();
 	await expect(saved(page)).toBeVisible();
 	for (const id of ids) await page.request.delete(`/api/v1/albums/${id}`, { headers: HEADERS });

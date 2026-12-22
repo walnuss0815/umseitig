@@ -86,8 +86,14 @@
 	// the side the keys act on; the back only while it is shown
 	let activeSide = $state<'front' | 'back'>('front');
 	let helping = $state(false);
-	let front = $state<{ rotate(by: 90 | -90): void; crop(): Promise<void> }>();
-	let back = $state<{ rotate(by: 90 | -90): void; crop(): Promise<void> }>();
+	type Card = {
+		rotate(by: 90 | -90): void;
+		crop(): Promise<void>;
+		pending(): boolean;
+		flush(): Promise<void>;
+	};
+	let front = $state<Card>();
+	let back = $state<Card>();
 	const sides = $state({ front: false, back: false });
 	const twoShown = $derived(photo.back !== null && showBack);
 	const active = $derived(twoShown ? activeSide : 'front');
@@ -110,11 +116,18 @@
 	const changed = $derived(changedFields(base, form));
 	const unsaved = $derived(changed.length > 0 || cropsDirty.front || cropsDirty.back);
 
+	// a turn that waits for its save
+	const turning = $derived(!!front?.pending() || !!back?.pending());
+	const saveTurns = () => void Promise.all([front?.flush(), back?.flush()]);
+
 	// Leaving with unsaved changes asks first: the browser asks when the tab is closed or reloaded.
+	// A turn that waits is saved on the way out, within the app without asking.
 	beforeNavigate(({ cancel, type }) => {
-		if (leaving || !unsaved) return;
-		if (type === 'leave') cancel();
-		else if (!confirm(m.photopage_leave())) cancel();
+		saveTurns();
+		if (leaving) return;
+		if (type === 'leave') {
+			if (unsaved || turning) cancel();
+		} else if (unsaved && !confirm(m.photopage_leave())) cancel();
 	});
 	const problem = $derived(placeProblem(form.latitude, form.longitude));
 	const albumNames = $derived(
@@ -424,7 +437,7 @@
 	}
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} onpagehide={saveTurns} />
 
 {#snippet suggested(field: string, side?: string)}
 	<FieldSuggestions
