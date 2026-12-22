@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
@@ -91,11 +90,6 @@
 
 <div class="grid gap-4 p-4">
 	<div class="grid gap-1">
-		<p class="text-sm text-muted-foreground">
-			<a href={resolve('/settings')} class="underline-offset-4 hover:underline">
-				{m.settings_title()}
-			</a>
-		</p>
 		<div class="flex items-center justify-between gap-2">
 			<h1 bind:this={heading} tabindex="-1" class="text-xl font-semibold">
 				{m.targets_title()}

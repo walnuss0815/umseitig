@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { setMode, userPrefersMode } from 'mode-watcher';
 	import { api } from '#lib/api/client.js';
 	import AuthWarnings from '#lib/components/auth/AuthWarnings.svelte';
 	import Field from '#lib/components/Field.svelte';
@@ -13,6 +14,12 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	const themeOptions = () => [
+		{ value: 'system', label: m.theme_system() },
+		{ value: 'light', label: m.theme_light() },
+		{ value: 'dark', label: m.theme_dark() }
+	];
 	const user = $derived(data.user);
 
 	let displayName = $derived(user?.display_name ?? '');
@@ -116,6 +123,17 @@
 		</Card.Content>
 	</Card.Root>
 
+	<Card.Root>
+		<Card.Content>
+			<OptionSelect
+				label={m.theme_label()}
+				options={themeOptions()}
+				value={userPrefersMode.current}
+				onchange={(value) => setMode(value as 'light' | 'dark' | 'system')}
+			/>
+		</Card.Content>
+	</Card.Root>
+
 	<!-- an OIDC user has no password, and the server refuses a change while local login is off -->
 	{#if !user?.oidc && data.localLogin}
 		<Card.Root>
@@ -156,28 +174,6 @@
 		</Card.Root>
 	{/if}
 
-	{#if user?.role === 'admin' || user?.role === 'editor'}
-		<Button variant="outline" href={resolve('/settings/tags')} class="justify-self-start">
-			{m.tags_title()}
-		</Button>
-	{/if}
-	{#if user?.role === 'admin'}
-		<Button variant="outline" href={resolve('/settings/users')} class="justify-self-start">
-			{m.nav_users()}
-		</Button>
-		<Button variant="outline" href={resolve('/settings/signin')} class="justify-self-start">
-			{m.settings_signin()}
-		</Button>
-		<Button variant="outline" href={resolve('/settings/targets')} class="justify-self-start">
-			{m.targets_title()}
-		</Button>
-		<Button variant="outline" href={resolve('/settings/export')} class="justify-self-start">
-			{m.export_settings_title()}
-		</Button>
-		<Button variant="outline" href={resolve('/settings/ai')} class="min-w-11 justify-self-start">
-			{m.ai_title()}
-		</Button>
-	{/if}
 	<Button variant="outline" href={resolve('/about')} class="min-w-11 justify-self-start">
 		{m.about_title()}
 	</Button>

@@ -85,7 +85,7 @@ test.afterAll(async () => {
 });
 
 test('an admin adds a folder target; the pattern shows an example and rejects mistakes', async () => {
-	const page = await open(admin, '/settings/targets');
+	const page = await open(admin, '/admin/targets');
 	await page.getByRole('button', { name: m.targets_create, exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: m.targets_create_title });
 	await dialog.getByLabel(m.targets_name, { exact: true }).fill('Folder A');
@@ -144,7 +144,7 @@ test('an admin adds a folder target; the pattern shows an example and rejects mi
 });
 
 test('an Immich target takes the key write-only and tests the connection', async () => {
-	const page = await open(admin, '/settings/targets');
+	const page = await open(admin, '/admin/targets');
 	await page.getByRole('button', { name: m.targets_create, exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: m.targets_create_title });
 	await dialog.getByLabel(m.targets_name, { exact: true }).fill('Immich A');
@@ -466,8 +466,8 @@ test('a viewer sees no export actions and cannot reach the export pages', async 
 	for (const [path, goes] of [
 		['/exports', '/'],
 		[`/exports/${album.albumId}`, '/'],
-		['/settings/targets', '/settings'],
-		['/settings/export', '/settings']
+		['/admin/targets', '/'],
+		['/admin/export', '/']
 	]) {
 		await page.goto(path);
 		await expect(page).toHaveURL(new RegExp(`${goes}$`));
@@ -488,7 +488,7 @@ test('a preview without any photo says so instead of failing', async () => {
 	await page.route('**/api/v1/export/template/preview', (route) =>
 		route.fulfill({ status: 404, json: { detail: 'not_found' } })
 	);
-	await page.goto('/settings/export');
+	await page.goto('/admin/export');
 	await expect(page.getByTestId('template-preview')).toHaveText(m.export_preview_no_photo);
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await page.close();
@@ -506,7 +506,7 @@ test('the description template shows a live preview and is saved', async () => {
 	});
 	expect(edited.ok()).toBe(true);
 
-	const page = await open(admin, '/settings/export');
+	const page = await open(admin, '/admin/export');
 	const preview = page.getByTestId('template-preview');
 	const box = page.getByLabel(m.export_template, { exact: true });
 	await expect(preview).toContainText('Grandma at the lake');

@@ -48,7 +48,7 @@
 		{/if}
 		<div class="flex flex-wrap gap-2">
 			{#if link}
-				<Button variant="outline" href={resolve('/settings/signin')}>
+				<Button variant="outline" href={resolve('/admin/signin')}>
 					{m.signin_warning_link()}
 				</Button>
 			{/if}

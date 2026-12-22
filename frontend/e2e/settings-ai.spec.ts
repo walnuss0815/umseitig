@@ -141,8 +141,8 @@ test.afterAll(async () => {
 
 test('only admins reach the AI settings', async () => {
 	const page = await editor.newPage();
-	await page.goto('/settings/ai');
-	await expect(page).toHaveURL(/\/settings$/);
+	await page.goto('/admin/ai');
+	await expect(page).toHaveURL(/\/$/);
 	await expect(page.getByRole('link', { name: m.ai_title })).toHaveCount(0);
 	await page.close();
 });
@@ -151,8 +151,7 @@ test('a reader is saved, checked for vision and enabled, and its status shows pr
 	const page = await admin.newPage();
 	await page.setViewportSize({ width: 1280, height: 900 });
 	const { sent, control } = await mockAi(page);
-	await page.goto('/settings');
-	await page.getByRole('link', { name: m.ai_title }).click();
+	await page.goto('/admin/ai');
 	await expect(page.getByRole('heading', { name: m.ai_title, level: 1 })).toBeVisible();
 
 	const one = page.getByTestId('reader-1');
@@ -247,7 +246,7 @@ test('the settings are usable on a phone and the About page names its sources', 
 	const page = await admin.newPage();
 	await page.setViewportSize({ width: 360, height: 740 });
 	await mockAi(page);
-	await page.goto('/settings/ai');
+	await page.goto('/admin/ai');
 	await expect(page.getByTestId('reader-1')).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(
 		false

@@ -888,5 +888,9 @@
 	"error_one_target_required": "Nenne genau ein Ziel.",
 	"error_server_unreachable": "Der Modellserver ist nicht erreichbar.",
 	"error_url_and_model_required": "Adresse und Modell sind nötig.",
-	"error_vision_check_required": "Der Leser muss die Bildprüfung bestehen, bevor er aktiviert wird."
+	"error_vision_check_required": "Der Leser muss die Bildprüfung bestehen, bevor er aktiviert wird.",
+	"nav_admin": "Verwaltung",
+	"admin_tabs": "Bereiche der Verwaltung",
+	"settings_account": "Konto",
+	"settings_tabs": "Bereiche der Einstellungen"
 }

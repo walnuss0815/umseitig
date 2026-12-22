@@ -222,8 +222,7 @@ test('the sign-in settings show the OIDC status and switch password login off', 
 }) => {
 	const state = settings();
 	await adminSession(page, state);
-	await page.goto('/settings');
-	await page.getByRole('link', { name: m.settings_signin }).click();
+	await page.goto('/admin/signin');
 	await expect(page.getByRole('heading', { name: m.signin_title })).toBeVisible();
 	await expect(page.getByText(ISSUER)).toBeVisible();
 	await expect(page.getByText(SSO.button_label)).toBeVisible();
@@ -255,7 +254,7 @@ test('the sign-in settings show the OIDC status and switch password login off', 
 for (const code of ['not_oidc_session', 'oidc_not_enabled']) {
 	test(`the sign-in settings explain the refusal ${code}`, async ({ page }) => {
 		await adminSession(page, settings({ can_disable: false }), { refuse: code });
-		await page.goto('/settings/signin');
+		await page.goto('/admin/signin');
 		await expect(page.getByText(m.signin_not_oidc_session)).toBeVisible();
 		const toggle = page.getByRole('switch', { name: m.signin_local_switch });
 		await toggle.click();
@@ -270,7 +269,7 @@ for (const code of ['not_oidc_session', 'oidc_not_enabled']) {
 
 test('the sign-in settings say when OIDC is not set up', async ({ page }) => {
 	await adminSession(page, settings({ oidc_enabled: false, issuer: '' }));
-	await page.goto('/settings/signin');
+	await page.goto('/admin/signin');
 	await expect(page.getByText(m.signin_oidc_off)).toBeVisible();
 	await expect(page.getByRole('switch', { name: m.signin_local_switch })).toBeDisabled();
 });
@@ -281,13 +280,13 @@ test('a kept last admin is a warning on the settings pages', async ({ page }) =>
 	await page.goto('/settings');
 	await expect(page.getByRole('note')).toContainText(text);
 	await page.getByRole('link', { name: m.signin_warning_link }).click();
-	await expect(page).toHaveURL(/\/settings\/signin$/);
+	await expect(page).toHaveURL(/\/admin\/signin$/);
 	await expect(page.getByRole('note')).toContainText(text);
 });
 
 test('an admin dismisses the warning', async ({ page }) => {
 	await adminSession(page, settings({ warnings: [KEPT] }));
-	await page.goto('/settings/signin');
+	await page.goto('/admin/signin');
 	await page.getByRole('button', { name: m.signin_warning_dismiss }).click();
 	await expect(page.getByRole('note')).toHaveCount(0);
 	await page.goto('/settings');
@@ -326,7 +325,7 @@ test('without a configured label the button says so in the page language', async
 test('phone: the sign-in settings fit and have big enough targets', async ({ page }) => {
 	await page.setViewportSize(PHONE);
 	await adminSession(page, settings({ warnings: [KEPT] }));
-	await page.goto('/settings/signin');
+	await page.goto('/admin/signin');
 	await expect(page.getByRole('heading', { name: m.signin_title })).toBeVisible();
 	expect(await overflows(page)).toBe(false);
 	const label = page.getByText(m.signin_local_switch, { exact: true });
@@ -344,7 +343,7 @@ test('the user list marks OIDC users and has no password reset for them', async 
 			json: [user(ADMIN_ID, 'alice', 'admin', true), user(OIDC_ID, 'bob', 'viewer', false)]
 		})
 	);
-	await page.goto('/settings/users');
+	await page.goto('/admin/users');
 	const alice = page.getByRole('row', { name: /alice/ });
 	const bob = page.getByRole('row', { name: /bob/ });
 	await expect(alice.getByText(m.users_oidc, { exact: true })).toBeVisible();

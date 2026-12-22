@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
+import { adminContext, userContext } from './library';
 
 type Messages = Record<string, string>;
 
@@ -77,7 +78,7 @@ test('logout and login', async () => {
 
 test('admin creates an editor', async ({ browser }, testInfo) => {
 	await page.getByRole('link', { name: m.nav_settings }).click();
-	await page.getByRole('link', { name: m.nav_users }).click();
+	await page.goto('/admin/users');
 	await page.getByRole('button', { name: m.users_create }).click();
 
 	const dialog = page.getByRole('dialog');
@@ -116,9 +117,78 @@ test('admin creates an editor', async ({ browser }, testInfo) => {
 	await editor.getByRole('link', { name: m.nav_settings }).click();
 	await expect(editor.getByRole('heading', { name: m.settings_title })).toBeVisible();
 	await expect(editor.getByRole('link', { name: m.nav_users })).toHaveCount(0);
-	await editor.goto('/settings/users');
+	await editor.goto('/admin/users');
 	await expect(editor).toHaveURL(/\/$/);
 	await editor.context().close();
+});
+
+test('a viewer and an editor see no admin page or link', async ({ browser }, testInfo) => {
+	const admin = await adminContext(browser, testInfo);
+	for (const role of ['editor', 'viewer'] as const) {
+		const context = await userContext(browser, testInfo, admin, `noadmin-${role}`, role);
+		const p = await context.newPage();
+		await p.goto('/settings');
+		await expect(p.getByRole('tab', { name: m.settings_account })).toHaveAttribute(
+			'aria-selected',
+			'true'
+		);
+		await expect(p.locator('a[href^="/admin"]')).toHaveCount(0);
+		await p.getByRole('button', { name: m.user_menu }).click();
+		await expect(p.getByRole('menuitem', { name: m.nav_settings })).toBeVisible();
+		await expect(p.getByRole('menuitem', { name: m.nav_admin })).toHaveCount(0);
+		await expect(p.getByRole('menuitemradio')).toHaveCount(0); // no theme in the menu
+		await p.keyboard.press('Escape');
+		for (const path of [
+			'/admin',
+			'/admin/users',
+			'/admin/targets',
+			'/admin/export',
+			'/admin/ai',
+			'/admin/signin'
+		]) {
+			await p.goto(path);
+			await expect(p, `${role} ${path}`).toHaveURL(/\/$/);
+		}
+		await context.close();
+	}
+	await admin.close();
+});
+
+test('an admin reaches every admin tab from the user menu, keyboard only', async () => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/');
+	await page.getByRole('button', { name: m.user_menu }).focus();
+	await page.keyboard.press('Enter');
+	await page.getByRole('menuitem', { name: m.nav_admin }).press('Enter');
+	await expect(page).toHaveURL(/\/admin\/users$/);
+	const tabs = page.getByRole('tablist', { name: m.admin_tabs });
+	for (const name of [
+		m.nav_users,
+		m.targets_title,
+		m.export_settings_title,
+		m.ai_title,
+		m.settings_signin
+	]) {
+		await expect(tabs.getByRole('tab', { name })).toBeVisible();
+	}
+	await tabs.getByRole('tab', { name: m.nav_users }).focus();
+	await page.keyboard.press('ArrowRight');
+	await expect(tabs.getByRole('tab', { name: m.targets_title })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/admin\/targets$/);
+	await expect(tabs.getByRole('tab', { name: m.targets_title })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+});
+
+test('the theme is chosen in the settings and kept after a reload', async () => {
+	await page.goto('/settings');
+	await pick(page, m.theme_label, m.theme_dark);
+	await expect(page.locator('html')).toHaveClass(/dark/);
+	await page.reload();
+	await expect(page.locator('html')).toHaveClass(/dark/);
+	await pick(page, m.theme_label, m.theme_system);
 });
 
 test('language switch', async () => {
@@ -151,7 +221,15 @@ async function expectTouchTargets(p: Page, where: string) {
 
 test('phone layout', async () => {
 	await page.setViewportSize({ width: 360, height: 740 });
-	for (const path of ['/', '/settings', '/settings/users']) {
+	for (const path of [
+		'/',
+		'/settings',
+		'/admin/targets',
+		'/admin/export',
+		'/admin/ai',
+		'/admin/signin',
+		'/admin/users'
+	]) {
 		await page.goto(path);
 		await expect(page.locator('aside')).toBeHidden();
 		await expect(page.getByRole('navigation', { name: m.nav_main })).toHaveCount(1);
@@ -159,9 +237,14 @@ test('phone layout', async () => {
 		const width = await page.evaluate(() => document.documentElement.scrollWidth);
 		expect(width, path).toBeLessThanOrEqual(360);
 		await expectTouchTargets(page, path);
+		for (const tab of await page.getByRole('tab').all()) {
+			expect((await tab.boundingBox())?.height, path).toBeGreaterThanOrEqual(44);
+		}
 	}
 
 	await page.getByRole('button', { name: m.user_menu }).click();
+	await expect(page.getByRole('menuitem', { name: m.nav_settings })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: m.nav_admin })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: m.logout })).toBeVisible();
 	await expectTouchTargets(page, 'user menu');
 	await page.keyboard.press('Escape');

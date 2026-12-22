@@ -2,18 +2,15 @@
 	import type { Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { setMode, userPrefersMode } from 'mode-watcher';
 	import CircleUserIcon from '@lucide/svelte/icons/circle-user';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
-	import MonitorIcon from '@lucide/svelte/icons/monitor';
-	import MoonIcon from '@lucide/svelte/icons/moon';
 	import ScanIcon from '@lucide/svelte/icons/scan-line';
 	import SendIcon from '@lucide/svelte/icons/send';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
-	import SunIcon from '@lucide/svelte/icons/sun';
+	import ShieldIcon from '@lucide/svelte/icons/shield';
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import { api, type UserOut } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -61,12 +58,6 @@
 			icon: SettingsIcon
 		}
 	]);
-	const themes = [
-		{ value: 'light', label: () => m.theme_light(), icon: SunIcon },
-		{ value: 'dark', label: () => m.theme_dark(), icon: MoonIcon },
-		{ value: 'system', label: () => m.theme_system(), icon: MonitorIcon }
-	];
-
 	// The pairs waiting for a decision change in the background: asked again on every page change.
 	// The duplicates page knows the number itself.
 	$effect(() => {
@@ -126,20 +117,24 @@
 				{/snippet}
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content align="end" class="w-48">
-				<DropdownMenu.Group>
-					<DropdownMenu.GroupHeading>{m.theme_label()}</DropdownMenu.GroupHeading>
-					<DropdownMenu.RadioGroup
-						value={userPrefersMode.current}
-						onValueChange={(value) => setMode(value as 'light' | 'dark' | 'system')}
-					>
-						{#each themes as theme (theme.value)}
-							<DropdownMenu.RadioItem value={theme.value}>
-								<theme.icon aria-hidden="true" />
-								{theme.label()}
-							</DropdownMenu.RadioItem>
-						{/each}
-					</DropdownMenu.RadioGroup>
-				</DropdownMenu.Group>
+				<DropdownMenu.Item>
+					{#snippet child({ props })}
+						<a {...props} href={resolve('/settings')}>
+							<SettingsIcon aria-hidden="true" />
+							{m.nav_settings()}
+						</a>
+					{/snippet}
+				</DropdownMenu.Item>
+				{#if user.role === 'admin'}
+					<DropdownMenu.Item>
+						{#snippet child({ props })}
+							<a {...props} href={resolve('/admin')}>
+								<ShieldIcon aria-hidden="true" />
+								{m.nav_admin()}
+							</a>
+						{/snippet}
+					</DropdownMenu.Item>
+				{/if}
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item onSelect={logout}>
 					<LogOutIcon aria-hidden="true" />

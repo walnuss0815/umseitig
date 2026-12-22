@@ -144,7 +144,7 @@
 			<Dialog.Footer>
 				<Button variant="outline" onclick={onclose}>{m.close()}</Button>
 				{#if isAdmin}
-					<Button href={resolve('/settings/targets')}>{m.export_set_up_target()}</Button>
+					<Button href={resolve('/admin/targets')}>{m.export_set_up_target()}</Button>
 				{/if}
 			</Dialog.Footer>
 		{:else}

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { api } from '#lib/api/client.js';
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
@@ -80,14 +79,7 @@
 </script>
 
 <div class="mx-auto grid max-w-2xl gap-4 p-4">
-	<div class="grid gap-1">
-		<p class="text-sm text-muted-foreground">
-			<a href={resolve('/settings')} class="underline-offset-4 hover:underline">
-				{m.settings_title()}
-			</a>
-		</p>
-		<h1 class="text-xl font-semibold">{m.export_settings_title()}</h1>
-	</div>
+	<h1 class="text-xl font-semibold">{m.export_settings_title()}</h1>
 
 	{#if !data.settings}
 		<p role="alert" class="text-sm text-destructive">{m.export_settings_load_failed()}</p>

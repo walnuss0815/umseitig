@@ -888,5 +888,9 @@
 	"error_one_target_required": "Name exactly one target.",
 	"error_server_unreachable": "The model server cannot be reached.",
 	"error_url_and_model_required": "Address and model are required.",
-	"error_vision_check_required": "The reader has to pass the vision check before it is enabled."
+	"error_vision_check_required": "The reader has to pass the vision check before it is enabled.",
+	"nav_admin": "Admin",
+	"admin_tabs": "Admin sections",
+	"settings_account": "Account",
+	"settings_tabs": "Settings sections"
 }
