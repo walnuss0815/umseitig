@@ -4,19 +4,23 @@
 	import { keysOf, type Scope } from '#lib/review/keys.js';
 
 	let { open = $bindable(false), scope }: { open?: boolean; scope: Scope } = $props();
-</script>
 
-<Dialog.Root bind:open>
-	<!-- `?` closes the help the way it opens it -->
-	<Dialog.Content
-		class="sm:max-w-md"
-		data-testid="key-help"
-		onkeydown={(event: KeyboardEvent) => {
+	// `?` closes the help the way it opens it, wherever the focus is. The listener is added after the
+	// key that opened the help, so that key does not close it again.
+	$effect(() => {
+		if (!open) return;
+		const close = (event: KeyboardEvent) => {
 			if (event.key !== '?') return;
 			event.preventDefault();
 			open = false;
-		}}
-	>
+		};
+		window.addEventListener('keydown', close);
+		return () => window.removeEventListener('keydown', close);
+	});
+</script>
+
+<Dialog.Root bind:open>
+	<Dialog.Content class="sm:max-w-md" data-testid="key-help">
 		<Dialog.Header>
 			<Dialog.Title>{m.keys_title()}</Dialog.Title>
 			<Dialog.Description>{m.keys_text()}</Dialog.Description>
