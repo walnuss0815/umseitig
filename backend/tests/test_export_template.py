@@ -193,6 +193,13 @@ def test_all_names_in_back_text_leaves_no_line() -> None:
             "Date: 14 June 1974, night (part of day)",
             "Datum: 14. Juni 1974, nachts (Tageszeit)",
         ),
+        (
+            dt.datetime(1974, 6, 14, 10),
+            "part_of_day",
+            False,
+            "Date: 14 June 1974, 10:00 (part of day)",
+            "Datum: 14. Juni 1974, 10:00 (Tageszeit)",
+        ),
     ],
 )
 def test_date_notes(

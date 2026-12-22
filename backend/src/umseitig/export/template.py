@@ -81,7 +81,7 @@ def _date_note(photo: Photo, language: str) -> str:
         "year": str(date.year),
     }.get(precision, f"{date.day}{words['day_dot']} {month} {date.year}")
     if precision == "part_of_day":
-        shown += f", {PARTS[language][date.hour]}"
+        shown += f", {PARTS[language].get(date.hour, f'{date.hour:02d}:00')}"
     # a decade is approximate by nature, so it is named as what it is
     label = words["approximate" if photo.date_approximate and precision != "decade" else precision]
     return f"{words['date']}: {shown} ({label})"
