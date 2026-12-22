@@ -47,7 +47,7 @@ If `docker compose ps` shows the container restarting, read why with `docker com
 
 Run every `docker compose` command of this guide in the folder with `compose.yaml`: Compose names the installation after that folder.
 
-Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address, and use an https `UMSEITIG_BASE_URL`. Without it every client shares the proxy's address, so failed logins from anyone slow down logins for everyone. Let the proxy accept request bodies up to the largest upload you want (`UMSEITIG_MAX_FILE_MB`, 300 by default).
+Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address, and use an https `UMSEITIG_BASE_URL`. Without it every client shares the proxy's address, so failed logins from anyone slow down logins for everyone. Let the proxy accept request bodies of a whole upload: the web upload sends all files of one upload in one request (so a front and its back are paired), and Umseitig itself accepts up to 50 times `UMSEITIG_MAX_FILE_MB` per request. Forty scans of 10 MB are 400 MB, more than `UMSEITIG_MAX_FILE_MB` (300 by default), so allow at least `1g` (nginx: `client_max_body_size 1g;`). A proxy that refuses the body answers 413, and the upload page then names the proxy's limit.
 
 Building the image from source (`docker compose up -d --build`) needs BuildKit (the default in current Docker) and internet access: the build downloads and checks the rotation model from huggingface.co.
 

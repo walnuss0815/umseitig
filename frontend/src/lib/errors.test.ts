@@ -85,3 +85,14 @@ test('the refusals of the sign-in settings have texts', () => {
 		expect(errorText({ detail: code }, status)).not.toBe(m.error_unknown());
 	}
 });
+
+test('a 413 without a code is the proxy refusing the body, and says so', () => {
+	const refused = new Response('<html>413</html>', { status: 413 });
+	expect(errorText(undefined, refused)).toBe(m.error_body_too_large());
+	expect(m.error_body_too_large()).not.toBe(m.error_unknown());
+});
+
+test('a 413 from the app keeps its own code', () => {
+	const refused = new Response(null, { status: 413 });
+	expect(errorText({ detail: 'too_large' }, refused)).toBe(m.error_too_large());
+});

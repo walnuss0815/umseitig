@@ -16,7 +16,13 @@ export function errorText(error: unknown, response: Response): string {
 	}
 	// a 422 is a field validation list or a code (a rejected date); a code nobody translated is
 	// still a validation problem
-	const code = response.status === 422 && Array.isArray(detail) ? 'validation' : detail;
+	// a 413 without a code comes from a proxy in front of the app, which answers with its own page
+	const code =
+		response.status === 413 && typeof detail !== 'string'
+			? 'body_too_large'
+			: response.status === 422 && Array.isArray(detail)
+				? 'validation'
+				: detail;
 	const messages = m as unknown as Record<string, Message | undefined>;
 	const message =
 		(typeof code === 'string' && messages[`error_${code}`]) ||
