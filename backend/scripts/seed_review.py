@@ -59,7 +59,22 @@ CANDIDATES = [
         "matched_name": "Neustadt",
         "population": 20000 - 1000 * n,
     }
-    for n, (admin1, country) in enumerate([("Hesse", "DE"), ("Saxony", "DE"), ("Styria", "AT")])
+    for n, (admin1, country) in enumerate([("Hesse", "DE"), ("Saxony", "DE")])
+] + [
+    {  # a custom place: its id is a string and it has no country or size
+        "place_id": "0192a1c0-0000-7000-8000-000000000001",
+        "name": "Neustadt",
+        "admin1": None,
+        "country": None,
+        "feature_code": "",
+        "historic": False,
+        "latitude": 40.5,
+        "longitude": 8.25,
+        "matched_name": "Neustadt",
+        "population": 0,
+        "source": "custom",
+        "match": "exact",
+    }
 ]
 
 

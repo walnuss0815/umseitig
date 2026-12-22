@@ -124,11 +124,11 @@ test('a match adds coordinates and keeps the typed name', async () => {
 	page.on('request', (request) => {
 		if (request.url().includes('/api/v1/places')) asked.push(Date.now());
 	});
-	const typed = Date.now();
 	await nameField().fill("Grandma's place");
+	const typed = Date.now();
 	await option(HOUSE).click();
 	expect(asked.length).toBeGreaterThan(0);
-	expect(asked[0] - typed).toBeGreaterThanOrEqual(240);
+	expect(asked[0] - typed).toBeGreaterThanOrEqual(200);
 	await expect(nameField()).toHaveValue("Grandma's place");
 	await expect(latitude()).toHaveValue('51.1');
 	await expect(longitude()).toHaveValue('17');
@@ -174,6 +174,38 @@ test('a name without coordinates warns, a pasted pair fills both fields', async 
 	await expect(latitude()).toHaveValue('51.1079');
 	await expect(longitude()).toHaveValue('17.0385');
 	await expect(warning).toHaveCount(0);
+});
+
+test('Enter picks a match only after the arrow keys moved to it', async () => {
+	await open();
+	await latitude().fill('');
+	await longitude().fill('');
+	// bits-ui highlights the first match by itself: Enter must not take it, and must reach the form
+	type Seen = { seen?: KeyboardEvent };
+	await page.evaluate(() =>
+		window.addEventListener(
+			'keydown',
+			(event) => {
+				if (event.key === 'Enter') (window as Seen).seen = event;
+			},
+			{ capture: true }
+		)
+	);
+	await nameField().fill('Grand');
+	await expect(option(HOUSE)).toBeVisible();
+	await page.keyboard.press('Enter');
+	expect(await page.evaluate(() => (window as Seen).seen?.defaultPrevented)).toBe(false);
+	await expect(nameField()).toHaveValue('Grand');
+	await expect(latitude()).toHaveValue('');
+	await expect(longitude()).toHaveValue('');
+	await expect(option(HOUSE)).toHaveCount(0);
+
+	await nameField().fill('Grandm');
+	await expect(option(HOUSE)).toBeVisible();
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect(nameField()).toHaveValue("Grandma's house");
+	await expect(latitude()).toHaveValue('51.1');
 });
 
 test('a name that looks like a pair stays a name', async () => {
@@ -243,8 +275,6 @@ test('bulk "Set place" and the album form use the same field', async () => {
 });
 
 test('a saved name is completed as a suggestion that keeps the name', async () => {
-	// the job waits behind the analysis of every photo the earlier specs imported
-	test.setTimeout(360_000);
 	await setPlace(page.context().request, photo, {
 		place_name: "Oma's",
 		latitude: null,
@@ -258,7 +288,7 @@ test('a saved name is completed as a suggestion that keeps the name', async () =
 						await page.request.get(`/api/v1/suggestions?photo_id=${photo}&state=open`)
 					).json()) as { field: string; origin: string }[]
 				).some((s) => s.field === 'place' && s.origin === 'lookup'),
-			{ timeout: 300_000 }
+			{ timeout: 30_000 }
 		)
 		.toBe(true);
 

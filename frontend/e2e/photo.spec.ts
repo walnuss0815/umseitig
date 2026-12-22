@@ -1213,6 +1213,15 @@ test('the page works on a phone', async () => {
 	await open(page, withBack);
 	await expect(page.getByTestId('front-preview')).toBeVisible({ timeout: 30_000 });
 	await expect(page.getByTestId('back-preview')).toBeVisible({ timeout: 30_000 });
+	// the pictures decide how tall the cards are: a late one would push the back card out of view
+	// after the key has scrolled to it
+	for (const side of ['front', 'back']) {
+		await expect
+			.poll(async () => (await shown(page.getByTestId(`${side}-preview`))).width, {
+				timeout: 30_000
+			})
+			.toBeGreaterThan(0);
+	}
 	await page.keyboard.press('b');
 	await expect(page.getByTestId('back-card')).toBeFocused();
 	await expect(page.getByTestId('back-card')).toBeInViewport();

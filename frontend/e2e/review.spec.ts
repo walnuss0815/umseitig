@@ -250,6 +250,28 @@ test('the photo page and the review fit 1024×720 with the most suggestions', as
 	await page.close();
 });
 
+test('a custom place chosen among the candidates adds its coordinates and keeps the name', async () => {
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/review?album=${ids['Review album']}`);
+	await expect(page.getByTestId('review-position')).toHaveText(m.review_album_entry);
+	await page.keyboard.press('j'); // photo 7: date and back text only
+	await page.keyboard.press('j'); // photo 0: the place has four candidates, one of them custom
+	const row = page.locator('[data-testid=suggestion][data-field=place]');
+	await row.getByRole('radio', { name: 'Neustadt', exact: true }).check();
+	const accepted = page.waitForResponse(
+		(response) => response.url().includes('/accept') && response.request().method() === 'POST'
+	);
+	await row.getByTestId('accept').click();
+	const { photo_id } = (await (await accepted).json()) as { photo_id: string };
+	expect(await (await editor.request.get(`/api/v1/photos/${photo_id}`)).json()).toMatchObject({
+		place_name: 'Neustadt',
+		latitude: 40.5,
+		longitude: 8.25
+	});
+	await page.close();
+});
+
 // eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
 test('an album of 30 photos is reviewed with the keyboard only', async ({}, testInfo) => {
 	const page = await editor.newPage();

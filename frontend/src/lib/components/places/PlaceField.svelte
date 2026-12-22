@@ -53,9 +53,22 @@
 	// open when matches arrive for the focused field; closing it stays until the matches change
 	let open = $derived(found.length > 0 && document.activeElement?.id === nameId);
 	let selected = $state('');
+	// bits-ui highlights the first match as soon as the list opens and Enter would pick it; Enter
+	// counts as a pick only after the arrow keys moved through the list
+	let navigated = false;
+
+	function keydown(event: KeyboardEvent, next: (event: KeyboardEvent) => void) {
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') navigated = true;
+		if (event.key === 'Enter' && !navigated) {
+			open = false;
+			return;
+		}
+		next(event);
+	}
 
 	function choose(value: string) {
 		selected = '';
+		navigated = false;
 		const candidate = found.find((c) => keyOf(c) === value);
 		if (!candidate) return;
 		const picked = pick(name, candidate);
@@ -66,6 +79,7 @@
 	}
 
 	function paste(event: ClipboardEvent) {
+		if (readonly) return;
 		const pair = parsePair(event.clipboardData?.getData('text') ?? '');
 		if (!pair) return;
 		event.preventDefault();
@@ -88,8 +102,11 @@
 							value={name}
 							maxlength={200}
 							aria-describedby={unplaced ? warningId : undefined}
+							onkeydown={(event: KeyboardEvent) =>
+								keydown(event, (props as { onkeydown: (event: KeyboardEvent) => void }).onkeydown)}
 							oninput={(event: Event & { currentTarget: HTMLInputElement }) => {
 								(props as { oninput: (event: Event) => void }).oninput(event);
+								navigated = false;
 								name = event.currentTarget.value;
 								lookup.input(name);
 							}}

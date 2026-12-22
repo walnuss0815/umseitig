@@ -185,9 +185,15 @@ test('a place that only adds coordinates to the saved name keeps the name', () =
 	expect(keptName(sug('place', value, { origin: 'lookup' }), photo, null)).toBe("Oma's");
 	// the model taking the saved name to mean a custom place
 	expect(keptName(sug('place', value, { origin: 'model' }), photo, null)).toBe("Oma's");
+	// apostrophe variants and outer spaces are the same name
+	expect(
+		keptName(sug('place', { ...value, name: ' Oma\u2019s ' }, { origin: 'lookup' }), photo, null)
+	).toBe("Oma's");
+	// candidates alone add nothing before a choice; another case is a change
 	expect(
 		keptName(sug('place', { name: "Oma's" }, { origin: 'lookup', candidates: [{}] }), photo, null)
-	).toBe("Oma's");
+	).toBeNull();
+	expect(keptName(sug('place', { ...value, name: "OMA's" }), photo, null)).toBeNull();
 	// another name, coordinates already there, or no coordinates to add: a real change
 	expect(keptName(sug('place', { ...value, name: 'Rom' }), photo, null)).toBeNull();
 	expect(keptName(sug('place', value), { ...photo, latitude: 1 }, null)).toBeNull();
