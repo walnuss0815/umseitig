@@ -15,8 +15,9 @@ jobs:
     steps:
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
-          # A token of its own (a PAT or GitHub App token) makes the release tag and the release PR
-          # start the CI workflow; the default GITHUB_TOKEN never triggers other workflows.
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          # A token of its own (a fine-grained PAT or GitHub App token with contents and pull
+          # requests write access) makes the release tag and the release PR start the CI workflow;
+          # the default GITHUB_TOKEN never triggers other workflows, so there is no fallback to it.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
