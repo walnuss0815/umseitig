@@ -4,12 +4,14 @@ import signal
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
 from sqlalchemy.orm import Session
 
 from tests import jobhelpers
+from tests.test_serve import children
 from umseitig.config import Settings
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.models import Job
@@ -17,6 +19,20 @@ from umseitig.models import Job
 pytestmark = pytest.mark.slow
 
 LEASE_SECONDS = 2
+
+
+def kill_worker(pid: int) -> None:
+    """SIGKILL a worker and its decode children, so no orphan outlives the test."""
+    try:
+        os.kill(pid, signal.SIGSTOP)  # frozen, it cannot start another child meanwhile
+        kids = children(pid)
+    except OSError:
+        kids = []
+    for kid in kids:
+        with suppress(ProcessLookupError):
+            os.kill(kid, signal.SIGKILL)
+    with suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
 
 
 def wait_for(what: str, condition: Callable[[], bool], timeout: float) -> None:

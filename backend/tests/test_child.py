@@ -1,10 +1,11 @@
+import multiprocessing
 import os
 import time
 from pathlib import Path
 
 import pytest
 
-from umseitig.storage.child import run_in_child
+from umseitig.storage.child import _child, run_in_child
 
 
 def sleep_forever(pid_file: str) -> None:
@@ -20,3 +21,10 @@ def test_child_that_takes_too_long_is_killed(tmp_path: Path) -> None:
     assert time.monotonic() - started < 30
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
+
+
+def test_child_whose_parent_is_gone_ends_quietly() -> None:
+    receiver, sender = multiprocessing.Pipe(duplex=False)
+    receiver.close()
+    _child(sender, str, 1)
+    assert sender.closed

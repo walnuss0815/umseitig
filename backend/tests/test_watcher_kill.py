@@ -1,7 +1,5 @@
 import multiprocessing
-import os
 import shutil
-import signal
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tests import jobhelpers
-from tests.test_worker_kill import wait_for
+from tests.test_worker_kill import kill_worker, wait_for
 from umseitig.config import Settings
 from umseitig.models import SourceFile, User
 
@@ -49,7 +47,7 @@ def test_killing_the_worker_never_loses_or_repeats_a_file(
 
     def kill(worker: multiprocessing.process.BaseProcess) -> None:
         assert worker.pid is not None
-        os.kill(worker.pid, signal.SIGKILL)
+        kill_worker(worker.pid)
         worker.join(10)
 
     def count(*states: str) -> int:
@@ -79,9 +77,9 @@ def test_killing_the_worker_never_loses_or_repeats_a_file(
         wait_for("every file to be imported", all_done, 90)
     finally:
         for worker in started:
-            if worker.is_alive():
-                worker.kill()
             if worker.pid is not None:
+                if worker.is_alive():
+                    kill_worker(worker.pid)
                 worker.join(10)
 
     db.expire_all()

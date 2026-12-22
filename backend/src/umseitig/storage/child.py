@@ -20,6 +20,8 @@ def _child(conn: Connection, func: Callable[..., Any], *args: Any) -> None:
             conn.send(("ok", func(*args)))
         except Exception as error:
             conn.send(("error", type(error).__name__, str(error)))
+    except BrokenPipeError, ConnectionResetError:
+        pass  # the parent is gone, nobody wants the result
     finally:
         conn.close()
 

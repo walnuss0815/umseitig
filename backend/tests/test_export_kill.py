@@ -1,7 +1,5 @@
 import hashlib
 import multiprocessing
-import os
-import signal
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from tests import jobhelpers
 from tests.exporthelpers import make_image, seed_photo
-from tests.test_worker_kill import wait_for
+from tests.test_worker_kill import kill_worker, wait_for
 from umseitig.config import Settings
 from umseitig.export.runs import create_run
 from umseitig.models import ExportItem, ExportRun, ExportTarget, User
@@ -61,7 +59,7 @@ def test_killing_the_worker_mid_export_never_overwrites_or_doubles(
 
     def kill(worker: multiprocessing.process.BaseProcess) -> None:
         assert worker.pid is not None
-        os.kill(worker.pid, signal.SIGKILL)
+        kill_worker(worker.pid)
         worker.join(10)
 
     try:
@@ -81,9 +79,9 @@ def test_killing_the_worker_mid_export_never_overwrites_or_doubles(
         wait_for("the export to finish", finished, 120)
     finally:
         for worker in started:
-            if worker.is_alive():
-                worker.kill()
             if worker.pid is not None:
+                if worker.is_alive():
+                    kill_worker(worker.pid)
                 worker.join(10)
 
     db.expire_all()
