@@ -350,7 +350,10 @@ def _poll(engine: Engine, settings: Settings, stop: threading.Event, name: str) 
 
 def _watch_events(engine: Engine, settings: Settings, stop: threading.Event, name: str) -> None:
     settings.import_dir.mkdir(parents=True, exist_ok=True)
-    pending, last_full = _scan(engine, settings, name), time.monotonic()
+    _scan(engine, settings, name)
+    # pending at first: a file that came after the scan but before the watch was set up has no
+    # event, and the first timeout finds it
+    pending, last_full = True, time.monotonic()
     for changes in watch(
         settings.import_dir,
         stop_event=stop,
@@ -366,6 +369,11 @@ def _watch_events(engine: Engine, settings: Settings, stop: threading.Event, nam
             pending = _scan(engine, settings, name)
             if full:
                 last_full = time.monotonic()
+        else:  # idle: the lock only lives for a few seconds
+            try:
+                acquire_lock(engine, WATCHER_LOCK, name, LOCK_TTL, datetime.now(UTC))
+            except Exception:
+                log.exception("could not renew the folder watcher lock")
 
 
 def run_watcher(settings: Settings, stop: threading.Event, name: str) -> None:

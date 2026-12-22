@@ -20,11 +20,13 @@ from umseitig.imports.folders import FOLDER_ERRORS_KEY
 from umseitig.imports.importer import run_import_job
 from umseitig.imports.watcher import (
     NEVER_READY,
+    WATCHER_LOCK,
     _first_sighting,
     _follow,
     run_watcher,
     scan_once,
 )
+from umseitig.jobs.locks import acquire_lock
 from umseitig.models import AppSetting, ImportSession, Job, SourceFile, User
 from umseitig.storage.originals import sha256_file
 
@@ -808,7 +810,7 @@ def test_a_folder_made_after_the_start_is_watched_too(
 def test_scans_follow_events_pending_files_and_the_full_scan(
     engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stop, calls, pending = threading.Event(), [], [False, True, False, False]
+    stop, calls, pending = threading.Event(), [], [False, False, True, False]
 
     def fake_scan(*a: Any) -> bool:
         calls.append(1)
@@ -822,14 +824,48 @@ def test_scans_follow_events_pending_files_and_the_full_scan(
 
     monkeypatch.setattr(watcher, "watch", fake_watch)
     run_watcher(settings, stop, "w")
-    # the start, the event, the timeout right after a pending pass; the idle timeouts scan nothing
-    assert len(calls) == 3
+    # the start; the first timeout, as a file may have come while the watch was set up; the event;
+    # the timeout right after a pending pass. The other idle timeouts scan nothing.
+    assert len(calls) == 4
     monkeypatch.setattr(watcher, "FULL_SCAN", timedelta(0))
     stop.clear()
     calls.clear()
     pending[:] = [False] * 5
     run_watcher(settings, stop, "w")
     assert len(calls) == 5  # with the full scan due, every timeout scans
+
+
+def test_the_first_timeout_scans_for_files_that_came_during_the_setup(
+    engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop, calls = threading.Event(), []
+
+    def fake_scan(*a: Any) -> bool:
+        calls.append(1)
+        return False  # the start found nothing
+
+    def fake_watch(*a: Any, **k: Any) -> Iterator[set[tuple[int, str]]]:
+        yield set()
+        stop.set()
+
+    monkeypatch.setattr(watcher, "scan_once", fake_scan)
+    monkeypatch.setattr(watcher, "watch", fake_watch)
+    run_watcher(settings, stop, "w")
+    assert len(calls) == 2
+
+
+def test_the_holder_keeps_the_lock_while_idle(
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    running: list[tuple[threading.Event, threading.Thread]],
+) -> None:
+    settings.poll_seconds = 1
+    monkeypatch.setattr(watcher, "LOCK_TTL", timedelta(seconds=2.5))
+    running.append(start_watcher(settings))
+    time.sleep(4)  # longer than the lock lives: only renewing it keeps it
+    taken = acquire_lock(engine, WATCHER_LOCK, "other", timedelta(seconds=30), datetime.now(UTC))
+    assert taken is False
 
 
 def test_polling_setting_never_starts_the_watch(
