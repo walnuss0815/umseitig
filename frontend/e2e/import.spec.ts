@@ -353,8 +353,8 @@ test('the import pages are tabs, Check shows how many to review', async () => {
 		'aria-selected',
 		'true'
 	);
-	// a navigation moves the focus to the page, so the next tab is reached from its tab again
-	await tabs.getByRole('tab', { name: m.import_tab_upload }).focus();
+	// the focus stays on the tabs after a navigation made from them
+	await expect(tabs.getByRole('tab', { name: m.import_tab_upload })).toBeFocused();
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(/\/import\/check$/);

@@ -9,11 +9,25 @@
 </script>
 
 <script lang="ts">
+	import { afterNavigate } from '$app/navigation';
+	import { tick } from 'svelte';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 
 	let { label, items }: { label: string; items: NavTab[] } = $props();
 
 	const value = $derived(items.find((item) => item.active)?.href ?? '');
+
+	// A navigation moves the focus to the page; one made from the tab list keeps it on the tabs, now
+	// on the active one.
+	let list = $state<HTMLElement | null>(null);
+	let fromTabs = false;
+	afterNavigate(() => {
+		if (!fromTabs) return;
+		fromTabs = false;
+		void tick().then(() =>
+			list?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus()
+		);
+	});
 
 	// The tabs are links: Enter and Space follow the link instead of only selecting the tab.
 	function follow(event: KeyboardEvent) {
@@ -25,6 +39,11 @@
 	<Tabs.List
 		variant="line"
 		aria-label={label}
+		bind:ref={list}
+		onclickcapture={() => (fromTabs = true)}
+		onkeydowncapture={(event: KeyboardEvent) => {
+			if (event.key === 'Enter' || event.key === ' ') fromTabs = true;
+		}}
 		class="h-auto w-full max-w-full justify-start overflow-x-auto border-b p-0"
 	>
 		{#each items as item (item.href)}
