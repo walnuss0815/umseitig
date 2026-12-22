@@ -1,4 +1,5 @@
-# shortcut: per-process counter, move to the database when app instances are scaled out in M7
+# shortcut: per-process counter, so attempts multiply by the number of server replicas and a block
+# on one replica does not hold on another; count failures in the database if that ever matters
 import math
 import threading
 import time
