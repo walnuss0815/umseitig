@@ -498,24 +498,47 @@ test('previous and next keep their places', async () => {
 	}
 	await page.keyboard.press('j'); // the neighbours are not known yet
 	await expect(page).toHaveURL(new RegExp(`/photos/${nav[1]}`));
-	const middle = (await page.getByTestId('next').boundingBox())!;
+	const place = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+	const waiting = { previous: await place('previous'), next: await place('next') };
 	release();
 	await page.unroute(/\/api\/v1\/photos\?/);
 	await expect(page.getByTestId('next')).toHaveAttribute(
 		'href',
 		`/photos/${nav[2]}?album_id=${navAlbumId}`
 	);
-	await page.getByTestId('next').click();
-	const next = page.getByTestId('next');
-	await expect(next).toHaveAttribute('aria-disabled', 'true');
-	await expect(next).not.toHaveAttribute('href');
-	await expect(next).toHaveText(m.photopage_next);
-	expect((await next.boundingBox())!.x).toBeCloseTo(middle.x, 0);
+	await expect(page.getByTestId('previous')).toHaveAttribute('href', /\/photos\//);
+	// known and enabled: the same place as while waiting
+	for (const id of ['previous', 'next'] as const) {
+		const known = await place(id);
+		for (const axis of ['x', 'y', 'width', 'height'] as const)
+			expect(known[axis], `${id} ${axis}`).toBeCloseTo(waiting[id][axis], 0);
+	}
+	// the first photo: no previous, but the button is where it was in the middle
+	const middle = { previous: await place('previous'), next: await place('next') };
+	await page.getByTestId('previous').click();
+	await expect(page).toHaveURL(new RegExp(`/photos/${nav[0]}`));
+	const first = page.getByTestId('previous');
+	await expect(page.getByTestId('next')).toHaveAttribute('href', /\/photos\//);
+	await expect(first).toHaveAttribute('aria-disabled', 'true');
+	await expect(first).not.toHaveAttribute('href');
+	await expect(first).toHaveText(m.photopage_previous);
+	expect((await place('previous')).x).toBeCloseTo(middle.previous.x, 0);
+	await page.keyboard.press('k'); // nothing before the first photo
+	await expect(page).toHaveURL(new RegExp(`/photos/${nav[0]}`));
+	// the last photo: no next, but the button is where it was in the middle
+	await open(page, nav[2], `?album_id=${navAlbumId}`);
+	const last = page.getByTestId('next');
+	await expect(page.getByTestId('previous')).toHaveAttribute('href', /\/photos\//);
+	await expect(last).toHaveAttribute('aria-disabled', 'true');
+	await expect(last).not.toHaveAttribute('href');
+	await expect(last).toHaveText(m.photopage_next);
+	expect((await place('next')).x).toBeCloseTo(middle.next.x, 0);
 	await page.keyboard.press('j'); // nothing beyond the last photo
 	await expect(page).toHaveURL(new RegExp(`/photos/${nav[2]}`));
 });
 
 test('a turn shows at once and quick turns are saved together', async () => {
+	await page.setViewportSize({ width: 1280, height: 800 });
 	await open(page, withBack);
 	const card = page.getByTestId('front-card');
 	const image = page.getByTestId('front-preview');
@@ -536,8 +559,20 @@ test('a turn shows at once and quick turns are saved together', async () => {
 	const right = card.getByRole('button', { name: m.photopage_rotate_right });
 	await right.click();
 	await expect(image).toHaveAttribute('style', /rotate\(90deg\)/, { timeout: 1000 });
+	// the turned picture keeps a size while the save waits (the frame must not shrink it)
+	const steady = async () => {
+		const first = (await image.boundingBox())!;
+		await page.waitForTimeout(500);
+		const later = (await image.boundingBox())!;
+		expect(first.height).toBeGreaterThan(100);
+		expect(first.width).toBeGreaterThan(100);
+		expect(later.height).toBeCloseTo(first.height, 0);
+		expect(later.width).toBeCloseTo(first.width, 0);
+	};
+	await steady();
 	await right.click();
 	await right.click();
+	await steady();
 	await expect(card.getByTestId('front-state')).toHaveText(
 		m.photopage_rotation.replace('{degrees}', String((start + 270) % 360))
 	);

@@ -532,6 +532,7 @@
 					photoVersion={photo.version}
 					{canEdit}
 					bind:cropping={sides.front}
+					fit={!cropping}
 					active={photo.back !== null && active === 'front'}
 					onedited={(out: SideEditOut) => sideEdited('front', out)}
 					onreload={reload}
@@ -550,6 +551,7 @@
 					photoVersion={photo.version}
 					{canEdit}
 					bind:cropping={sides.back}
+					fit={!cropping}
 					active={active === 'back'}
 					onedited={(out: SideEditOut) => sideEdited('back', out)}
 					onreload={reload}

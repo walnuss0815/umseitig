@@ -65,11 +65,14 @@
 	let image = $state({ width: 0, height: 0 });
 	// the same query as the desk variant of layout.css
 	const desk = new MediaQuery('(min-width: 1024px) and (min-height: 720px)');
-	const frameMax = $derived(fill && desk.current ? rootHeight : innerHeight * 0.75);
+	const fixed = $derived(fill && desk.current);
+	const frameMax = $derived(fixed ? rootHeight : innerHeight * 0.75);
 	const turn = $derived(current ? normalize(rotation - current.rotation) : 0);
 	const scale = $derived(fitScale(image.width, image.height, frameWidth, frameMax, turn));
 	const sideways = $derived(turn % 180 !== 0);
-	const frameHeight = $derived(sideways ? image.width * scale : undefined);
+	// A fixed frame keeps its height: the picture inside is as high as the frame, so a height taken
+	// from the picture would shrink it again and again.
+	const frameHeight = $derived(sideways && !fixed ? image.width * scale : undefined);
 	const transform = $derived(
 		turn
 			? `translateY(${((frameHeight ?? image.height) - image.height) / 2}px) rotate(${turn}deg) scale(${scale})`

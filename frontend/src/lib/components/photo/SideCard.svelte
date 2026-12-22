@@ -26,6 +26,7 @@
 		canEdit,
 		cropping = $bindable(false),
 		active = false,
+		fit = true,
 		onedited,
 		onreload,
 		onstale,
@@ -39,6 +40,8 @@
 		cropping?: boolean;
 		// the side the keys act on, marked when both sides are shown
 		active?: boolean;
+		// whether, on a desk screen, the card shares the height of the page with the other side
+		fit?: boolean;
 		onedited: (out: SideEditOut) => void;
 		// reads the photo again, with its new version
 		onreload: () => Promise<void>;
@@ -172,9 +175,9 @@
 <section
 	bind:this={root}
 	tabindex="-1"
-	class="grid gap-2 rounded-lg outline-none {cropping
-		? ''
-		: 'desk:h-full desk:min-h-0 desk:grid-rows-[auto_minmax(0,1fr)_auto]'} {active
+	class="grid gap-2 rounded-lg outline-none {fit
+		? 'desk:h-full desk:min-h-0 desk:grid-rows-[auto_minmax(0,1fr)_auto]'
+		: ''} {active
 		? 'ring-2 ring-ring ring-offset-4 ring-offset-background'
 		: 'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background'}"
 	aria-label={label}
@@ -217,7 +220,7 @@
 			savedRotation={side.rotation}
 			alt={m.photopage_image({ side: label })}
 			testid="{kind}-preview"
-			fill
+			fill={fit}
 		/>
 		{#if canEdit}
 			<div class="flex flex-wrap gap-2">
