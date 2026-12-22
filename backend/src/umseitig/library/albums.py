@@ -249,11 +249,6 @@ def _apply(album: Album, body: AlbumFields) -> None:
         raise HTTPException(status_code=422, detail="invalid_place")
 
 
-def _complete(db: Session, album: Album) -> None:
-    if album.place_name and album.latitude is None:
-        queue_completion(db, album)
-
-
 def set_period(album: Album, text: str | None) -> None:
     text = (text or "").strip()
     if not text:
@@ -283,7 +278,7 @@ def create_album(body: AlbumIn, _: Editor, db: DbSession) -> AlbumDetail:
     _apply(album, body)
     db.add(album)
     db.flush()
-    _complete(db, album)
+    queue_completion(db, album)
     return album_detail(db, album)
 
 
@@ -321,7 +316,7 @@ def patch_album(
     album.version += 1
     db.flush()
     if changed:
-        _complete(db, album)
+        queue_completion(db, album)
     if album.period_text != period:
         queue_period(db, album)  # its photos may be dated by the new period
     return album_detail(db, album)

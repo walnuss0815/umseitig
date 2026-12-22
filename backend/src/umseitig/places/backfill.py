@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from umseitig.config import get_settings
@@ -12,32 +13,42 @@ from umseitig.models import AiReader, Album, CustomPlace, Photo
 from umseitig.settings_store import get_setting, set_setting
 
 MARKER = "places.backfill_done"
+CHUNK = 500
 
 
-def queue_completion(db: Session, target: Photo | Album) -> None:
-    """Queues the exact lookup of a saved name that has no coordinates, and with a reader and at
-    least one custom place the question which of them the name means."""
-    photo = isinstance(target, Photo)
+def _reader(db: Session) -> str | None:
+    """The reader that would ask which custom place a name means: none without a custom place."""
+    if db.scalar(select(CustomPlace.id).limit(1)) is None:
+        return None
+    return db.scalar(
+        select(AiReader.slot).where(AiReader.enabled.is_(True)).order_by(AiReader.slot).limit(1)
+    )
+
+
+def _queue(db: Session, photo: bool, target_id: UUID, version: int, reader: str | None) -> None:
+    key = "photo_id" if photo else "album_id"
     enqueue(
         db,
         "suggest.photo" if photo else "suggest.album",
-        {"photo_id" if photo else "album_id": str(target.id)},
+        {key: str(target_id)},
         priority=Priority.AI,
-        dedupe_key=f"suggest:place:{target.id}:{target.version}",
-    )
-    if db.scalar(select(CustomPlace.id).limit(1)) is None:
-        return
-    reader = db.scalar(
-        select(AiReader.slot).where(AiReader.enabled.is_(True)).order_by(AiReader.slot).limit(1)
+        dedupe_key=f"suggest:place:{target_id}:{version}",
     )
     if reader is not None:
         enqueue(
             db,
             "ai.place_synonyms",
-            {"photo_id" if photo else "album_id": str(target.id), "reader": reader},
+            {key: str(target_id), "reader": reader},
             priority=Priority.AI,
-            dedupe_key=f"synonym:{target.id}:{target.version}",
+            dedupe_key=f"synonym:{target_id}:{version}",
         )
+
+
+def queue_completion(db: Session, target: Photo | Album) -> None:
+    """Queues the exact lookup of a saved name that has no coordinates, and with a reader and at
+    least one custom place the question which of them the name means."""
+    if target.place_name and target.latitude is None:
+        _queue(db, isinstance(target, Photo), target.id, target.version, _reader(db))
 
 
 def schedule_places_backfill(db: Session) -> None:
@@ -58,25 +69,37 @@ def _newest(db: Session) -> datetime | None:
 @register("places.backfill")
 def backfill_job(_: dict[str, Any]) -> None:
     """Queues the completion of every saved place name that has no coordinates. It only queues
-    jobs: a person accepts what they find."""
+    jobs: a person accepts what they find. Chunks of their own, so that a library with many names
+    never holds the write lock of SQLite for long."""
     engine = make_engine(get_settings().database_url)
     try:
         with Session(engine) as db, db.begin():
             started = _newest(db)
+            reader = _reader(db)
+        for model in (Photo, Album):
+            conditions = [
+                model.place_name.is_not(None),
+                model.place_name != "",
+                model.latitude.is_(None),
+            ]
+            if model is Photo:
+                conditions += [Photo.visible.is_(True), Photo.deleted_at.is_(None)]
+            last: UUID | None = None
+            while True:
+                with Session(engine) as db, db.begin():
+                    query = select(model.id, model.version).where(*conditions)
+                    if last is not None:
+                        query = query.where(model.id > last)
+                    chunk = db.execute(query.order_by(model.id).limit(CHUNK)).all()
+                    for target_id, version in chunk:
+                        _queue(db, model is Photo, target_id, version, reader)
+                if len(chunk) < CHUNK:
+                    break
+                last = chunk[-1].id
         with Session(engine) as db, db.begin():
-            photos = select(Photo).where(
-                Photo.visible.is_(True),
-                Photo.deleted_at.is_(None),
-                Photo.place_name.is_not(None),
-                Photo.place_name != "",
-                Photo.latitude.is_(None),
-            )
-            albums = select(Album).where(
-                Album.place_name.is_not(None), Album.place_name != "", Album.latitude.is_(None)
-            )
-            for target in (*db.scalars(photos), *db.scalars(albums)):
-                queue_completion(db, target)
-        with Session(engine) as db, db.begin():
+            if db.get_bind().dialect.name == "postgresql":
+                # waits for a create that is still committing, so that its place is seen below
+                db.execute(text("LOCK TABLE custom_place IN SHARE MODE"))
             newest = _newest(db)
             if newest is None or (started is not None and newest <= started):
                 set_setting(db, MARKER, True, None)

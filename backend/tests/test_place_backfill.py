@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from tests.jobhelpers import queued
@@ -99,16 +99,16 @@ def test_a_place_added_during_the_backfill_is_not_missed(
     db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     photo_with(db, settings, "Breslau")
-    real = backfill.queue_completion
+    real = backfill._queue
     calls: list[Any] = []
 
-    def add_place_first(session: Session, target: Any) -> None:
+    def add_place_first(*args: Any) -> None:
         if not calls:
             add_custom(db, "Oma")
-        calls.append(target)
-        real(session, target)
+        calls.append(args)
+        real(*args)
 
-    monkeypatch.setattr(backfill, "queue_completion", add_place_first)
+    monkeypatch.setattr(backfill, "_queue", add_place_first)
     run_backfill()
     db.expire_all()
     assert db.get(AppSetting, MARKER) is None
@@ -116,6 +116,48 @@ def test_a_place_added_during_the_backfill_is_not_missed(
     run_backfill()
     db.expire_all()
     assert db.get_one(AppSetting, MARKER).value is True
+
+
+def test_a_place_deleted_during_the_backfill_still_ends_it(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    photo_with(db, settings, "Breslau")
+    place = add_custom(db, "Oma")
+    real = backfill._queue
+
+    def delete_place_first(*args: Any) -> None:
+        db.delete(place)
+        db.commit()
+        real(*args)
+
+    monkeypatch.setattr(backfill, "_queue", delete_place_first)
+    run_backfill()
+    db.expire_all()
+    assert db.get_one(AppSetting, MARKER).value is True
+    assert queued(db, "places.backfill") == []
+
+
+def test_a_backfill_commits_in_chunks_and_queues_every_target_once(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = {str(photo_with(db, settings, "Breslau").id) for _ in range(5)}
+    ids.add(str(make_album(db, place_name="Breslau").id))
+    monkeypatch.setattr(backfill, "CHUNK", 2)
+    commits: list[Session] = []
+
+    def count(session: Session) -> None:
+        commits.append(session)
+
+    event.listen(Session, "after_commit", count)
+    try:
+        run_backfill()
+    finally:
+        event.remove(Session, "after_commit", count)
+    found = {p["photo_id"] for p in queued(db, "suggest.photo")}
+    found |= {p["album_id"] for p in queued(db, "suggest.album")}
+    assert found == ids
+    assert len(queued(db, "suggest.photo")) == 5
+    assert len(commits) >= 6  # started, three photo chunks, the album chunk, the end
 
 
 def test_a_second_backfill_makes_no_second_suggestion(
@@ -159,6 +201,15 @@ def test_saving_a_name_without_coordinates_queues_its_completion(
     r = editor.patch(f"/api/v1/albums/{album.id}", json={"version": 1, "place_name": "Breslau"})
     assert r.status_code == 200
     assert queued(db, "suggest.album") == [{"album_id": str(album.id)}]
+    created = editor.post("/api/v1/albums", json={"name": "Trip", "place_name": "Breslau"})
+    assert created.status_code == 201
+    assert {"album_id": created.json()["id"]} in queued(db, "suggest.album")
+    assert len(queued(db, "suggest.album")) == 2
+    editor.post(
+        "/api/v1/albums",
+        json={"name": "Home", "place_name": "Breslau", "latitude": 1.0, "longitude": 2.0},
+    )
+    assert len(queued(db, "suggest.album")) == 2
 
 
 def test_accepting_an_edited_album_place_queues_its_completion(
@@ -177,6 +228,31 @@ def test_accepting_an_edited_album_place_queues_its_completion(
     review.accept(db, make_user("editor"), s.id, album.version, {"name": "Breslau"})
     db.commit()
     assert queued(db, "suggest.album") == [{"album_id": str(album.id)}]
+    db.expire_all()
+    key = f"suggest:place:{album.id}:{album.version}"
+    assert album.version == 2
+    assert db.scalar(select(Job.dedupe_key).where(Job.type == "suggest.album")) == key
+
+
+def test_only_a_changed_name_or_alias_resets_the_backfill(
+    db: Session, login_as: Callable[[str], TestClient]
+) -> None:
+    editor = login_as("editor")
+    place = editor.post("/api/v1/custom-places", json=BODY).json()
+    url = f"/api/v1/custom-places/{place['id']}"
+    run_backfill()
+    db.query(Job).delete()
+    db.commit()
+    r = editor.patch(url, json={"version": 1, "latitude": 51.2, "longitude": 17.1})
+    assert r.status_code == 200
+    db.expire_all()
+    assert db.get(AppSetting, MARKER) is not None
+    assert queued(db, "places.backfill") == []
+    r = editor.patch(url, json={"version": 2, "name": "Oma", "aliases": []})
+    assert r.status_code == 200
+    db.expire_all()
+    assert db.get(AppSetting, MARKER) is None
+    assert queued(db, "places.backfill") == [{}]
 
 
 def test_export_settings_still_read_and_write(db: Session) -> None:

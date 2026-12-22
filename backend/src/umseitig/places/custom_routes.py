@@ -197,6 +197,7 @@ def patch_custom_place(
         current = CustomPlaceOut.model_validate(place).model_dump(mode="json")
         raise refuse(409, "version_conflict", current=current)
     old = _spot(place)
+    names = (place.name, list(place.aliases))
     name = body.name or place.name
     aliases = _aliases(name, place.aliases if body.aliases is None else body.aliases)
     _check(db, [name, *aliases], place)
@@ -205,7 +206,8 @@ def patch_custom_place(
         place.latitude, place.longitude = body.latitude, body.longitude
     place.version += 1
     db.flush()
-    reset_backfill(db)
+    if names != (place.name, place.aliases):
+        reset_backfill(db)
     new = _spot(place)
     changed = old != new
     return CustomPlaceSaved(

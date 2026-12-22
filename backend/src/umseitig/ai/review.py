@@ -337,14 +337,14 @@ def _album_place(db: Session, album: Album, s: Suggestion, value: Any) -> bool:
         new["longitude"],
     )
     album.place_id = place_id
-    if new["name"] and new["latitude"] is None:
-        queue_completion(db, album)
+    queue_completion(db, album)
     return edited
 
 
 def apply_to_album(db: Session, album: Album, s: Suggestion, value: Any) -> bool:
     """Writes the suggestion into the locked album. Returns whether a person edited the value."""
     edited: bool
+    album.version += 1  # first: the completion of a place is keyed by the new version
     match s.field:
         case "period":
             text = s.value["text"] if value is None else _text(value)
@@ -356,7 +356,6 @@ def apply_to_album(db: Session, album: Album, s: Suggestion, value: Any) -> bool
             text = s.value if value is None else _text(value)
             album.notes = text
             edited = text != s.value
-    album.version += 1
     return edited
 
 

@@ -352,7 +352,7 @@ def write_field(
     log_change(db, photo.id, field, old, new, user_id, batch)
     if old == new:
         return False
-    if field == "place" and new["name"] and new["latitude"] is None:
+    if field == "place":
         queue_completion(db, photo)
     # an undo lands here too: the restored value has no known origin, so it counts as typed
     record_person_write(db, photo.id, field, new, user_id, origin)
