@@ -2,8 +2,6 @@
 
 Umseitig is a self-hosted web app that imports scanned paper photos together with their backs, reads what is written on them with local AI, lets people review the result, and exports the photos to Immich or to disk.
 
-Status: under development. Releases: not yet; `edge` images are built from main.
-
 License: Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Place names come from [GeoNames](https://www.geonames.org/) (CC BY 4.0, changed: filtered and converted to SQLite, see NOTICE).
 
 Support: Umseitig is maintained by one person in spare time. Issues are read, but answers can take a while.
