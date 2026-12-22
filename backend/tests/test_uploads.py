@@ -1,7 +1,10 @@
 import asyncio
 import errno
 import json
+import threading
+import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -13,8 +16,10 @@ from sqlalchemy.orm import Session
 
 from tests.photos.generate import generate_files
 from umseitig.config import Settings
-from umseitig.imports import importer, upload_routes
-from umseitig.models import Album, ImportLoad, ImportSession, Photo, PhotoSide, SourceFile
+from umseitig.imports import importer, sessions, upload_routes
+from umseitig.imports.sessions import fail_abandoned_uploads
+from umseitig.jobs.worker import run_worker
+from umseitig.models import Album, ImportLoad, ImportSession, Photo, PhotoSide, SourceFile, User
 from umseitig.storage import originals
 from umseitig.storage.previews import preview_relpaths, render_previews
 
@@ -121,6 +126,77 @@ def test_upload_writes_nothing_while_it_streams_the_files(
     assert response.status_code == 201
     assert steps.count("stream") == 2
     assert steps.index("insert") > max(i for i, step in enumerate(steps) if step == "stream")
+
+
+def test_worker_start_settles_an_upload_cut_off_by_a_restart(
+    editor_client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    test_photos: dict[str, list[Path]],
+) -> None:
+    class Killed(Exception):  # stands in for the process dying inside the import loop
+        pass
+
+    real_import = upload_routes._import
+    calls: list[UUID] = []
+
+    def import_then_die(request: Any, row_id: UUID, path: Path) -> None:
+        calls.append(row_id)
+        if len(calls) == 2:
+            raise Killed
+        real_import(request, row_id, path)
+
+    monkeypatch.setattr(upload_routes, "_import", import_then_die)
+    items = [(f"s{n}.jpg", test_photos["front"][n].read_bytes()) for n in range(2)]
+    with pytest.raises(Killed):
+        upload(editor_client, items, pairing_mode="fronts_only")
+    monkeypatch.undo()
+    session = db.scalars(select(ImportSession)).one()
+    assert session.state == "stopping"
+    cut_off = db.get_one(SourceFile, calls[1])
+    assert cut_off.state == "ready"
+    cut_off.last_change_at -= timedelta(hours=2)
+    db.commit()
+
+    monkeypatch.setattr(sessions, "get_settings", lambda: settings)  # the pairing job reads it
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=run_worker, args=(settings,), kwargs={"stop": stop, "idle_sleep": 0.05}
+    )
+    thread.start()
+    try:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            db.expire_all()
+            if db.get_one(ImportSession, session.id).state != "stopping":
+                break
+            time.sleep(0.05)
+    finally:
+        stop.set()
+        thread.join(10)
+    db.expire_all()
+    # like any failed file, it sends the session to the check, where a person can finish it
+    assert db.get_one(ImportSession, session.id).state == "checking"
+    assert (cut_off.state, cut_off.error_code) == ("failed", "internal_error")
+
+
+def test_a_recent_unfinished_upload_is_left_alone(editor_client: TestClient, db: Session) -> None:
+    now = datetime.now(UTC)
+    user = db.scalars(select(User)).first()
+    assert user is not None
+    row = SourceFile(
+        channel="upload",
+        original_name="x.jpg",
+        state="ready",
+        imported_by=user.id,
+        last_change_at=now - timedelta(minutes=5),
+    )
+    db.add(row)
+    db.commit()
+    fail_abandoned_uploads(db, now)
+    db.commit()
+    assert row.state == "ready"
 
 
 def test_upload_three_images_needs_checking(

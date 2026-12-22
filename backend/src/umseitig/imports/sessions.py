@@ -21,6 +21,8 @@ from umseitig.imports.folders import (
     FOLDER_ERRORS_KEY,
     GONE,
     GONE_BEFORE_IMPORT,
+    INTERNAL,
+    error_code,
     folder_error_code,
     user_label,
 )
@@ -58,6 +60,7 @@ from umseitig.storage.previews import preview_relpaths
 
 PENDING = ("seen", "ready")
 RECHECK = timedelta(seconds=5)
+ABANDONED_UPLOAD = timedelta(hours=1)
 
 
 class Rows(NamedTuple):
@@ -473,6 +476,20 @@ def enqueue_session_pairing(db: Session, session_id: UUID) -> None:
         .where(Job.id == job_id, Job.state == "queued", Job.run_after > now)
         .values(run_after=now)
     )
+
+
+def fail_abandoned_uploads(db: Session, now: datetime) -> None:
+    """Fails upload rows a restart cut off: nothing else reads them, the session would hang."""
+    stale = (SourceFile.channel == "upload") & (SourceFile.state == "ready")
+    stale &= SourceFile.last_change_at < now - ABANDONED_UPLOAD
+    sessions = db.scalars(
+        update(SourceFile)
+        .where(stale)
+        .values(state="failed", error=INTERNAL, error_code=error_code(INTERNAL))
+        .returning(SourceFile.session_id)
+    ).all()
+    for session_id in {s for s in sessions if s is not None}:
+        enqueue_session_pairing(db, session_id)
 
 
 def _fingerprint(db: Session, session_id: UUID) -> tuple[str, frozenset[tuple[UUID, str]]]:

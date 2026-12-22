@@ -23,6 +23,7 @@ from umseitig.config import Settings
 from umseitig.db import make_engine
 from umseitig.export import job as _export_job  # noqa: F401  (registers export.run)
 from umseitig.imports import importer as _importer  # noqa: F401  (registers import.file)
+from umseitig.imports.sessions import fail_abandoned_uploads
 from umseitig.imports.watcher import run_watcher
 from umseitig.jobs import heartbeat, queue, registry
 from umseitig.library import trash
@@ -150,6 +151,11 @@ def run_worker(
                 trash.schedule(db, _now())
         except Exception:
             log.exception("could not schedule the trash purge")
+        try:
+            with Session(engine) as db, db.begin():
+                fail_abandoned_uploads(db, _now())
+        except Exception:
+            log.exception("could not fail the abandoned uploads")
         try:
             with Session(engine) as db, db.begin():
                 schedule_backfill(db)
