@@ -152,7 +152,10 @@ test('fixed numbers: place is 3 on two photos and in both screens', async () => 
 	// grid order: seeded photo 7 (dated 1950) first, then 0, 1, … by scan time
 	await page.keyboard.press('j'); // photo 7: date and back text only
 	await expect(page.getByTestId('suggestion').locator('kbd')).toHaveText(['2', '4']);
-	await page.keyboard.press('3'); // no place here: nothing happens
+	// 1 (period) and 3 (place) are not here: nothing happens, in particular 1 does not take the
+	// first row (the date) as it did when the rows were numbered by position
+	await page.keyboard.press('1');
+	await page.keyboard.press('3');
 	await idle(page);
 	await expect(page.getByTestId('suggestion')).toHaveCount(2);
 	await page.keyboard.press('j'); // photo 0: date, back text, names, place, caption, front rotation
@@ -169,9 +172,11 @@ test('fixed numbers: place is 3 on two photos and in both screens', async () => 
 	]);
 	await page.keyboard.press('j'); // photo 1: date, back text, place; no names
 	await expect(page.getByTestId('suggestion').locator('kbd')).toHaveText(['2', '3', '4']);
+	await page.keyboard.press('1'); // no period: the date in the first row stays
 	await page.keyboard.press('5');
 	await idle(page);
 	await expect(page.getByTestId('suggestion')).toHaveCount(3);
+	await expect(page.getByTestId('suggestion').locator('kbd')).toHaveText(['2', '3', '4']);
 	await progress(page, 0, COUNT + 1);
 	// the same photo in the editor
 	const listed = (await (

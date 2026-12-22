@@ -23,7 +23,7 @@ export const sidesOf = (photo: Pick<PhotoOut, 'front' | 'back'> | null): Sides =
 
 // null: a field without a number, or a rotation of a side the photo does not have
 export function numberOf(s: Pick<SuggestionOut, 'field' | 'side_id'>, sides: Sides): number | null {
-	if (s.field !== 'rotation') return NUMBERS[s.field] ?? null;
+	if (s.field !== 'rotation') return Object.hasOwn(NUMBERS, s.field) ? NUMBERS[s.field] : null;
 	if (s.side_id === null) return null;
 	if (s.side_id === sides.front) return FRONT_ROTATION;
 	return s.side_id === sides.back ? BACK_ROTATION : null;

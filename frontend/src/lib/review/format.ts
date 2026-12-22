@@ -30,7 +30,7 @@ export const fieldLabel = (field: string) => (LABELS[field] ?? (() => field))();
 // The order a suggestion list is shown in: by the fixed number of the type (the keys 1–9), those
 // without a number last.
 export function sortSuggestions(list: SuggestionOut[], sides: Sides): SuggestionOut[] {
-	const rank = (s: SuggestionOut) => numberOf(s, sides) ?? Infinity;
+	const rank = (s: SuggestionOut) => numberOf(s, sides) ?? 99;
 	return [...list].sort(
 		(a, b) =>
 			rank(a) - rank(b) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
