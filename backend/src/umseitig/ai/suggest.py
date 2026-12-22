@@ -331,14 +331,18 @@ def synonym_wish(db: Session, target: Photo | Album) -> Wanted | None:
     )
     if reading is None or not isinstance(reading.result, dict) or not target.place_name:
         return None
-    try:
+    try:  # any existing custom place is accepted, not only the ones sent; a person still accepts it
         place = db.get(CustomPlace, UUID(str(reading.result.get("place_id"))))
     except ValueError:
         return None
     if place is None:
         return None
-    value, key = place_value(target.place_name, rank_custom(place.name, [place], exact_only=True))
-    return Wanted(value, key, [reading], None, "model")
+    # the candidate is built from the place itself: its own name matches exactly
+    found = rank_custom(place.name, [place], exact_only=True)
+    value, key = place_value(target.place_name, found)
+    # own key space with the name: a decision on a reader's suggestion of this place or on
+    # another name of the same place must not block it
+    return Wanted(value, f"synonym:{place_key(target.place_name)}:{key}", [reading], None, "model")
 
 
 def place_wishes(

@@ -70,6 +70,8 @@ def _plan(db: Session, payload: dict[str, Any]) -> Question | None:
     if not places:
         return None
     name = place_key(target.place_name)
+    # shortcut: deleting a matched place does not re-ask (the stale answer is ignored); a name is
+    # asked again only when another place changes, add a trigger on delete if that is missed
     if db.scalar(
         select(Reading.id)
         .where(
