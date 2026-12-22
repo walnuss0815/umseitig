@@ -1,9 +1,10 @@
 import io
-from collections.abc import Callable
+import random
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -771,9 +772,9 @@ def test_the_comparison_runs_with_no_transaction_open(
     seen: list[bool] = []
     real = pairs.compare
 
-    def watch(found: list[Candidate]) -> object:
+    def watch(found: list[Candidate], fresh: Collection[UUID] | None = None) -> object:
         seen.append(db.in_transaction())
-        return real(found)
+        return real(found, fresh)
 
     monkeypatch.setattr(pairs, "compare", watch)
 
@@ -794,11 +795,11 @@ def test_a_pair_that_appears_during_the_comparison_is_kept_as_it_is(
     low, high = sorted((one.id, two.id))
     real = pairs.compare
 
-    def meanwhile(found: list[Candidate]) -> object:
+    def meanwhile(found: list[Candidate], fresh: Collection[UUID] | None = None) -> object:
         with Session(db.get_bind()) as other:
             other.add(DuplicatePair(photo_a=low, photo_b=high, kind="similar", distance=7))
             other.commit()
-        return real(found)
+        return real(found, fresh)
 
     monkeypatch.setattr(pairs, "compare", meanwhile)
 
@@ -956,12 +957,12 @@ def test_a_photo_purged_during_the_comparison_gets_no_pair(
     one, two, three = (add_photo(db, settings, path) for _ in range(3))
     real = pairs.compare
 
-    def purge_two(found: list[Candidate]) -> object:
+    def purge_two(found: list[Candidate], fresh: Collection[UUID] | None = None) -> object:
         with Session(db.get_bind()) as other:
             other.execute(delete(PhotoSide).where(PhotoSide.photo_id == two.id))
             delete_photos(other, [two.id])
             other.commit()
-        return real(found)
+        return real(found, fresh)
 
     monkeypatch.setattr(pairs, "compare", purge_two)
 
@@ -1042,3 +1043,127 @@ def test_turning_a_side_through_the_api_keeps_the_analysis_a_crop_does_not(
     assert crop.status_code == 200
     side = front_of(db, photo)
     assert (side.edit_version, side.analysed_version) == (2, 1)
+
+
+# --- the search of the new photos ------------------------------------------------------------
+
+
+def seeded_library(count: int = 80) -> list[Candidate]:
+    """Random photos with close copies and turned copies among them, in id order."""
+    rng = random.Random(7)  # noqa: S311
+
+    def bits() -> str:
+        return "".join(f"{rng.getrandbits(64):016x}" for _ in range(3))
+
+    def flipped(hexes: str) -> str:
+        out = ""
+        for i in range(0, 48, 16):
+            value = int(hexes[i : i + 16], 16)
+            for _ in range(rng.randint(0, 6)):
+                value ^= 1 << rng.randrange(64)
+            out += f"{value:016x}"
+        return out
+
+    sets = [[bits() for _ in range(4)] for _ in range(count * 2 // 3)]
+    for original in list(sets):
+        if rng.random() < 0.5:
+            sets.append([flipped(h) for h in original])
+        elif rng.random() < 0.5:  # the copy lies on its side: its plain hash is the turned one
+            sets.append([flipped(original[(i + 1) % 4]) for i in range(4)])
+    rng.shuffle(sets)
+    ids = sorted(UUID(int=rng.getrandbits(128)) for _ in sets)
+    return [
+        Candidate(i, T0, False, None, None, 0, tuple(hexes), uuid4(), 1, False)
+        for i, hexes in zip(ids, sets, strict=True)
+    ]
+
+
+def test_comparing_only_the_fresh_photos_finds_what_a_full_comparison_finds_for_them() -> None:
+    library = seeded_library()
+    fresh = {c.photo_id for c in random.Random(3).sample(library, 12)}  # noqa: S311
+    full = pairs.compare(library)
+    expected = {key: v for key, v in full.items() if fresh & set(key)}
+
+    assert pairs.compare(library, fresh) == expected
+    assert any(a in fresh for a, _ in expected) and any(b in fresh for _, b in expected)
+    assert len(expected) > 3 and len(expected) < len(full)
+    assert pairs.compare(library, set()) == {}
+
+
+def test_a_search_with_one_new_photo_compares_each_photo_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    library = seeded_library(200)
+    rows: list[int] = []
+    for name in ("distances", "distances_from"):
+        real = getattr(pairs, name)
+
+        def spy(mine: Any, other: Any, real: Any = real) -> object:
+            rows.append(len(other) if other.ndim == 2 else len(mine))
+            return real(mine, other)
+
+        monkeypatch.setattr(pairs, name, spy)
+
+    pairs.compare(library, {library[len(library) // 2].photo_id})
+
+    assert sum(rows) == len(library) - 1  # a full comparison makes n * (n - 1) / 2
+    rows.clear()
+    pairs.compare(library)
+    assert sum(rows) == len(library) * (len(library) - 1) // 2
+
+
+def test_the_search_holds_only_new_photos_against_the_library_and_keeps_known_pairs(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    two = add_photo(db, settings, save(crop_copy(fronts[1]), tmp_path, "b.png"))
+    add_photo(db, settings, save(fronts[2], tmp_path, "c.png"))
+    analyse(db, *db.scalars(select(Photo)).all())
+    assert find_pairs(db) == 1
+    (pair,) = all_pairs(db)
+    pair.state = "not_duplicate"
+    db.commit()
+    seen: list[set[UUID]] = []
+    real = pairs.compare
+
+    def watch(found: list[Candidate], fresh: set[UUID] | None = None) -> object:
+        if fresh is not None:
+            seen.append(set(fresh))
+        return real(found, fresh)
+
+    monkeypatch.setattr(pairs, "compare", watch)
+
+    assert find_pairs(db) == 0
+    assert seen == [set()]
+
+    new = add_photo(db, settings, save(turned(90)(fronts[1]), tmp_path, "d.png"))
+    analyse(db, new)
+    assert find_pairs(db) == 2
+    assert seen[-1] == {new.id}
+    assert pair_of(db, one, two) is not None and pair_of(db, one, two).state == "not_duplicate"  # type: ignore[union-attr]
+    assert pair_of(db, one, new) is not None and pair_of(db, two, new) is not None
+
+
+def test_a_photo_that_was_trashed_is_held_against_the_library_again_when_it_returns(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    away = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    add_photo(db, settings, save(fronts[2], tmp_path, "b.png"))
+    analyse(db, *db.scalars(select(Photo)).all())
+    assert find_pairs(db) == 0
+    db.execute(update(Photo).where(Photo.id == away.id).values(deleted_at=T0))
+    db.commit()
+    assert find_pairs(db) == 0
+
+    new = add_photo(db, settings, save(turned(180)(fronts[1]), tmp_path, "c.png"))
+    analyse(db, new)
+    assert find_pairs(db) == 0
+    db.execute(update(Photo).where(Photo.id == away.id).values(deleted_at=None))
+    db.commit()
+
+    assert find_pairs(db) == 1
+    assert pair_of(db, away, new) is not None

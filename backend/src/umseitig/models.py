@@ -384,6 +384,8 @@ class PhotoSide(Base):
     quality_total: Mapped[float | None] = mapped_column(Float)
     # the edit_version the hashes and quality values were computed for
     analysed_version: Mapped[int | None] = mapped_column(Integer)
+    # the analysed_version the duplicate search compared this side at; none when not searched yet
+    searched_version: Mapped[int | None] = mapped_column(Integer)
     position: Mapped[int | None] = mapped_column(Integer)
     discarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     discarded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))

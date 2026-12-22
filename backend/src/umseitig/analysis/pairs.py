@@ -13,7 +13,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, aliased
 
 from umseitig.ai.schedule import enqueue_missing_orientations
-from umseitig.analysis.hash import THRESHOLD, distances, pack
+from umseitig.analysis.hash import THRESHOLD, distances, distances_from, pack
 from umseitig.analysis.schedule import enqueue_analysis
 from umseitig.config import get_settings
 from umseitig.db import make_engine
@@ -35,6 +35,9 @@ class Candidate:
     sha256: str | None
     page_index: int
     hashes: tuple[str, ...] | None
+    side_id: UUID | None = None
+    version: int | None = None  # the analysed_version of the hashes
+    searched: bool = False  # compared against the library at this version already
 
 
 def delete_pairs(db: Session, photo_ids: Collection[UUID]) -> None:
@@ -88,6 +91,9 @@ def _candidates(db: Session) -> list[Candidate]:
                 tuple(h for h in (side.hash_0, side.hash_90, side.hash_180, side.hash_270) if h)
                 if current
                 else None,
+                side.id,
+                side.analysed_version,
+                current and side.searched_version == side.analysed_version,
             )
         )
     return sorted(found, key=lambda c: c.photo_id)
@@ -105,11 +111,12 @@ def suggested_keep(a: Candidate, b: Candidate) -> UUID:
 Found = dict[tuple[UUID, UUID], tuple[str, int, int]]  # (photo_a, photo_b): kind, distance, turn
 
 
-def compare(found: list[Candidate]) -> Found:
+def compare(found: list[Candidate], fresh: Collection[UUID] | None = None) -> Found:
     """All pairs among the candidates that look alike; reads no database.
 
     In every pair photo_a has the lower id and `rotation` is how far photo_a is turned clockwise
-    to look like photo_b.
+    to look like photo_b. With `fresh`, the similar pairs are only those with a photo of it, so a
+    search costs the size of `fresh` times the library, not its square.
     """
     result: Found = {}
     by_file: dict[tuple[str, int], list[Candidate]] = defaultdict(list)
@@ -124,12 +131,20 @@ def compare(found: list[Candidate]) -> Found:
     if len(analysed) > 1:
         rotated = np.stack([pack(c.hashes) for c in analysed if c.hashes])
         plain = rotated[:, 0, :]
-        for i, mine in enumerate(analysed[:-1]):
-            nearest, turn = distances(rotated[i], plain[i + 1 :])
-            for offset in np.flatnonzero(nearest <= THRESHOLD):
-                other = analysed[i + 1 + int(offset)]
-                found_at = ("similar", int(nearest[offset]), int(turn[offset]))
-                result.setdefault((mine.photo_id, other.photo_id), found_at)
+        for i, mine in enumerate(analysed):
+            if fresh is not None and mine.photo_id not in fresh:
+                continue
+            if i < len(analysed) - 1:
+                nearest, turn = distances(rotated[i], plain[i + 1 :])
+                for offset in np.flatnonzero(nearest <= THRESHOLD):
+                    other = analysed[i + 1 + int(offset)]
+                    found_at = ("similar", int(nearest[offset]), int(turn[offset]))
+                    result.setdefault((mine.photo_id, other.photo_id), found_at)
+            if fresh is not None and i:  # the lower ids turn, so they are on the other side
+                nearest, turn = distances_from(rotated[:i], plain[i])
+                for index in np.flatnonzero(nearest <= THRESHOLD):
+                    found_at = ("similar", int(nearest[index]), int(turn[index]))
+                    result.setdefault((analysed[int(index)].photo_id, mine.photo_id), found_at)
     return result
 
 
@@ -195,13 +210,39 @@ def find_pairs(db: Session) -> int:
     """Adds the pairs not yet known and returns how many; never touches an existing pair.
 
     Three steps, so no transaction stays open during the comparison: read the candidates and queue
-    their missing analyses, compare, insert.
+    their missing analyses, compare, insert. Only the photos not compared at their current analysis
+    yet are held against the library; a photo that leaves the candidates is compared again when it
+    returns, as photos may have come meanwhile.
     """
     found = _candidates(db)
     known = {tuple(row) for row in db.execute(select(DuplicatePair.photo_a, DuplicatePair.photo_b))}
+    gone = select(Photo.id).where(or_(Photo.visible.is_(False), Photo.deleted_at.is_not(None)))
+    db.execute(
+        update(PhotoSide)
+        .where(PhotoSide.photo_id.in_(gone), PhotoSide.searched_version.is_not(None))
+        .values(searched_version=None)
+    )
     db.commit()
-    pairs = {key: value for key, value in compare(found).items() if key not in known}
-    return store(db, found, pairs)
+    fresh = [c for c in found if c.hashes and not c.searched]
+    pairs = {
+        key: value
+        for key, value in compare(found, {c.photo_id for c in fresh}).items()
+        if key not in known
+    }
+    added = store(db, found, pairs)
+    for version in {c.version for c in fresh}:
+        ids = [c.side_id for c in fresh if c.version == version]
+        for start in range(0, len(ids), BATCH):
+            db.execute(
+                update(PhotoSide)
+                .where(
+                    PhotoSide.id.in_(ids[start : start + BATCH]),
+                    PhotoSide.analysed_version == version,
+                )
+                .values(searched_version=version)
+            )
+    db.commit()
+    return added
 
 
 @register("duplicates.search")

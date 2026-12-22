@@ -81,6 +81,13 @@ def distances(mine: Packed, others: Packed) -> tuple[NDArray[np.intp], NDArray[n
     return per_rotation.min(axis=0).astype(np.intp), per_rotation.argmin(axis=0) * 90
 
 
+def distances_from(mines: Packed, other: Packed) -> tuple[NDArray[np.intp], NDArray[np.intp]]:
+    """`distances` the other way round: each photo of `mines` (photos x rotations x trims)
+    against the one unrotated `other` (trims)."""
+    per_rotation = np.bitwise_count(mines[:, :, _MINE] ^ other[_THEIRS]).min(axis=2)
+    return per_rotation.min(axis=1).astype(np.intp), per_rotation.argmin(axis=1) * 90
+
+
 def distance(a: Sequence[str], b: Sequence[str]) -> tuple[int, int]:
     """Smallest distance between two photos' stored hashes and the rotation for it: `a`, turned
     clockwise by the rotation, looks like `b`."""

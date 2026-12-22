@@ -96,8 +96,8 @@ def test_new_tables_and_indexes_exist(engine: Engine) -> None:
 
 def test_the_ai_migration_follows_the_duplicates_one_on_a_single_head() -> None:
     script = ScriptDirectory.from_config(_config())
-    assert script.get_heads() == ["0010"]
-    assert [r.down_revision for r in script.walk_revisions()][:3] == ["0009", "0008", "0007"]
+    assert script.get_heads() == ["0011"]
+    assert [r.down_revision for r in script.walk_revisions()][:3] == ["0010", "0009", "0008"]
 
 
 def test_reader_defaults_and_slot_rules(db: Session) -> None:
