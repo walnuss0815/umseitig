@@ -48,6 +48,7 @@
 	import { placeProblem } from '#lib/photos/fields.js';
 	import { tabFrom, tabHash, type Tab } from '#lib/photos/tabs.js';
 	import { DATE_OFFER, suggestionFor } from '#lib/photos/suggestionOrder.js';
+	import { refreshReviewCount } from '#lib/review/count.svelte.js';
 	import { sortSuggestions } from '#lib/review/format.js';
 	import { editorAction, keyInput } from '#lib/review/keys.js';
 	import { numberOf, sidesOf } from '#lib/suggestions/numbers.js';
@@ -326,6 +327,7 @@
 			deciding = false;
 			await reload();
 			await loadSuggestions();
+			void refreshReviewCount(true);
 		}
 	}
 

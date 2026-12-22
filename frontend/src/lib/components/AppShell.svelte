@@ -69,7 +69,7 @@
 				: 'ml-auto'}"
 		>
 			<span aria-hidden="true">{count}</span>
-			<span class="sr-only">{m.nav_duplicates_open({ count })}</span>
+			<span class="sr-only">{m.nav_open_count({ count })}</span>
 		</span>
 	{/if}
 {/snippet}

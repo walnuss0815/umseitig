@@ -545,3 +545,24 @@ test('a turn followed by a suggestion key is saved', async () => {
 	await expect.poll(rotationOf, { timeout: 10_000 }).toBe(start);
 	await page.close();
 });
+
+test('deciding on the photo page updates the Review badge at once', async () => {
+	const open = (await (await editor.request.get('/api/v1/suggestions?limit=1000')).json()) as {
+		photo_id: string;
+	}[];
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/photos/${open[open.length - 1].photo_id}`);
+	const badge = page.locator('[data-testid="nav-badge-review"]:visible [aria-hidden]');
+	const before = Number(await badge.textContent());
+	const rows = page.getByTestId('field-suggestion');
+	await expect(rows.first()).toBeVisible();
+	// the photo leaves the review count with its last open suggestion, without leaving the page
+	while ((await rows.count()) > 0) {
+		const left = await rows.count();
+		await rows.first().getByTestId('field-accept').click();
+		await expect(rows).toHaveCount(left - 1);
+	}
+	await expect(badge).toHaveText(String(before - 1));
+	await page.close();
+});

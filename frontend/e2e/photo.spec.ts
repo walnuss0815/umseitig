@@ -672,7 +672,9 @@ test('a turn shows at once and quick turns are saved together', async () => {
 	// the turned picture keeps a size while the save waits (the frame must not shrink it)
 	const steady = async () => {
 		const first = (await image.boundingBox())!;
-		await page.waitForTimeout(500);
+		await page.evaluate(async () => {
+			for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r));
+		});
 		const later = (await image.boundingBox())!;
 		expect(first.height).toBeGreaterThan(100);
 		expect(first.width).toBeGreaterThan(100);

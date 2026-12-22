@@ -200,7 +200,7 @@ If your admin has set up the AI, it reads the backs and fronts after the import 
 
 What can be suggested: the date, the text of the back, names, the place, a caption, the rotation of a front or back, and, from the envelope, the album's period, place and notes.
 
-To start, open **Review (Prüfen)** in the navigation, or open **Photos (Fotos)**, tick the filter **Open suggestions (Offene Vorschläge)** and press **Review suggestions (Vorschläge prüfen)**. The screen shows one photo at a time (the progress reads like "3 of 12 reviewed"): the front with the back under it on the left, the suggestions on the right, each with its number; **Accept all** and **Ignore all** under the list. Only the list scrolls when it is long. On a phone everything is one column, and both images can be zoomed.
+To start, open **Review (Prüfen)** in the navigation, or open **Photos (Fotos)**, tick the filter **Open suggestions (Offene Vorschläge)** and press **Review suggestions (Vorschläge prüfen)**. The screen shows one photo at a time (the progress reads like "3 of 12 reviewed"): the front with the back under it on the left, the suggestions on the right, each with its number; **Accept all (Alle übernehmen)** and **Ignore all (Alle ignorieren)** under the list. Only the list scrolls when it is long. On a phone everything is one column, and both images can be zoomed.
 
 For every suggestion you see the value, where it comes from (the line "From: …", in German "Quelle: …", for example a reader, the orientation check or the album period), and the text as it was read ("Read as: …", in German "Gelesen als: …"). Where both readers agree, it says so. Where the value differs from one you typed yourself, it warns that accepting replaces your value. Each suggestion carries the number of its type (for example 3 for a place), the same on every photo and on the photo page; a number without a suggestion does nothing.
 
@@ -273,7 +273,7 @@ _The Exports page._ **Exports (Exporte)** lists every export with its state (**W
 
 Changes you make after the export are not sent again. Send the photo again with **Send the ones already sent again (Schon gesendete Fotos noch einmal senden)** only if you accept a second copy.
 
-**What gets exported (Was exportiert wird)**, on the **Quality & export** tab of the photo page, shows exactly what will be written: the tags, what is sent to Immich, and the file names.
+**What gets exported (Was exportiert wird)**, on the **Quality & export (Qualität & Export)** tab of the photo page, shows exactly what will be written: the tags, what is sent to Immich, and the file names.
 
 ## Send to Immich
 
