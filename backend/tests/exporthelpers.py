@@ -60,16 +60,7 @@ def read_tags(path: Path) -> dict[str, Any]:
     return json.loads(exiftool("-j", "-n", "-G1", path))[0]  # type: ignore[no-any-return]
 
 
-def seed_photo(
-    db: Session,
-    settings: Settings,
-    image: Path,
-    *,
-    rotation: int = 0,
-    crop: list[list[float]] | None = None,
-    tags: tuple[str, ...] = (),
-    **fields: Any,
-) -> Photo:
+def _stored_source(db: Session, settings: Settings, image: Path) -> SourceFile:
     stored = store_original(settings.data_dir, image, max_bytes=MAX)
     source = SourceFile(
         channel="upload",
@@ -82,6 +73,41 @@ def seed_photo(
     )
     db.add(source)
     db.flush()
+    return source
+
+
+def add_back(
+    db: Session, settings: Settings, photo: Photo, image: Path, **fields: Any
+) -> PhotoSide:
+    source = _stored_source(db, settings, image)
+    with Image.open(image) as opened:
+        width, height = opened.size
+    side = PhotoSide(
+        source_file_id=source.id,
+        page_index=0,
+        kind="back",
+        photo_id=photo.id,
+        width=width,
+        height=height,
+        edit_version=1,
+        **fields,
+    )
+    db.add(side)
+    db.commit()
+    return side
+
+
+def seed_photo(
+    db: Session,
+    settings: Settings,
+    image: Path,
+    *,
+    rotation: int = 0,
+    crop: list[list[float]] | None = None,
+    tags: tuple[str, ...] = (),
+    **fields: Any,
+) -> Photo:
+    source = _stored_source(db, settings, image)
     photo = Photo(visible=True, **fields)
     db.add(photo)
     db.flush()
