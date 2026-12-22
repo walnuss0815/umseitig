@@ -29,7 +29,8 @@ from umseitig.imports.folders import (
 from umseitig.imports.importer import ERROR_DIR, _enqueue_pairing, mark_removed, move_to_error
 from umseitig.jobs.locks import acquire_lock, release_lock
 from umseitig.jobs.queue import Priority, enqueue
-from umseitig.models import AppSetting, ImportSession, Job, SourceFile, User
+from umseitig.models import ImportSession, Job, SourceFile, User
+from umseitig.settings_store import get_setting, set_setting
 from umseitig.storage.originals import sha256_file
 
 log = logging.getLogger(__name__)
@@ -277,12 +278,9 @@ def _sweep_stuck(db: Session, settings: Settings, row: SourceFile) -> None:
 
 
 def _record_errors(db: Session, errors: dict[str, str]) -> None:
-    setting = db.get(AppSetting, FOLDER_ERRORS_KEY)
-    if setting is None:
-        if errors:
-            db.add(AppSetting(key=FOLDER_ERRORS_KEY, value=errors))
-    elif setting.value != errors:
-        setting.value = errors
+    stored = get_setting(db, FOLDER_ERRORS_KEY, None)
+    if errors != (stored if stored is not None else {}):
+        set_setting(db, FOLDER_ERRORS_KEY, errors, None)
     db.commit()
 
 

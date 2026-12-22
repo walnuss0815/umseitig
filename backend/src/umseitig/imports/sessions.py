@@ -44,7 +44,6 @@ from umseitig.library.history import join_album
 from umseitig.models import (
     Album,
     AlbumPhoto,
-    AppSetting,
     ChangeLog,
     ImportLoad,
     ImportSession,
@@ -56,6 +55,7 @@ from umseitig.models import (
     User,
 )
 from umseitig.models import now as utcnow
+from umseitig.settings_store import get_setting
 from umseitig.storage.previews import preview_relpaths
 
 PENDING = ("seen", "ready")
@@ -550,8 +550,7 @@ def pairing_update_job(payload: dict[str, Any]) -> None:
 
 
 def folder_errors(db: Session) -> dict[str, str]:
-    row = db.get(AppSetting, FOLDER_ERRORS_KEY)
-    return dict(row.value) if row is not None and row.value else {}
+    return dict(get_setting(db, FOLDER_ERRORS_KEY, None) or {})
 
 
 def _side_out(side: PhotoSide, file_name: str, data_dir: Path) -> SideOut:

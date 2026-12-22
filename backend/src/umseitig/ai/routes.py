@@ -16,7 +16,8 @@ from umseitig.config import Settings
 from umseitig.db import DbSession
 from umseitig.export import secrets
 from umseitig.library.photos import refuse
-from umseitig.models import AiReader, Album, AlbumPhoto, AppSetting, PhotoSide, User
+from umseitig.models import AiReader, Album, AlbumPhoto, PhotoSide, User
+from umseitig.settings_store import set_setting
 
 router = APIRouter(prefix="/api/v1/ai")
 
@@ -268,8 +269,7 @@ def save_settings(body: SettingsIn, user: Admin, db: DbSession) -> SettingsOut:
         (ai_settings.IMAGE_LONG_EDGE_KEY, body.image_long_edge),
     ):
         if value is not None:
-            db.merge(AppSetting(key=key, value=value, updated_by=user.id))
-    db.flush()
+            set_setting(db, key, value, user.id)
     return _settings_out(db)
 
 

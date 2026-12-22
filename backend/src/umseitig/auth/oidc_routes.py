@@ -14,7 +14,8 @@ from umseitig.auth.oidc_users import KEPT_ADMIN_KEY, sign_in_user
 from umseitig.auth.sessions import create_session, set_cookie
 from umseitig.config import Settings
 from umseitig.db import DbSession
-from umseitig.models import AppSetting, User
+from umseitig.models import User
+from umseitig.settings_store import delete_setting, get_setting
 
 log = logging.getLogger(__name__)
 
@@ -132,12 +133,8 @@ def auth_config(request: Request, db: DbSession) -> AuthConfig:
 
 
 def _warnings(db: DbSession) -> list[AuthWarning]:
-    row = db.get(AppSetting, KEPT_ADMIN_KEY, populate_existing=True)
-    kept = (
-        db.get(User, uuid.UUID(row.value))
-        if row is not None and isinstance(row.value, str)
-        else None
-    )
+    value = get_setting(db, KEPT_ADMIN_KEY, None)
+    kept = db.get(User, uuid.UUID(value)) if isinstance(value, str) else None
     # a kept admin who is none any more is a solved problem, whatever the flag still says
     if kept is None or kept.role != Role.admin or kept.disabled_at is not None:
         return []
@@ -178,6 +175,4 @@ def put_auth_settings(
 
 @router.delete("/settings/auth/warnings/last_admin_kept", status_code=204)
 def dismiss_last_admin_kept(user: Admin, db: DbSession) -> None:
-    row = db.get(AppSetting, KEPT_ADMIN_KEY)
-    if row is not None:
-        db.delete(row)
+    delete_setting(db, KEPT_ADMIN_KEY)

@@ -12,14 +12,14 @@ from sqlalchemy.orm import Session
 
 from umseitig.auth.admins import is_last_admin
 from umseitig.auth.deps import Role
-from umseitig.auth.local_login import save_setting
 from umseitig.auth.oidc import Identity, OidcError
 from umseitig.auth.passwords import normalise_username, valid_username
 from umseitig.auth.sessions import end_user_sessions
 from umseitig.auth.setup import users_exist
 from umseitig.config import Settings
 from umseitig.imports.watcher import ensure_user_folder
-from umseitig.models import AppSetting, User
+from umseitig.models import User
+from umseitig.settings_store import delete_setting, get_setting, set_setting
 
 log = logging.getLogger(__name__)
 
@@ -75,14 +75,13 @@ def _keep_admin(db: Session, user: User) -> None:
     log.warning(
         "user %s is the last admin and the groups would take that away; keeping admin", user.id
     )
-    save_setting(db, KEPT_ADMIN_KEY, str(user.id), None)
+    set_setting(db, KEPT_ADMIN_KEY, str(user.id), None)
 
 
 def forget_kept_admin(db: Session, user_id: uuid.UUID) -> None:
     """The warning is about one user; it ends when that user's role is decided normally again."""
-    row = db.get(AppSetting, KEPT_ADMIN_KEY, populate_existing=True)
-    if row is not None and row.value == str(user_id):
-        db.delete(row)
+    if get_setting(db, KEPT_ADMIN_KEY, None) == str(user_id):
+        delete_setting(db, KEPT_ADMIN_KEY)
 
 
 def sign_in_user(db: Session, settings: Settings, identity: Identity) -> User:
