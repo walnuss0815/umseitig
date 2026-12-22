@@ -14,6 +14,8 @@
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { FULL, copy, sameCorners, type Corners } from '#lib/photos/crop.js';
+	import type { Rotation } from '#lib/photos/rotate.js';
+	import { Turns } from '#lib/photos/turns.svelte.js';
 	import CropEditor from './CropEditor.svelte';
 	import SideImage from './SideImage.svelte';
 
@@ -58,11 +60,11 @@
 		return () => ondirty(false);
 	});
 
-	type Rotation = 0 | 90 | 180 | 270;
-
 	// The generated type wants the rotation every time; sending the current one changes nothing.
+	// Only a crop locks the card: turns go on while the previous one is saved.
 	async function send(change: { rotation?: Rotation; crop?: Corners | null }): Promise<boolean> {
-		busy = true;
+		const locks = 'crop' in change;
+		if (locks) busy = true;
 		try {
 			const { data, error, response } = await api.PATCH('/sides/{side_id}', {
 				params: { path: { side_id: side.id } },
@@ -81,14 +83,29 @@
 		} catch {
 			toast.error(m.error_unknown());
 		} finally {
-			busy = false;
+			if (locks) busy = false;
 		}
 		return false;
 	}
 
-	const turn = (by: 90 | -90) => send({ rotation: ((side.rotation + by + 360) % 360) as Rotation });
+	// A turn shows at once; turns within a second are one save, and one still waiting is saved when
+	// the card goes away.
+	const turns = new Turns(
+		() => side.rotation,
+		(rotation) => send({ rotation })
+	);
+	$effect(() => () => void turns.flush());
 
-	function startCrop() {
+	export function rotate(by: 90 | -90) {
+		if (canEdit && !cropping && !busy) turns.turn(by);
+	}
+
+	export async function crop() {
+		if (canEdit && !cropping && !busy) await startCrop();
+	}
+
+	async function startCrop() {
+		await turns.flush();
 		draft = copy(saved ?? FULL);
 		cropping = true;
 		active = me;
@@ -131,7 +148,7 @@
 	<div class="flex items-center justify-between gap-2">
 		<h2 class="text-lg font-semibold">{label}</h2>
 		<span class="text-sm text-muted-foreground" data-testid="{kind}-state">
-			{m.photopage_rotation({ degrees: side.rotation })}
+			{m.photopage_rotation({ degrees: turns.rotation })}
 		</span>
 	</div>
 
@@ -156,17 +173,19 @@
 		<SideImage
 			sideId={side.id}
 			editVersion={side.edit_version}
+			rotation={turns.rotation}
+			savedRotation={side.rotation}
 			alt={m.photopage_image({ side: label })}
 			testid="{kind}-preview"
 		/>
 		{#if canEdit}
 			<div class="flex flex-wrap gap-2">
-				<Button variant="outline" disabled={busy} onclick={() => turn(-90)}>
+				<Button variant="outline" disabled={busy} onclick={() => turns.turn(-90)}>
 					<RotateCcwIcon aria-hidden="true" />
 					{m.photopage_rotate_left()}
 					<span class="sr-only">{label}</span>
 				</Button>
-				<Button variant="outline" disabled={busy} onclick={() => turn(90)}>
+				<Button variant="outline" disabled={busy} onclick={() => turns.turn(90)}>
 					<RotateCwIcon aria-hidden="true" />
 					{m.photopage_rotate_right()}
 					<span class="sr-only">{label}</span>

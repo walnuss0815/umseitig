@@ -88,6 +88,7 @@ type PhotoJson = {
 	caption: string | null;
 	date_text: string | null;
 	date_value: string | null;
+	front: { rotation: number };
 	back: unknown;
 	back_names: string | null;
 	own_description: string | null;
@@ -401,6 +402,72 @@ test('front and back are rotated and cropped separately', async () => {
 	await frontCard.getByRole('button', { name: m.photopage_crop_save }).click();
 	const front4 = await previewAt(front, 4);
 	expect([front4.width, front4.height]).toEqual([front0.width, front0.height]);
+});
+
+test('a turn shows at once and quick turns are saved together', async () => {
+	await open(page, withBack);
+	const card = page.getByTestId('front-card');
+	const image = page.getByTestId('front-preview');
+	const before = await previewAt(image, (await shown(image)).version);
+	const start = (await photoJson(page.request, withBack)).front.rotation;
+	const patches: { rotation: number }[] = [];
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	const sideUrl = /\/api\/v1\/sides\/[0-9a-f-]+$/;
+	await page.route(sideUrl, async (route) => {
+		if (route.request().method() === 'PATCH') {
+			patches.push(route.request().postDataJSON() as { rotation: number });
+			await gate;
+		}
+		await route.fallback();
+	});
+	const right = card.getByRole('button', { name: m.photopage_rotate_right });
+	await right.click();
+	await expect(image).toHaveAttribute('style', /rotate\(90deg\)/, { timeout: 300 });
+	await right.click();
+	await right.click();
+	await expect(card.getByTestId('front-state')).toHaveText(
+		m.photopage_rotation.replace('{degrees}', String((start + 270) % 360))
+	);
+	await expect.poll(() => patches.length, { timeout: 3000 }).toBe(1);
+	expect(patches[0].rotation).toBe((start + 270) % 360);
+	// the new preview is asked for about every 500 ms
+	const asked: number[] = [];
+	page.on('request', (r) => /preview\/2048\?v=/.test(r.url()) && asked.push(Date.now()));
+	release();
+	await previewAt(image, before.version + 1);
+	await expect(image).not.toHaveAttribute('style', /rotate\((90|180|270)deg\)/);
+	expect(patches).toHaveLength(1);
+	expect(Math.max(0, ...asked.slice(1).map((t, i) => t - asked[i]))).toBeLessThan(1500);
+	await page.unroute(sideUrl);
+	// turn back, so the later tests find the photo as before
+	await right.click();
+	await previewAt(image, before.version + 2);
+	expect((await photoJson(page.request, withBack)).front.rotation).toBe(start);
+});
+
+test('a turn right before leaving the photo is still saved', async () => {
+	await open(page, withBack);
+	const start = (await photoJson(page.request, withBack)).front.rotation;
+	await page
+		.getByTestId('front-card')
+		.getByRole('button', { name: m.photopage_rotate_right })
+		.click();
+	const leave = page.getByTestId('next').or(page.getByTestId('previous')).first();
+	await expect(leave).toBeVisible();
+	await leave.click(); // within a second, before the queued save
+	await expect
+		.poll(async () => (await photoJson(page.request, withBack)).front.rotation)
+		.toBe((start + 90) % 360);
+	// turn it back
+	await open(page, withBack);
+	await page
+		.getByTestId('front-card')
+		.getByRole('button', { name: m.photopage_rotate_left })
+		.click();
+	await expect
+		.poll(async () => (await photoJson(page.request, withBack)).front.rotation)
+		.toBe(start);
 });
 
 test('an unsure crop is confirmed with "OK as it is"', async () => {

@@ -2,6 +2,9 @@ const DELAYS = [500, 1000, 2000, 4000, 8000];
 // For the photo page, which waits for a render that may be queued behind others: about a minute.
 export const PATIENT_DELAYS = [500, 1000, 2000, 4000, ...Array<number>(6).fill(8000)];
 
+// For a render that was asked for a moment ago (a turn): the picture should swap as soon as it is there.
+export const FAST_DELAYS = Array<number>(120).fill(500);
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 type Wait = (ms: number) => Promise<void>;

@@ -3,31 +3,44 @@
 	import LoaderIcon from '@lucide/svelte/icons/loader-circle';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { PATIENT_DELAYS, waitForPreview } from '#lib/previewPending.js';
+	import { untrack } from 'svelte';
+	import { FAST_DELAYS, waitForPreview } from '#lib/previewPending.js';
+	import { fitScale, normalize } from '#lib/photos/rotate.js';
 
 	let {
 		sideId,
 		editVersion,
+		rotation = 0,
+		savedRotation = 0,
 		alt,
 		testid
-	}: { sideId: string; editVersion: number; alt: string; testid: string } = $props();
+	}: {
+		sideId: string;
+		editVersion: number;
+		// what the person wants now, and the rotation the image of `editVersion` has
+		rotation?: number;
+		savedRotation?: number;
+		alt: string;
+		testid: string;
+	} = $props();
 
 	const url = (id: string, version: number) => `/api/v1/sides/${id}/preview/2048?v=${version}`;
 
 	// The version on screen. A new edit version shows only when its render exists, until then the
 	// old picture stays, marked as updating.
-	let shown = $state<{ id: string; version: number } | null>(null);
+	let shown = $state<{ id: string; version: number; rotation: number } | null>(null);
 	let failed = $state(false);
 	let zoomed = $state(false);
 
 	$effect(() => {
 		const id = sideId;
 		const version = editVersion;
+		const turned = untrack(() => savedRotation);
 		const controller = new AbortController();
 		failed = false;
-		void waitForPreview(url(id, version), controller.signal, PATIENT_DELAYS).then((ready) => {
+		void waitForPreview(url(id, version), controller.signal, FAST_DELAYS).then((ready) => {
 			if (controller.signal.aborted) return;
-			if (ready) shown = { id, version };
+			if (ready) shown = { id, version, rotation: turned };
 			else failed = true;
 		});
 		return () => controller.abort();
@@ -35,14 +48,33 @@
 
 	const current = $derived(shown?.id === sideId ? shown : null);
 	const pending = $derived(current?.version !== editVersion && !failed);
+
+	// The picture on screen is turned by CSS until the render with the new rotation is there. A
+	// quarter turn is scaled to fit and the frame takes the turned height.
+	let innerHeight = $state(0);
+	let frameWidth = $state(0);
+	let image = $state({ width: 0, height: 0 });
+	const turn = $derived(current ? normalize(rotation - current.rotation) : 0);
+	const scale = $derived(fitScale(image.width, image.height, frameWidth, innerHeight * 0.75, turn));
+	const sideways = $derived(turn % 180 !== 0);
+	const frameHeight = $derived(sideways ? image.width * scale : undefined);
+	const transform = $derived(
+		turn
+			? `translateY(${((frameHeight ?? image.height) - image.height) / 2}px) rotate(${turn}deg) scale(${scale})`
+			: undefined
+	);
 </script>
+
+<svelte:window bind:innerHeight />
 
 <div class="relative overflow-hidden rounded-lg border bg-muted">
 	{#if current}
 		<button
 			type="button"
 			class="block w-full cursor-zoom-in focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+			style:height={frameHeight === undefined ? undefined : `${frameHeight}px`}
 			aria-label={m.photopage_zoom({ side: alt })}
+			bind:clientWidth={frameWidth}
 			onclick={() => (zoomed = true)}
 		>
 			<img
@@ -50,6 +82,9 @@
 				{alt}
 				data-testid={testid}
 				data-version={current.version}
+				style:transform
+				bind:clientWidth={image.width}
+				bind:clientHeight={image.height}
 				class="mx-auto max-h-[75vh] w-auto max-w-full object-contain {pending ? 'opacity-50' : ''}"
 			/>
 		</button>
