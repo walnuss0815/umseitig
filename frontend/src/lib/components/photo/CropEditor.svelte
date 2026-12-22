@@ -7,6 +7,7 @@
 		STEP,
 		cornerName,
 		fromView,
+		loupeAt,
 		moveCorner,
 		nudgeInView,
 		pointAt,
@@ -28,6 +29,10 @@
 		disabled?: boolean;
 		testid: string;
 	} = $props();
+
+	// a round loupe next to the corner that is dragged or focused
+	const ZOOM = 3;
+	const LOUPE = 128;
 
 	const hintId = $props.id();
 	const raw = $derived(`/api/v1/sides/${sideId}/raw`);
@@ -53,7 +58,9 @@
 	];
 
 	let box = $state<HTMLElement | null>(null);
+	let boxSize = $state({ width: 0, height: 0 });
 	let dragging = $state<number | null>(null);
+	let loupe = $state<number | null>(null);
 	let announcement = $state('');
 
 	// The image is shown turned to the side's rotation; the corners stay those of the unrotated one.
@@ -66,6 +73,11 @@
 	);
 	const ratio = $derived(seen.height ? seen.width / seen.height : 1);
 	const view = $derived(corners.map((corner) => toView(corner, rotation)));
+
+	const loupePlace = $derived(loupe === null ? null : loupeAt(view[loupe], boxSize, ZOOM, LOUPE));
+	const imageStyle = $derived(
+		`width: ${sideways ? 100 / ratio : 100}%; height: ${sideways ? 100 * ratio : 100}%; rotate: ${rotation}deg`
+	);
 
 	const percent = (value: number) => Math.round(value * 100);
 	function announce(index: number) {
@@ -81,6 +93,7 @@
 		if (disabled) return;
 		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 		dragging = index;
+		loupe = index;
 	}
 
 	function drag(event: PointerEvent, index: number) {
@@ -90,6 +103,11 @@
 			index,
 			fromView(pointAt(event.clientX, event.clientY, box.getBoundingClientRect()), rotation)
 		);
+	}
+
+	function stop() {
+		dragging = null;
+		loupe = null;
 	}
 
 	function key(event: KeyboardEvent, index: number) {
@@ -102,6 +120,7 @@
 		}[event.key];
 		if (!delta || disabled) return;
 		event.preventDefault();
+		loupe = index;
 		corners = nudgeInView(corners, index, delta[0], delta[1], rotation);
 		announce(index);
 	}
@@ -118,6 +137,8 @@
 		<div class="p-6">
 			<div
 				bind:this={box}
+				bind:clientWidth={boxSize.width}
+				bind:clientHeight={boxSize.height}
 				data-testid="{testid}-box"
 				class="relative mx-auto touch-none select-none"
 				style="aspect-ratio: {ratio}; width: min(100%, calc(70vh * {ratio}){seen.width
@@ -132,9 +153,7 @@
 					bind:naturalWidth={natural.width}
 					bind:naturalHeight={natural.height}
 					class="absolute top-1/2 left-1/2 max-w-none -translate-x-1/2 -translate-y-1/2"
-					style="width: {sideways ? 100 / ratio : 100}%; height: {sideways
-						? 100 * ratio
-						: 100}%; rotate: {rotation}deg"
+					style={imageStyle}
 				/>
 				<svg
 					class="pointer-events-none absolute inset-0 size-full"
@@ -168,13 +187,43 @@
 						style="left: {x * 100}%; top: {y * 100}%"
 						onpointerdown={(event) => start(event, index)}
 						onpointermove={(event) => drag(event, index)}
-						onpointerup={() => (dragging = null)}
-						onpointercancel={() => (dragging = null)}
+						onpointerup={stop}
+						onpointercancel={stop}
+						onfocus={() => (loupe = index)}
+						onblur={() => (loupe = null)}
 						onkeydown={(event) => key(event, index)}
 					>
 						<span class="size-5 rounded-full border-2 border-white bg-primary shadow-md"></span>
 					</button>
 				{/each}
+				{#if loupePlace}
+					<div
+						data-testid="{testid}-loupe"
+						aria-hidden="true"
+						class="pointer-events-none absolute z-10 overflow-hidden rounded-full border-2 border-white bg-muted shadow-lg"
+						style="left: {loupePlace.left}px; top: {loupePlace.top}px; width: {LOUPE}px; height: {LOUPE}px"
+					>
+						<div
+							class="absolute"
+							style="left: {loupePlace.shiftX}px; top: {loupePlace.shiftY}px; width: {boxSize.width *
+								ZOOM}px; height: {boxSize.height * ZOOM}px"
+						>
+							<img
+								src={raw}
+								alt=""
+								draggable="false"
+								class="absolute top-1/2 left-1/2 max-w-none -translate-x-1/2 -translate-y-1/2"
+								style={imageStyle}
+							/>
+						</div>
+						<span
+							class="absolute top-1/2 left-1/2 h-px w-4 -translate-x-1/2 bg-white shadow-[0_0_0_1px_black]"
+						></span>
+						<span
+							class="absolute top-1/2 left-1/2 h-4 w-px -translate-y-1/2 bg-white shadow-[0_0_0_1px_black]"
+						></span>
+					</div>
+				{/if}
 			</div>
 		</div>
 		<p class="sr-only" role="status">{announcement}</p>

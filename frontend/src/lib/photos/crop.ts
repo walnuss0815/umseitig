@@ -86,6 +86,28 @@ export function fromView([x, y]: Point, rotation: number): Point {
 export const cornerName = (index: number, rotation: number): number =>
 	(index + normalize(rotation) / 90) % 4;
 
+// Where the loupe sits in a box of the given size (px) for a point of the image as it is seen
+// (0..1): vertically centred on the point, beside it towards the middle of the box, and inside the
+// box. `shiftX` and `shiftY` move the `zoom` times enlarged image so that the point is in the
+// centre of the loupe.
+export function loupeAt(
+	point: Point,
+	box: { width: number; height: number },
+	zoom: number,
+	diameter: number
+): { left: number; top: number; shiftX: number; shiftY: number } {
+	const x = point[0] * box.width;
+	const y = point[1] * box.height;
+	const side = x <= box.width / 2 ? 1 : -1;
+	const fit = (value: number, size: number) => Math.max(0, Math.min(value, size - diameter));
+	return {
+		left: fit(x + side * 0.75 * diameter - diameter / 2, box.width),
+		top: fit(y - diameter / 2, box.height),
+		shiftX: diameter / 2 - x * zoom,
+		shiftY: diameter / 2 - y * zoom
+	};
+}
+
 // Moves a corner by `dx`, `dy` of the image as it is seen.
 export function nudgeInView(
 	corners: Corners,

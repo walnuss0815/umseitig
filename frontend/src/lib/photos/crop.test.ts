@@ -5,6 +5,7 @@ import {
 	cornerName,
 	fromView,
 	isValid,
+	loupeAt,
 	moveCorner,
 	nudgeCorner,
 	nudgeInView,
@@ -117,5 +118,19 @@ describe('crop on a rotated side', () => {
 		// rotation 90: "right" on screen is "up" (towards y = 0) in the stored image
 		expect(nudgeInView(FULL, 3, 0.1, 0, 90)[3]).toEqual([0, 0.9]);
 		expect(nudgeInView(FULL, 0, 0.1, 0.1, 0)[0]).toEqual([0.1, 0.1]);
+	});
+});
+
+describe('the loupe', () => {
+	it('sits beside the corner, inside the box, centred on the point', () => {
+		const box = { width: 400, height: 300 };
+		const near = loupeAt([0.1, 0.5], box, 3, 128);
+		expect(near.left).toBeGreaterThan(40); // to the right of a left corner
+		expect(near.top).toBeCloseTo(150 - 64);
+		expect(near.shiftX).toBeCloseTo(64 - 0.1 * 400 * 3);
+		const corner = loupeAt([1, 1], box, 3, 128);
+		expect(corner.left + 128).toBeLessThanOrEqual(400);
+		expect(corner.top + 128).toBeLessThanOrEqual(300);
+		expect(corner.left).toBeLessThan(400 - 128); // to the left of a right corner
 	});
 });

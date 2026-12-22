@@ -385,7 +385,9 @@ test('front and back are rotated and cropped separately', async () => {
 		await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
 		await page.mouse.down();
 		await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * y, { steps: 5 });
+		await expect(page.getByTestId('front-loupe')).toBeVisible();
 		await page.mouse.up();
+		await expect(page.getByTestId('front-loupe')).toHaveCount(0);
 	}
 	await expect(page.getByTestId('front-handle-1')).toHaveAttribute('style', /left: 60%/);
 	await frontCard.getByRole('button', { name: m.photopage_crop_save }).click();
@@ -417,12 +419,32 @@ test('a rotated side is cropped as it is seen', async () => {
 	for (const corner of [3, 2]) {
 		const handle = page.getByTestId(`back-handle-${corner}`);
 		await expect(handle).toBeVisible({ timeout: 20_000 });
+		if (corner === 3) {
+			// a focused corner has a round loupe of about 3x, inside the crop box
+			await handle.focus();
+			const loupe = page.getByTestId('back-loupe');
+			await expect(loupe).toBeVisible();
+			const raw = (await page.getByTestId('back-raw').boundingBox())!;
+			const zoomed = (await loupe.locator('img').boundingBox())!;
+			const box = (await page.getByTestId('back-box').boundingBox())!;
+			const ring = (await loupe.boundingBox())!;
+			// both are turned the same way, so their boxes compare as they are
+			expect(zoomed.width).toBeGreaterThan(raw.width * 2.85);
+			expect(zoomed.width).toBeLessThan(raw.width * 3.15);
+			expect(ring.x).toBeGreaterThanOrEqual(box.x);
+			expect(ring.x + ring.width).toBeLessThanOrEqual(box.x + box.width + 1);
+			expect(ring.y).toBeGreaterThanOrEqual(box.y);
+			expect(ring.y + ring.height).toBeLessThanOrEqual(box.y + box.height + 1);
+		}
 		await expect(handle).toHaveAccessibleName(
 			new RegExp(corner === 3 ? m.photopage_crop_top_left : m.photopage_crop_bottom_left)
 		);
 		await handle.press('Shift+ArrowRight');
 		await handle.press('Shift+ArrowRight');
 	}
+	await page.keyboard.press('Tab'); // out of the handles
+	await page.keyboard.press('Tab');
+	await expect(page.getByTestId('back-loupe')).toHaveCount(0);
 	await card.getByRole('button', { name: m.photopage_crop_save }).click();
 	const after = await previewAt(back, before.version + 1);
 	// the width as seen shrinks to about 80 %, the height stays
@@ -781,5 +803,10 @@ test('the page works on a phone', async () => {
 	const handle = (await page.getByTestId('back-handle-0').boundingBox())!;
 	expect(handle.width).toBeGreaterThanOrEqual(44);
 	expect(handle.height).toBeGreaterThanOrEqual(44);
+	// the loupe of a focused corner stays on the screen
+	await page.getByTestId('back-handle-0').focus();
+	const loupe = (await page.getByTestId('back-loupe').boundingBox())!;
+	expect(loupe.x).toBeGreaterThanOrEqual(0);
+	expect(loupe.x + loupe.width).toBeLessThanOrEqual(360);
 	await page.setViewportSize({ width: 1280, height: 800 });
 });
