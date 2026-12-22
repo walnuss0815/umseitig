@@ -891,5 +891,9 @@
 	"nav_admin": "Admin",
 	"admin_tabs": "Admin sections",
 	"settings_account": "Account",
-	"settings_tabs": "Settings sections"
+	"settings_tabs": "Settings sections",
+	"albums_search": "Search albums",
+	"albums_remove": "Remove {name}",
+	"albums_recent": "Recently used",
+	"albums_no_match": "No album matches"
 }

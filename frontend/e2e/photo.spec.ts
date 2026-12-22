@@ -231,7 +231,8 @@ test('fields are edited, interpreted and saved', async () => {
 		page.getByRole('list', { name: m.photopage_field_tags }).getByRole('listitem')
 	).toHaveCount(2);
 
-	await page.getByRole('checkbox', { name: ALBUM, exact: true }).check();
+	// the photo came in with this album
+	await expect(page.getByTestId('album-chip')).toContainText([ALBUM]);
 	await expect(page.getByText(m.photopage_unsaved)).toBeVisible();
 
 	await save(page).click();
@@ -803,10 +804,78 @@ test('the page works on a phone', async () => {
 	const handle = (await page.getByTestId('back-handle-0').boundingBox())!;
 	expect(handle.width).toBeGreaterThanOrEqual(44);
 	expect(handle.height).toBeGreaterThanOrEqual(44);
+	// the album picker, its list and the chips fit and can be tapped
+	await page
+		.getByTestId('back-card')
+		.getByRole('button', { name: m.photopage_crop_cancel })
+		.click();
+	const albums = page.getByRole('combobox', { name: m.photopage_field_albums, exact: true });
+	await albums.focus();
+	await expect(page.getByRole('option').first()).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+	for (const option of await page.getByRole('option').all()) {
+		expect((await option.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		expect(
+			(await option.boundingBox())!.x + (await option.boundingBox())!.width
+		).toBeLessThanOrEqual(360);
+	}
+	await page.keyboard.press('Escape');
+	for (const chip of await page.getByTestId('album-chip').getByRole('button').all()) {
+		const box = (await chip.boundingBox())!;
+		expect(box.width).toBeGreaterThanOrEqual(44);
+		expect(box.height).toBeGreaterThanOrEqual(44);
+	}
+	await page.getByTestId('back-card').getByRole('button', { name: m.photopage_crop }).click();
+	await expect(page.getByTestId('back-handle-0')).toBeVisible({ timeout: 20_000 });
 	// the loupe of a focused corner stays on the screen
 	await page.getByTestId('back-handle-0').focus();
 	const loupe = (await page.getByTestId('back-loupe').boundingBox())!;
 	expect(loupe.x).toBeGreaterThanOrEqual(0);
 	expect(loupe.x + loupe.width).toBeLessThanOrEqual(360);
 	await page.setViewportSize({ width: 1280, height: 800 });
+});
+
+test('an album is found among 100 by typing and picked with the keyboard', async () => {
+	const ids: string[] = [];
+	for (let n = 1; n <= 100; n++) {
+		const created = await page.request.post('/api/v1/albums', {
+			headers: HEADERS,
+			data: { name: `Search ${String(n).padStart(3, '0')}` }
+		});
+		ids.push(((await created.json()) as { id: string }).id);
+	}
+	const combobox = () =>
+		page.getByRole('combobox', { name: m.photopage_field_albums, exact: true });
+	const remove = page.getByRole('button', {
+		name: m.albums_remove.replace('{name}', 'Search 042')
+	});
+	await open(page, withBack);
+	await combobox().fill('search 042');
+	await expect(page.getByRole('option')).toHaveCount(1);
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('album-chip').filter({ hasText: 'Search 042' })).toHaveCount(1);
+	await expect(combobox()).toHaveValue('');
+	await save(page).click();
+	await expect(saved(page)).toBeVisible();
+
+	// the next photo offers it first, under "Recently used"
+	await open(page, nav[0]);
+	await combobox().focus();
+	await expect(page.getByRole('option').first()).toHaveText('Search 042');
+	await expect(page.getByText(m.albums_recent, { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+
+	// a name that matches nothing says so
+	await combobox().fill('zzz');
+	await expect(page.getByText(m.albums_no_match)).toBeVisible();
+	await combobox().fill('');
+
+	// remove it with the keyboard
+	await open(page, withBack);
+	await remove.press('Enter');
+	await expect(remove).toHaveCount(0);
+	await save(page).click();
+	await expect(saved(page)).toBeVisible();
+	for (const id of ids) await page.request.delete(`/api/v1/albums/${id}`, { headers: HEADERS });
 });

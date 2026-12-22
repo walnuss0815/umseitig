@@ -16,6 +16,8 @@
 		type TagOut,
 		type UserOut
 	} from '#lib/api/client.js';
+	import { rememberAlbums } from '#lib/albums/recent.js';
+	import AlbumPicker from '#lib/components/albums/AlbumPicker.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ConflictDialog, { type Row } from '#lib/components/ConflictDialog.svelte';
 	import AiActions from '#lib/components/review/AiActions.svelte';
@@ -104,6 +106,7 @@
 	const albumNames = $derived(
 		new Map([...photo.albums, ...albums].map((album) => [album.id, album.name]))
 	);
+	const pickable = $derived([...albumNames].map(([id, name]) => ({ id, name })));
 	// The date text is read against the album the backend uses when it saves: the one the photo was
 	// imported into, else the only one.
 	const dateAlbum = $derived(
@@ -149,6 +152,11 @@
 				body: toPatch(sent, fields, photo.version)
 			});
 			if (data) {
+				if (fields.includes('albums'))
+					rememberAlbums(
+						user.id,
+						sent.albums.filter((album) => !base.albums.includes(album))
+					);
 				follow(data, sent);
 				toast.success(m.photopage_saved());
 			} else if (response.status === 409) {
@@ -558,28 +566,21 @@
 				readonly={!canEdit}
 			/>
 
-			<fieldset class="grid gap-1">
-				<legend class="mb-1 text-sm font-medium">{m.photopage_field_albums()}</legend>
-				{#if canEdit}
-					{#each albums as album (album.id)}
-						<label class="flex min-h-11 items-center gap-2 text-sm md:min-h-8">
-							<input
-								type="checkbox"
-								class="size-5 shrink-0"
-								value={album.id}
-								bind:group={form.albums}
-							/>
-							<span class="break-words">{album.name}</span>
-						</label>
-					{:else}
-						<p class="text-sm text-muted-foreground">{m.photopage_albums_none()}</p>
-					{/each}
-				{:else}
+			{#if canEdit}
+				<AlbumPicker
+					albums={pickable}
+					bind:value={form.albums}
+					userId={user.id}
+					label={m.photopage_field_albums()}
+				/>
+			{:else}
+				<fieldset class="grid gap-1">
+					<legend class="mb-1 text-sm font-medium">{m.photopage_field_albums()}</legend>
 					<p class="text-sm">
 						{photo.albums.map((album) => album.name).join(', ') || m.photopage_none()}
 					</p>
-				{/if}
-			</fieldset>
+				</fieldset>
+			{/if}
 
 			{#if canEdit}
 				<div class="flex flex-wrap items-center gap-3">

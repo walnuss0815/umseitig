@@ -891,5 +891,9 @@
 	"nav_admin": "Verwaltung",
 	"admin_tabs": "Bereiche der Verwaltung",
 	"settings_account": "Konto",
-	"settings_tabs": "Bereiche der Einstellungen"
+	"settings_tabs": "Bereiche der Einstellungen",
+	"albums_search": "Alben suchen",
+	"albums_remove": "{name} entfernen",
+	"albums_recent": "Zuletzt verwendet",
+	"albums_no_match": "Kein Album passt"
 }
