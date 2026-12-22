@@ -51,18 +51,12 @@ def queue_completion(db: Session, target: Photo | Album) -> None:
         _queue(db, isinstance(target, Photo), target.id, target.version, _reader(db))
 
 
-def schedule_places_backfill(db: Session) -> None:
+def schedule_places_backfill(db: Session, key: str = "places.backfill") -> None:
     if get_setting(db, MARKER, None) is None:
-        enqueue(
-            db,
-            "places.backfill",
-            {},
-            priority=Priority.MAINTENANCE,
-            dedupe_key="places.backfill",
-        )
+        enqueue(db, "places.backfill", {}, priority=Priority.MAINTENANCE, dedupe_key=key)
 
 
-def _newest(db: Session) -> datetime | None:
+def newest_place(db: Session) -> datetime | None:
     return db.scalar(select(func.max(CustomPlace.updated_at)))
 
 
@@ -74,7 +68,7 @@ def backfill_job(_: dict[str, Any]) -> None:
     engine = make_engine(get_settings().database_url)
     try:
         with Session(engine) as db, db.begin():
-            started = _newest(db)
+            started = newest_place(db)
             reader = _reader(db)
         for model in (Photo, Album):
             conditions = [
@@ -100,7 +94,7 @@ def backfill_job(_: dict[str, Any]) -> None:
             if db.get_bind().dialect.name == "postgresql":
                 # waits for a create that is still committing, so that its place is seen below
                 db.execute(text("LOCK TABLE custom_place IN SHARE MODE"))
-            newest = _newest(db)
+            newest = newest_place(db)
             if newest is None or (started is not None and newest <= started):
                 set_setting(db, MARKER, True, None)
             else:
@@ -110,7 +104,7 @@ def backfill_job(_: dict[str, Any]) -> None:
                     "places.backfill",
                     {},
                     priority=Priority.MAINTENANCE,
-                    dedupe_key=f"places.backfill:{newest.isoformat()}",
+                    dedupe_key=f"places.backfill:{newest}",
                 )
     finally:
         engine.dispose()

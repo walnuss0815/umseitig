@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, SessionTransaction
 
 from tests.jobhelpers import queued
 from tests.modelhelpers import add_reader
@@ -145,19 +145,20 @@ def test_a_backfill_commits_in_chunks_and_queues_every_target_once(
     monkeypatch.setattr(backfill, "CHUNK", 2)
     commits: list[Session] = []
 
-    def count(session: Session) -> None:
-        commits.append(session)
+    def count(session: Session, transaction: SessionTransaction) -> None:
+        if transaction.parent is None:  # not the savepoint of each enqueue
+            commits.append(session)
 
-    event.listen(Session, "after_commit", count)
+    event.listen(Session, "after_transaction_end", count)
     try:
         run_backfill()
     finally:
-        event.remove(Session, "after_commit", count)
+        event.remove(Session, "after_transaction_end", count)
     found = {p["photo_id"] for p in queued(db, "suggest.photo")}
     found |= {p["album_id"] for p in queued(db, "suggest.album")}
     assert found == ids
     assert len(queued(db, "suggest.photo")) == 5
-    assert len(commits) >= 6  # started, three photo chunks, the album chunk, the end
+    assert len(commits) == 6  # started, three photo chunks, the album chunk, the end
 
 
 def test_a_second_backfill_makes_no_second_suggestion(
@@ -252,6 +253,19 @@ def test_only_a_changed_name_or_alias_resets_the_backfill(
     assert r.status_code == 200
     db.expire_all()
     assert db.get(AppSetting, MARKER) is None
+    assert queued(db, "places.backfill") == [{}]
+
+
+def test_a_rename_while_the_backfill_is_running_queues_another_one(
+    db: Session, login_as: Callable[[str], TestClient]
+) -> None:
+    editor = login_as("editor")
+    place = editor.post("/api/v1/custom-places", json=BODY).json()
+    db.query(Job).delete()
+    db.add(Job(type="places.backfill", state="running", dedupe_key="places.backfill", priority=50))
+    db.commit()
+    r = editor.patch(f"/api/v1/custom-places/{place['id']}", json={"version": 1, "name": "Oma"})
+    assert r.status_code == 200
     assert queued(db, "places.backfill") == [{}]
 
 
