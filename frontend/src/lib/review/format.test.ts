@@ -75,6 +75,7 @@ test('the source names the reader and its model, the period or the check', () =>
 		'orientation check'
 	);
 	expect(sourceText(sug('date', date, { origin: 'album_period' }))).toBe('album period');
+	expect(sourceText(sug('place', {}, { origin: 'lookup', sources: [] }))).toBe('place database');
 	expect(sourceText(sug('period', {}, { album_id: 'a', sources: [reader('reader_2', 'b')] }))).toBe(
 		'envelope, reader 2 (b)'
 	);
@@ -113,6 +114,31 @@ test('candidates tell the place, the name that was read and the size', () => {
 		population: 640000
 	} as Parameters<typeof candidateText>[0];
 	expect(candidateText(c, 'en')).toBe('Wrocław, Lower Silesia, PL (Breslau) · 640,000 inhabitants');
+});
+
+test('a custom place is told by its name and the name that matched', () => {
+	const c = {
+		name: "Grandma's house",
+		admin1: null,
+		country: null,
+		matched_name: "Oma's",
+		source: 'custom',
+		match: 'exact'
+	} as Parameters<typeof candidateText>[0];
+	expect(candidateText(c, 'en')).toBe("Grandma's house (Oma's)");
+});
+
+test('a prefix match is listed under the name that matched', () => {
+	const c = {
+		name: 'Wrocław',
+		admin1: 'Lower Silesia',
+		country: 'PL',
+		matched_name: 'Breslau',
+		population: 640000,
+		source: 'geonames',
+		match: 'prefix'
+	} as Parameters<typeof candidateText>[0];
+	expect(candidateText(c, 'en')).toBe('Breslau — Wrocław, Lower Silesia, PL · 640,000 inhabitants');
 });
 
 test('an edit starts from what a person reads and ends as the API takes it', () => {

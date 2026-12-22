@@ -80,6 +80,7 @@ export const agrees = (s: Pick<SuggestionOut, 'value'>) => valueOf(s).agreement 
 
 export function sourceText(s: Pick<SuggestionOut, 'origin' | 'sources' | 'album_id'>): string {
 	if (s.origin === 'album_period') return m.review_source_period();
+	if (s.origin === 'lookup') return m.review_source_lookup();
 	if (s.sources.length === 0) return m.review_source_none();
 	return s.sources
 		.map((source) =>
@@ -98,12 +99,21 @@ export function candidatesOf(s: Pick<SuggestionOut, 'candidates'>): Candidate[] 
 	return (s.candidates ?? []) as unknown as Candidate[];
 }
 
-// "Wrocław, Lower Silesia, PL" with the name the text used when it is another one: "(Breslau)".
+// "Wrocław, Lower Silesia, PL (Breslau) · 640,000 inhabitants": the name the text used follows the
+// place, or comes first ("Breslau — Wrocław, …") when only its start was typed. A custom place has
+// no country and no size.
 export function candidateText(c: Candidate, locale = getLocale()): string {
 	const place = [c.name, c.admin1, c.country].filter(Boolean).join(', ');
-	const as = c.matched_name && c.matched_name !== c.name ? ` (${c.matched_name})` : '';
+	const other = Boolean(c.matched_name) && c.matched_name !== c.name;
+	const lead = other && c.match === 'prefix';
+	const text = lead
+		? `${c.matched_name} — ${place}`
+		: other
+			? `${place} (${c.matched_name})`
+			: place;
+	if (c.source === 'custom') return text;
 	const people = new Intl.NumberFormat(locale).format(c.population);
-	return `${place}${as} · ${m.review_population({ people })}`;
+	return `${text} · ${m.review_population({ people })}`;
 }
 
 // The value of the field the suggestion is for, as text, or null while there is none.
