@@ -166,7 +166,11 @@ def _show_clean(db: Session, file_ids: list[UUID]) -> None:
     warned = {s.source_file_id for s, _ in _loose_warnings(sides)}
     for file_id in file_ids:
         ids = [s.photo_id for s in sides if s.source_file_id == file_id and s.photo_id]
-        db.execute(update(Photo).where(Photo.id.in_(ids)).values(visible=file_id not in warned))
+        db.execute(
+            update(Photo)
+            .where(Photo.id.in_(ids))
+            .values(visible=file_id not in warned, searched_side_id=None, searched_version=None)
+        )
         if file_id not in warned:
             enqueue_photo_readings(db, ids)
     schedule_search(db)
@@ -439,7 +443,11 @@ def _settle(db: Session, session: ImportSession) -> None:
     own = select(PhotoSide.photo_id).where(
         PhotoSide.source_file_id.in_(list(rows.files)), PhotoSide.photo_id.is_not(None)
     )
-    db.execute(update(Photo).where(Photo.id.in_(own)).values(visible=True))
+    db.execute(
+        update(Photo)
+        .where(Photo.id.in_(own))
+        .values(visible=True, searched_side_id=None, searched_version=None)
+    )
     enqueue_photo_readings(db, list(db.scalars(own)))
     schedule_search(db)
 

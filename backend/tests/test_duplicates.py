@@ -456,7 +456,7 @@ def test_a_pair_marked_not_a_duplicate_is_not_created_again(db: Session) -> None
     keep, lose = seed(db), seed(db)
     pair_of(db, keep, lose, state="not_duplicate")
     a, b = sorted((keep.id, lose.id))
-    found = [Candidate(i, utcnow(), False, None, None, 0, None) for i in (a, b)]
+    found = [Candidate(i, utcnow(), False, None, None, 0, None, i, None) for i in (a, b)]
 
     store(db, found, {(a, b): ("similar", 0, 0)})
 
@@ -1191,7 +1191,7 @@ def test_pair_rows_are_read_and_locked_in_key_order(api: TestClient, db: Session
 def test_the_search_updates_pairs_in_key_order(db: Session, engine: Any) -> None:
     keep, lose = two(db, {}, {})
     a, b = sorted((keep.id, lose.id))
-    found = [Candidate(i, utcnow(), False, None, None, 0, None) for i in (a, b)]
+    found = [Candidate(i, utcnow(), False, None, None, 0, None, i, None) for i in (a, b)]
     seen: list[str] = []
 
     def listener(_c: object, _cur: object, statement: str, *_a: object) -> None:

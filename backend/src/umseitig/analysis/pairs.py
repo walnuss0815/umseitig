@@ -1,14 +1,16 @@
 import itertools
 import logging
+import os
+import socket
 from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import numpy as np
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import bindparam, delete, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, aliased
 
@@ -17,6 +19,8 @@ from umseitig.analysis.hash import THRESHOLD, distances, distances_from, pack
 from umseitig.analysis.schedule import enqueue_analysis
 from umseitig.config import get_settings
 from umseitig.db import make_engine
+from umseitig.jobs.locks import acquire_lock, release_lock
+from umseitig.jobs.queue import RetryLater
 from umseitig.jobs.registry import register
 from umseitig.models import DuplicatePair, Photo, PhotoSide, SourceFile
 from umseitig.models import now as utcnow
@@ -24,6 +28,9 @@ from umseitig.models import now as utcnow
 log = logging.getLogger(__name__)
 
 BATCH = 500
+SEARCH_LOCK = "duplicate_search"
+LOCK_TTL = timedelta(minutes=10)
+RETRY_AFTER = timedelta(seconds=5)
 
 
 @dataclass(frozen=True)
@@ -35,9 +42,9 @@ class Candidate:
     sha256: str | None
     page_index: int
     hashes: tuple[str, ...] | None
-    side_id: UUID | None = None
-    version: int | None = None  # the analysed_version of the hashes
-    searched: bool = False  # compared against the library at this version already
+    side_id: UUID
+    version: int | None  # the analysed_version of the hashes
+    searched: bool = False  # this front at this version was held against the library already
 
 
 def delete_pairs(db: Session, photo_ids: Collection[UUID]) -> None:
@@ -68,7 +75,15 @@ def _candidates(db: Session) -> list[Candidate]:
     """The visible, not trashed photos in id order; queues the analysis of those that lack one."""
     front, back = aliased(PhotoSide), aliased(PhotoSide)
     rows = db.execute(
-        select(Photo.id, Photo.scanned_at, front, back.id, SourceFile.sha256)
+        select(
+            Photo.id,
+            Photo.scanned_at,
+            front,
+            back.id,
+            SourceFile.sha256,
+            Photo.searched_side_id,
+            Photo.searched_version,
+        )
         .join(front, (front.photo_id == Photo.id) & (front.kind == "front"))
         .join(SourceFile, SourceFile.id == front.source_file_id)
         .outerjoin(back, (back.photo_id == Photo.id) & (back.kind == "back"))
@@ -76,7 +91,7 @@ def _candidates(db: Session) -> list[Candidate]:
         .execution_options(populate_existing=True)
     ).all()
     found = []
-    for photo_id, scanned_at, side, back_id, sha256 in rows:
+    for photo_id, scanned_at, side, back_id, sha256, searched_side, searched_version in rows:
         current = side.analysed_version == side.edit_version and side.hash_0 is not None
         if not current:
             enqueue_analysis(db, side.id, side.edit_version)
@@ -93,7 +108,7 @@ def _candidates(db: Session) -> list[Candidate]:
                 else None,
                 side.id,
                 side.analysed_version,
-                current and side.searched_version == side.analysed_version,
+                current and (searched_side, searched_version) == (side.id, side.analysed_version),
             )
         )
     return sorted(found, key=lambda c: c.photo_id)
@@ -206,22 +221,51 @@ def store(db: Session, found: list[Candidate], pairs: Found) -> int:
     return added
 
 
+def _mark(db: Session, found: list[Candidate], fresh: list[Candidate]) -> None:
+    """Records the compared fronts on their photos, in id order like every writer of photos.
+
+    A photo that is hidden or trashed by now is not marked, and one whose front has no current
+    analysis loses its mark: the photos compared meanwhile did not see it, so it must be held
+    against the library again.
+    """
+    rows = [{"p": c.photo_id, "s": c.side_id, "v": c.version} for c in fresh]
+    mark = (
+        update(Photo)
+        .where(Photo.id == bindparam("p"), Photo.visible.is_(True), Photo.deleted_at.is_(None))
+        .values(searched_side_id=bindparam("s"), searched_version=bindparam("v"))
+        .values(updated_at=Photo.updated_at)  # a mark is no edit
+    )
+    for start in range(0, len(rows), BATCH):
+        db.connection().execute(mark, rows[start : start + BATCH])
+    unanalysed = [c.photo_id for c in found if c.hashes is None]
+    for start in range(0, len(unanalysed), BATCH):
+        marked = (
+            select(Photo.id)
+            .where(
+                Photo.id.in_(unanalysed[start : start + BATCH]), Photo.searched_side_id.is_not(None)
+            )
+            .order_by(Photo.id)
+            .with_for_update()
+        )
+        ids = list(db.scalars(marked))
+        db.execute(
+            update(Photo)
+            .where(Photo.id.in_(ids))
+            .values(searched_side_id=None, searched_version=None, updated_at=Photo.updated_at)
+        )
+    db.commit()
+
+
 def find_pairs(db: Session) -> int:
     """Adds the pairs not yet known and returns how many; never touches an existing pair.
 
     Three steps, so no transaction stays open during the comparison: read the candidates and queue
-    their missing analyses, compare, insert. Only the photos not compared at their current analysis
-    yet are held against the library; a photo that leaves the candidates is compared again when it
-    returns, as photos may have come meanwhile.
+    their missing analyses, compare, insert. Only the photos whose front was not compared at its
+    current analysis yet are held against the library; the others are known from earlier searches.
+    The mark is cleared when a photo comes back from the trash or is shown again.
     """
     found = _candidates(db)
     known = {tuple(row) for row in db.execute(select(DuplicatePair.photo_a, DuplicatePair.photo_b))}
-    gone = select(Photo.id).where(or_(Photo.visible.is_(False), Photo.deleted_at.is_not(None)))
-    db.execute(
-        update(PhotoSide)
-        .where(PhotoSide.photo_id.in_(gone), PhotoSide.searched_version.is_not(None))
-        .values(searched_version=None)
-    )
     db.commit()
     fresh = [c for c in found if c.hashes and not c.searched]
     pairs = {
@@ -230,18 +274,7 @@ def find_pairs(db: Session) -> int:
         if key not in known
     }
     added = store(db, found, pairs)
-    for version in {c.version for c in fresh}:
-        ids = [c.side_id for c in fresh if c.version == version]
-        for start in range(0, len(ids), BATCH):
-            db.execute(
-                update(PhotoSide)
-                .where(
-                    PhotoSide.id.in_(ids[start : start + BATCH]),
-                    PhotoSide.analysed_version == version,
-                )
-                .values(searched_version=version)
-            )
-    db.commit()
+    _mark(db, found, fresh)
     return added
 
 
@@ -249,6 +282,13 @@ def find_pairs(db: Session) -> int:
 def search_job(_: dict[str, Any]) -> None:
     settings = get_settings()
     engine = make_engine(settings.database_url)
+    holder = f"{socket.gethostname()}:{os.getpid()}:{uuid4()}"
+    # a search marks what it compared, so a second one at the same time could mark what it never saw
+    # shortcut: the lock times out after 10 minutes, a search of a library of 100,000 photos that
+    # needs longer may overlap with the next one; renew the lock while it runs if that is seen
+    if not acquire_lock(engine, SEARCH_LOCK, holder, LOCK_TTL, datetime.now(UTC)):
+        engine.dispose()
+        raise RetryLater(RETRY_AFTER)
     try:
         with Session(engine) as db:
             log.info("duplicate search found %d new pairs", find_pairs(db))
@@ -257,4 +297,7 @@ def search_job(_: dict[str, Any]) -> None:
             enqueue_missing_orientations(db, settings.orientation_model)
             db.commit()
     finally:
-        engine.dispose()
+        try:
+            release_lock(engine, SEARCH_LOCK, holder)
+        finally:
+            engine.dispose()

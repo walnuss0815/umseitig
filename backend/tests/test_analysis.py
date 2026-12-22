@@ -23,10 +23,12 @@ from umseitig.analysis.pairs import Candidate, delete_pairs, find_pairs, suggest
 from umseitig.analysis.quality import RESCAN_BELOW
 from umseitig.analysis.schedule import schedule_search
 from umseitig.config import Settings
+from umseitig.imports import sessions
 from umseitig.imports.sessions import delete_photos
-from umseitig.jobs.queue import Priority, claim, enqueue
+from umseitig.jobs.locks import acquire_lock, release_lock
+from umseitig.jobs.queue import Priority, RetryLater, claim, enqueue
 from umseitig.library import trash
-from umseitig.models import DuplicatePair, Job, Photo, PhotoSide, SourceFile, User
+from umseitig.models import DuplicatePair, Job, Photo, PhotoSide, SourceFile, User, WorkerLock
 from umseitig.storage import child, previews
 from umseitig.storage.originals import store_original
 
@@ -441,6 +443,8 @@ def candidate(**fields: object) -> Candidate:
         "sha256": None,
         "page_index": 0,
         "hashes": None,
+        "side_id": UUID(int=1),
+        "version": None,
     }
     return Candidate(**{"photo_id": UUID(int=1), **values, **fields})  # type: ignore[arg-type]
 
@@ -1080,13 +1084,15 @@ def seeded_library(count: int = 80) -> list[Candidate]:
 
 def test_comparing_only_the_fresh_photos_finds_what_a_full_comparison_finds_for_them() -> None:
     library = seeded_library()
-    fresh = {c.photo_id for c in random.Random(3).sample(library, 12)}  # noqa: S311
     full = pairs.compare(library)
+    fresh = {c.photo_id for c in random.Random(3).sample(library, 12)}  # noqa: S311
+    fresh |= set(next(iter(full)))  # both photos of a pair are fresh
     expected = {key: v for key, v in full.items() if fresh & set(key)}
 
     assert pairs.compare(library, fresh) == expected
     assert any(a in fresh for a, _ in expected) and any(b in fresh for _, b in expected)
     assert len(expected) > 3 and len(expected) < len(full)
+    assert any(a in fresh and b in fresh for a, b in expected)
     assert pairs.compare(library, set()) == {}
 
 
@@ -1112,6 +1118,12 @@ def test_a_search_with_one_new_photo_compares_each_photo_once(
     assert sum(rows) == len(library) * (len(library) - 1) // 2
 
 
+def marked(db: Session, photo: Photo) -> tuple[UUID | None, int | None]:
+    db.expire_all()
+    row = db.get_one(Photo, photo.id)
+    return row.searched_side_id, row.searched_version
+
+
 def test_the_search_holds_only_new_photos_against_the_library_and_keeps_known_pairs(
     db: Session,
     settings: Settings,
@@ -1130,7 +1142,7 @@ def test_the_search_holds_only_new_photos_against_the_library_and_keeps_known_pa
     seen: list[set[UUID]] = []
     real = pairs.compare
 
-    def watch(found: list[Candidate], fresh: set[UUID] | None = None) -> object:
+    def watch(found: list[Candidate], fresh: Collection[UUID] | None = None) -> object:
         if fresh is not None:
             seen.append(set(fresh))
         return real(found, fresh)
@@ -1144,26 +1156,169 @@ def test_the_search_holds_only_new_photos_against_the_library_and_keeps_known_pa
     analyse(db, new)
     assert find_pairs(db) == 2
     assert seen[-1] == {new.id}
-    assert pair_of(db, one, two) is not None and pair_of(db, one, two).state == "not_duplicate"  # type: ignore[union-attr]
+    old = pair_of(db, one, two)
+    assert old is not None and old.state == "not_duplicate"
     assert pair_of(db, one, new) is not None and pair_of(db, two, new) is not None
+    assert marked(db, new) == (front_of(db, new).id, 0)
 
 
-def test_a_photo_that_was_trashed_is_held_against_the_library_again_when_it_returns(
-    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+def test_a_photo_restored_from_the_trash_is_held_against_the_library_again(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    make_user: Callable[..., User],
 ) -> None:
     away = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
     add_photo(db, settings, save(fronts[2], tmp_path, "b.png"))
     analyse(db, *db.scalars(select(Photo)).all())
     assert find_pairs(db) == 0
+    assert marked(db, away)[0] is not None
     db.execute(update(Photo).where(Photo.id == away.id).values(deleted_at=T0))
     db.commit()
-    assert find_pairs(db) == 0
-
     new = add_photo(db, settings, save(turned(180)(fronts[1]), tmp_path, "c.png"))
     analyse(db, new)
     assert find_pairs(db) == 0
-    db.execute(update(Photo).where(Photo.id == away.id).values(deleted_at=None))
+
+    assert trash.restore(db, make_user("editor"), [away.id], []) == (None, [])
+    db.commit()
+
+    assert marked(db, away) == (None, None)
+    assert find_pairs(db) == 1
+    assert pair_of(db, away, new) is not None
+
+
+def test_showing_a_photo_again_clears_its_mark(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    photo = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    analyse(db, photo)
+    find_pairs(db)
+    assert marked(db, photo)[0] is not None
+    db.execute(update(Photo).where(Photo.id == photo.id).values(visible=False))
+    db.commit()
+
+    sessions._show_clean(db, [front_of(db, photo).source_file_id])
+    db.commit()
+
+    assert marked(db, photo) == (None, None)
+
+
+def test_a_front_that_is_restored_as_a_new_photo_is_compared_with_the_library(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    make_user: Callable[..., User],
+) -> None:
+    photo = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    analyse(db, photo)
+    assert find_pairs(db) == 0
+    side = front_of(db, photo)
+    db.execute(update(Photo).where(Photo.id == photo.id).values(deleted_at=T0))
+    db.execute(
+        update(PhotoSide)
+        .where(PhotoSide.id == side.id)
+        .values(kind="pending", photo_id=None, discarded_at=T0)
+    )
+    db.commit()
+    twin = add_photo(db, settings, save(crop_copy(fronts[1]), tmp_path, "b.png"))
+    analyse(db, twin)
+    assert find_pairs(db) == 0
+
+    assert trash.restore(db, make_user("editor"), [], [side.id]) == (None, [])
     db.commit()
 
     assert find_pairs(db) == 1
-    assert pair_of(db, away, new) is not None
+    (pair,) = all_pairs(db)
+    assert twin.id in (pair.photo_a, pair.photo_b)
+
+
+def swap_sides(db: Session, photo: Photo) -> None:
+    sides = {s.kind: s for s in db.scalars(select(PhotoSide).where(PhotoSide.photo_id == photo.id))}
+    front, back = sides["front"], sides["back"]
+    back.photo_id = None  # one step at a time, as the swap of the check does
+    db.flush()
+    front.kind = "back"
+    db.flush()
+    back.kind, back.photo_id = "front", photo.id
+    db.commit()
+
+
+def test_a_photo_whose_front_was_swapped_away_and_back_is_compared_again(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    photo = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"), back=True)
+    analyse(db, photo)
+    assert find_pairs(db) == 0
+    swap_sides(db, photo)  # the back has no analysis
+    twin = add_photo(db, settings, save(crop_copy(fronts[1]), tmp_path, "b.png"))
+    analyse(db, twin)
+    assert find_pairs(db) == 0
+    assert marked(db, photo) == (None, None)
+
+    swap_sides(db, photo)
+
+    assert find_pairs(db) == 1
+    assert pair_of(db, photo, twin) is not None
+
+
+def test_a_photo_that_is_trashed_during_the_search_is_not_marked(
+    db: Session,
+    settings: Settings,
+    fronts: list[Image.Image],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kept = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    going = add_photo(db, settings, save(fronts[2], tmp_path, "b.png"))
+    analyse(db, kept, going)
+    real = pairs.compare
+
+    def trash_meanwhile(found: list[Candidate], fresh: Collection[UUID] | None = None) -> object:
+        with Session(db.get_bind()) as other:
+            other.execute(update(Photo).where(Photo.id == going.id).values(deleted_at=T0))
+            other.commit()
+        return real(found, fresh)
+
+    monkeypatch.setattr(pairs, "compare", trash_meanwhile)
+
+    find_pairs(db)
+
+    assert marked(db, going) == (None, None)
+    assert marked(db, kept)[0] is not None
+
+
+def test_a_second_search_waits_while_one_runs(
+    db: Session, settings: Settings, fronts: list[Image.Image], tmp_path: Path
+) -> None:
+    one = add_photo(db, settings, save(fronts[1], tmp_path, "a.png"))
+    two = add_photo(db, settings, save(crop_copy(fronts[1]), tmp_path, "b.png"))
+    analyse(db, one, two)
+    engine = db.get_bind()
+    assert isinstance(engine, Engine)
+    assert acquire_lock(engine, pairs.SEARCH_LOCK, "other", timedelta(minutes=1), datetime.now(UTC))
+
+    with pytest.raises(RetryLater):
+        pairs.search_job({})
+
+    assert all_pairs(db) == [] and marked(db, one) == (None, None)
+    release_lock(engine, pairs.SEARCH_LOCK, "other")
+    pairs.search_job({})
+    assert len(all_pairs(db)) == 1
+    pairs.search_job({})  # the lock of the last one is gone
+    assert marked(db, one)[0] is not None
+
+
+def test_the_search_lock_is_released_when_the_search_fails(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_: Session) -> int:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(pairs, "find_pairs", fail)
+
+    with pytest.raises(RuntimeError):
+        pairs.search_job({})
+
+    assert db.get(WorkerLock, pairs.SEARCH_LOCK) is None

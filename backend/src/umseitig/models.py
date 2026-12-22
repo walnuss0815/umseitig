@@ -228,6 +228,10 @@ class Photo(Base):
     longitude: Mapped[float | None] = mapped_column(Float)
     place_id: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
+    # the front side and its analysed_version the duplicate search compared this photo at; none
+    # while the photo is new, back from the trash or newly shown, or has no analysed front
+    searched_side_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    searched_version: Mapped[int | None] = mapped_column(Integer)
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     deleted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
@@ -384,8 +388,6 @@ class PhotoSide(Base):
     quality_total: Mapped[float | None] = mapped_column(Float)
     # the edit_version the hashes and quality values were computed for
     analysed_version: Mapped[int | None] = mapped_column(Integer)
-    # the analysed_version the duplicate search compared this side at; none when not searched yet
-    searched_version: Mapped[int | None] = mapped_column(Integer)
     position: Mapped[int | None] = mapped_column(Integer)
     discarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     discarded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))

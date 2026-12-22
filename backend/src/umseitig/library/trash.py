@@ -174,6 +174,7 @@ def restore(
         return (409, "merged_since", waiting, []), []
     for photo in photos:
         photo.deleted_at = photo.deleted_by = None
+        photo.searched_side_id = photo.searched_version = None  # photos came while it was away
         photo.version += 1
     for side in sides:
         side.discarded_at = side.discarded_by = None
