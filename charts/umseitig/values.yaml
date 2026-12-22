@@ -41,7 +41,8 @@ oidc:
   viewerGroups: ""
   buttonLabel: ""
 
-# additional container environment, e.g. UMSEITIG_POLL_SECONDS or UMSEITIG_MAX_FILE_MB
+# additional container environment, e.g. UMSEITIG_POLL_SECONDS or UMSEITIG_MAX_FILE_MB;
+# UMSEITIG_IMPORT_POLLING=true for volumes where inotify sees nothing (NFS, SMB)
 extraEnv: []
 
 podAnnotations: {}

@@ -1,7 +1,9 @@
 import errno
 import os
 import shutil
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event, select
 from sqlalchemy.orm import Session
 
+from tests.test_worker_kill import wait_for
 from umseitig.config import Settings
 from umseitig.imports import watcher
 from umseitig.imports.folders import FOLDER_ERRORS_KEY
@@ -19,6 +22,7 @@ from umseitig.imports.watcher import (
     NEVER_READY,
     _first_sighting,
     _follow,
+    run_watcher,
     scan_once,
 )
 from umseitig.models import AppSetting, ImportSession, Job, SourceFile, User
@@ -735,3 +739,134 @@ def test_folder_that_cannot_be_read_reports_no_os_text(
     errors: dict[str, str] = {}
     assert watcher._list_folder(tmp_path, "import", errors) is None
     assert errors == {"import": "folder cannot be read"}
+
+
+# --- the loop ----------------------------------------------------------------------------------
+
+
+def start_watcher(settings: Settings) -> tuple[threading.Event, threading.Thread]:
+    stop = threading.Event()
+    thread = threading.Thread(target=run_watcher, args=(settings, stop, "w"), daemon=True)
+    thread.start()
+    return stop, thread
+
+
+@pytest.fixture
+def running() -> Iterator[list[tuple[threading.Event, threading.Thread]]]:
+    watchers: list[tuple[threading.Event, threading.Thread]] = []
+    yield watchers
+    for stop, _ in watchers:
+        stop.set()
+    for _, thread in watchers:
+        thread.join(10)
+
+
+def count_rows(db: Session) -> int:
+    db.expire_all()
+    return len(list(db.scalars(select(SourceFile))))
+
+
+def test_an_event_wakes_the_scan_at_once(
+    engine: Engine,
+    settings: Settings,
+    db: Session,
+    photo: Path,
+    running: list[tuple[threading.Event, threading.Thread]],
+) -> None:
+    settings.poll_seconds, settings.stable_seconds = 30, 600  # only an event explains a fast pickup
+    running.append(start_watcher(settings))
+    time.sleep(1)  # the first scan and the watch are up
+    started = time.monotonic()
+    drop(settings.import_dir, photo)
+    wait_for("the first sighting", lambda: count_rows(db) == 1, 5)
+    assert time.monotonic() - started < 2
+
+
+def test_a_folder_made_after_the_start_is_watched_too(
+    engine: Engine,
+    settings: Settings,
+    db: Session,
+    photo: Path,
+    make_user: Callable[..., User],
+    running: list[tuple[threading.Event, threading.Thread]],
+) -> None:
+    settings.poll_seconds, settings.stable_seconds = 30, 600
+    user = make_user("editor", username="late")
+    running.append(start_watcher(settings))
+    time.sleep(1)
+    folder = settings.import_dir / "late"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir()  # made (again) after the start
+    time.sleep(0.5)
+    started = time.monotonic()
+    drop(folder, photo)
+    wait_for("the sighting in the new folder", lambda: count_rows(db) == 1, 5)
+    assert time.monotonic() - started < 2
+    assert db.scalars(select(SourceFile)).one().imported_by == user.id
+
+
+def test_scans_follow_events_pending_files_and_the_full_scan(
+    engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop, calls, pending = threading.Event(), [], [False, True, False, False]
+
+    def fake_scan(*a: Any) -> bool:
+        calls.append(1)
+        return pending.pop(0)
+
+    monkeypatch.setattr(watcher, "scan_once", fake_scan)
+
+    def fake_watch(*a: Any, **k: Any) -> Iterator[set[tuple[int, str]]]:
+        yield from (set(), {(1, "x")}, set(), set())
+        stop.set()
+
+    monkeypatch.setattr(watcher, "watch", fake_watch)
+    run_watcher(settings, stop, "w")
+    # the start, the event, the timeout right after a pending pass; the idle timeouts scan nothing
+    assert len(calls) == 3
+    monkeypatch.setattr(watcher, "FULL_SCAN", timedelta(0))
+    stop.clear()
+    calls.clear()
+    pending[:] = [False] * 5
+    run_watcher(settings, stop, "w")
+    assert len(calls) == 5  # with the full scan due, every timeout scans
+
+
+def test_polling_setting_never_starts_the_watch(
+    engine: Engine,
+    settings: Settings,
+    db: Session,
+    photo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    running: list[tuple[threading.Event, threading.Thread]],
+) -> None:
+    settings.import_polling, settings.poll_seconds, settings.stable_seconds = True, 1, 600
+
+    def forbidden(*a: Any, **k: Any) -> None:
+        pytest.fail("watch started")
+
+    monkeypatch.setattr(watcher, "watch", forbidden)
+    running.append(start_watcher(settings))
+    drop(settings.import_dir, photo)
+    wait_for("the polled sighting", lambda: count_rows(db) == 1, 5)
+
+
+def test_no_inotify_falls_back_to_polling(
+    engine: Engine,
+    settings: Settings,
+    db: Session,
+    photo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    running: list[tuple[threading.Event, threading.Thread]],
+) -> None:
+    settings.poll_seconds, settings.stable_seconds = 1, 600
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise OSError(errno.ENOSPC, "OS file watch limit reached")
+
+    monkeypatch.setattr(watcher, "watch", broken)
+    running.append(start_watcher(settings))
+    drop(settings.import_dir, photo)
+    wait_for("the polled sighting", lambda: count_rows(db) == 1, 5)
+    assert "checking it every" in caplog.text

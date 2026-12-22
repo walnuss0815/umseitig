@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy import Engine, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from watchfiles import watch
 
 from umseitig.config import Settings
 from umseitig.db import make_engine
@@ -38,6 +39,8 @@ LOCK_TTL = timedelta(seconds=30)
 NEVER_READY = timedelta(minutes=10)
 IGNORED_SUFFIXES = (".part", ".tmp")
 STABLE_PASSES = 2
+FULL_SCAN = timedelta(seconds=60)  # events can be missed (a full queue, a mount), so look anyway
+DEBOUNCE_MS = 500  # events of one copy arrive in bursts, they wake one scan
 
 type Listing = dict[str, os.stat_result]
 
@@ -271,8 +274,11 @@ def _record_errors(db: Session, errors: dict[str, str]) -> None:
     db.commit()
 
 
-def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
+def scan_once(engine: Engine, settings: Settings, now: datetime) -> bool:
+    """One pass over the folders; True while a file still waits to become ready (or the pass was
+    cut short), that is while the next pass has something to do without a new event."""
     started = time.monotonic()
+    pending = False
     with Session(engine) as db:
         users = db.execute(select(User.id, User.username).where(User.disabled_at.is_(None))).all()
     folders: list[tuple[Path, str, UUID | None]] = [(settings.import_dir, MAIN_LABEL, None)]
@@ -307,9 +313,12 @@ def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
         for user_id, path, stat in order:
             if (row := live.get(path)) is None:
                 _first_sighting(db, settings, now, path, stat, user_id)
+                pending = True
             else:
                 _follow(db, settings, now, row, stat)
+                pending |= row.state != "ready"
             if time.monotonic() - started > LOCK_TTL.total_seconds() / 2:
+                pending = True
                 break  # the lock is renewed once per pass; the next pass continues
         for path, row in live.items():
             if str(Path(path).parent) not in scanned:
@@ -319,19 +328,60 @@ def scan_once(engine: Engine, settings: Settings, now: datetime) -> None:
             elif row.state == "ready":
                 _sweep_stuck(db, settings, row)
         _record_errors(db, errors)
+    return pending
+
+
+def _scan(engine: Engine, settings: Settings, name: str) -> bool:
+    """A pass if this watcher holds the lock; True when the next should not wait for an event."""
+    now = datetime.now(UTC)
+    try:
+        if acquire_lock(engine, WATCHER_LOCK, name, LOCK_TTL, now):
+            return scan_once(engine, settings, now)
+    except Exception:
+        log.exception("folder scan failed")
+    return True  # another watcher holds the lock, or the pass failed: try again soon
+
+
+def _poll(engine: Engine, settings: Settings, stop: threading.Event, name: str) -> None:
+    while not stop.is_set():
+        _scan(engine, settings, name)
+        stop.wait(settings.poll_seconds)
+
+
+def _watch_events(engine: Engine, settings: Settings, stop: threading.Event, name: str) -> None:
+    settings.import_dir.mkdir(parents=True, exist_ok=True)
+    pending, last_full = _scan(engine, settings, name), time.monotonic()
+    for changes in watch(
+        settings.import_dir,
+        stop_event=stop,
+        debounce=DEBOUNCE_MS,
+        recursive=True,
+        rust_timeout=settings.poll_seconds * 1000,
+        yield_on_timeout=True,
+        ignore_permission_denied=True,
+        watch_filter=None,
+    ):
+        full = time.monotonic() - last_full >= FULL_SCAN.total_seconds()
+        if changes or pending or full:
+            pending = _scan(engine, settings, name)
+            if full:
+                last_full = time.monotonic()
 
 
 def run_watcher(settings: Settings, stop: threading.Event, name: str) -> None:
     engine = make_engine(settings.database_url)
     try:
-        while not stop.is_set():
-            now = datetime.now(UTC)
+        if not settings.import_polling:
             try:
-                if acquire_lock(engine, WATCHER_LOCK, name, LOCK_TTL, now):
-                    scan_once(engine, settings, now)
-            except Exception:
-                log.exception("folder scan failed")
-            stop.wait(settings.poll_seconds)
+                _watch_events(engine, settings, stop, name)
+            except (OSError, RuntimeError) as error:
+                log.warning(
+                    "cannot watch %s for changes (%s); checking it every %s s instead",
+                    settings.import_dir,
+                    error,
+                    settings.poll_seconds,
+                )
+        _poll(engine, settings, stop, name)
     finally:
         try:
             release_lock(engine, WATCHER_LOCK, name)

@@ -21,6 +21,7 @@ dependencies = [
     "joserfc",
     "prometheus-client",
     "onnxruntime",
+    "watchfiles",
 ]
 
 [project.scripts]

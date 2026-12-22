@@ -48,10 +48,17 @@ def test_env_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         Path("/export"),
     )
     assert (s.poll_seconds, s.max_file_mb, s.max_megapixels) == (3, 300, 200)
-    assert (s.stable_seconds, s.decode_timeout_seconds) == (30, 300)
+    assert (s.stable_seconds, s.decode_timeout_seconds) == (10, 300)
+    assert s.import_polling is False
     assert s.base_url is None
     assert s.trusted_proxies == []
     assert s.places_db == Path("/app/data/places.sqlite")
+
+
+def test_import_polling_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMSEITIG_SECRET_KEY", KEY)
+    monkeypatch.setenv("UMSEITIG_IMPORT_POLLING", "true")
+    assert Settings().import_polling is True
 
 
 def test_database_url_default(tmp_path: Path) -> None:

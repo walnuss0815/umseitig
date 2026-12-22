@@ -45,7 +45,8 @@ class Settings(BaseSettings):
     base_url: str | None = None
     poll_seconds: int = Field(3, gt=0)
     load_pause_seconds: int = Field(60, gt=0)
-    stable_seconds: int = Field(30, ge=0)  # 0 is valid: no quiet time needed
+    stable_seconds: int = Field(10, ge=0)  # 0 is valid: no quiet time needed
+    import_polling: bool = False  # check the import folders every poll_seconds, do not watch them
     decode_timeout_seconds: int = Field(300, gt=0)
     max_file_mb: int = Field(300, gt=0)
     max_megapixels: int = Field(200, gt=0)
