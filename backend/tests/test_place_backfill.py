@@ -19,6 +19,7 @@ from umseitig.export.settings import (
     set_template,
 )
 from umseitig.jobs import registry
+from umseitig.jobs.queue import Priority
 from umseitig.models import AppSetting, Job, Photo, Suggestion, User, now
 from umseitig.places import backfill
 from umseitig.places.backfill import MARKER, schedule_places_backfill
@@ -277,3 +278,18 @@ def test_export_settings_still_read_and_write(db: Session) -> None:
         "{caption}",
         7,
     )
+
+
+def test_a_save_is_completed_ahead_of_the_analysis_and_the_backfill_is_not(
+    db: Session, settings: Settings
+) -> None:
+    photo = photo_with(db, settings, "Breslau")
+    backfill.queue_completion(db, photo)
+    db.commit()
+    job = db.scalars(select(Job).where(Job.type == "suggest.photo")).one()
+    assert job.priority < Priority.ANALYSIS
+    db.delete(job)
+    db.commit()
+    run_backfill()
+    job = db.scalars(select(Job).where(Job.type == "suggest.photo")).one()
+    assert job.priority == Priority.AI

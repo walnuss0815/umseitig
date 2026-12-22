@@ -25,13 +25,20 @@ def _reader(db: Session) -> str | None:
     )
 
 
-def _queue(db: Session, photo: bool, target_id: UUID, version: int, reader: str | None) -> None:
+def _queue(
+    db: Session,
+    photo: bool,
+    target_id: UUID,
+    version: int,
+    reader: str | None,
+    priority: Priority = Priority.AI,
+) -> None:
     key = "photo_id" if photo else "album_id"
     enqueue(
         db,
         "suggest.photo" if photo else "suggest.album",
         {key: str(target_id)},
-        priority=Priority.AI,
+        priority=priority,
         dedupe_key=f"suggest:place:{target_id}:{version}",
     )
     if reader is not None:
@@ -48,7 +55,10 @@ def queue_completion(db: Session, target: Photo | Album) -> None:
     """Queues the exact lookup of a saved name that has no coordinates, and with a reader and at
     least one custom place the question which of them the name means."""
     if target.place_name and target.latitude is None:
-        _queue(db, isinstance(target, Photo), target.id, target.version, _reader(db))
+        # a person is waiting for it: ahead of the analysis of a whole import
+        _queue(
+            db, isinstance(target, Photo), target.id, target.version, _reader(db), Priority.IMPORT
+        )
 
 
 def schedule_places_backfill(db: Session, key: str = "places.backfill") -> None:

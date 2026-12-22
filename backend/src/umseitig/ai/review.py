@@ -275,6 +275,8 @@ def rotation_side(db: Session, photo: Photo, s: Suggestion) -> PhotoSide | None:
 
 def overwrites(db: Session, photo: Photo, s: Suggestion) -> bool:
     """Whether the open suggestion would replace a value that is not the analysis's own."""
+    if s.field == "place" and s.value_key.startswith("synonym:"):
+        return True  # what the AI took a saved name to mean always waits for a person
     if adds_coordinates_only(photo, s):
         return False
     side = rotation_side(db, photo, s) if s.field == "rotation" else None

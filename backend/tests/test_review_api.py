@@ -480,6 +480,44 @@ def test_a_completion_never_counts_once_the_photo_has_coordinates(
     assert not adds_coordinates_only(photo, place)
 
 
+def accept_all(editor: TestClient, photo: Photo, version: int) -> Any:
+    return editor.post(
+        f"/api/v1/photos/{photo.id}/suggestions/accept-all", json={"version": version}
+    )
+
+
+def test_accept_all_leaves_an_ai_place_match_but_takes_a_lookup(
+    db: Session, settings: Settings, login_as: Login, places_db: Path
+) -> None:
+    # the AI's reading of a saved name never goes in with Accept all, whoever set the name
+    ai = make_photo(db, settings, place_name="Oma's")
+    set_origin(db, ai.photo.id, "place", "auto", None)
+    db.add(
+        Suggestion(
+            photo_id=ai.photo.id,
+            field="place",
+            value={"name": "Oma's", "latitude": 51.1, "longitude": 17.0, "source": "custom"},
+            value_key="synonym:oma's:custom:x",
+            origin="model",
+            reading_ids=[],
+        )
+    )
+    db.commit()
+    editor = login_as("editor")
+    response = accept_all(editor, ai.photo, ai.photo.version)
+    assert response.status_code == 200 and response.json()["latitude"] is None
+    assert [x.field for x in suggestions(db, ai.photo)] == ["place"]  # still open
+
+    # a lookup completion only adds coordinates to the saved name, so it does
+    lookup = make_photo(db, settings, place_name="Breslau")
+    set_origin(db, lookup.photo.id, "place", "manual", None)
+    db.commit()
+    run(db, lookup.photo, places_db)
+    assert by_field(db, lookup.photo)["place"].origin == "lookup"
+    assert accept_all(editor, lookup.photo, lookup.photo.version).json()["latitude"] == 51.1
+    assert suggestions(db, lookup.photo, "place") == []
+
+
 def test_accept_an_unclear_place_without_a_choice_writes_the_name(
     db: Session, settings: Settings, login_as: Login, places_db: Path
 ) -> None:
