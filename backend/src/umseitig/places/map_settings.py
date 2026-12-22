@@ -47,8 +47,16 @@ def _current(db: Session) -> MapSettings:
 
 
 def _is_https(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme == "https" and bool(parts.netloc)
+    # what is checked is what is stored, so no whitespace or control character anywhere
+    if any(c.isspace() or not c.isprintable() for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018  # a bad port raises here
+    except ValueError:
+        return False
+    # userinfo would be shown to every viewer
+    return parts.scheme == "https" and bool(parts.hostname) and "@" not in parts.netloc
 
 
 @router.get("")
