@@ -24,10 +24,12 @@ export async function addBack(photoId: string, version: number, file: File): Pro
 			body: { file: file as unknown as string, version },
 			bodySerializer: toFormData
 		});
-		if (error) {
+		// a proxy refusing the body answers with an empty or HTML body: `error` is "" then
+		if (!response.ok) {
 			const failed =
 				response.status === 422 ||
-				(response.status === 500 && (error as { detail?: unknown }).detail === 'internal_error');
+				(response.status === 500 &&
+					(error as { detail?: unknown } | undefined)?.detail === 'internal_error');
 			toast.error(failed ? refusedText(error) : errorText(error, response));
 		} else {
 			toast.success(m.back_added());

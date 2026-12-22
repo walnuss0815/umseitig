@@ -34,6 +34,13 @@ test('a failure to store the back says so, not "unknown"', async () => {
 	expect(toast.error).toHaveBeenNthCalledWith(2, m.error_unknown());
 });
 
+test('a proxy refusing the body with an empty answer shows the error', async () => {
+	post.mockResolvedValueOnce({ error: '', response: new Response(null, { status: 413 }) });
+	await addBack('p', 1, file);
+	expect(toast.success).not.toHaveBeenCalled();
+	expect(toast.error).toHaveBeenCalledWith(m.error_body_too_large());
+});
+
 test('a back with several pages says so', async () => {
 	post.mockResolvedValueOnce(refused('one_page_only'));
 	await addBack('p', 1, file);
