@@ -49,6 +49,10 @@
       "pinDigests": false
     },
     {
+      "matchPackageNames": ["ghcr.io/ggml-org/llama.cpp"],
+      "versioning": "regex:^server-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
       "matchPackageNames": ["aquasecurity/trivy", "aquasecurity/trivy-action"],
       "minimumReleaseAge": "7 days"
     }
