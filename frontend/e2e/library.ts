@@ -1,11 +1,13 @@
 import { copyFileSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
 import {
 	expect,
 	test,
 	type APIRequestContext,
 	type Browser,
 	type BrowserContext,
+	type Page,
 	type TestInfo
 } from '@playwright/test';
 import { serverDir } from './paths';
@@ -19,6 +21,34 @@ const messages = { en: load('en'), de: load('de') };
 export const PASSWORD = 'correct-horse-battery';
 export const PHONE = { width: 360, height: 740 };
 export const HEADERS = { 'X-Umseitig': '1' };
+
+// WCAG 2.2 AA through axe-core; the violations are attached to the test under `label`.
+export async function expectAccessible(
+	page: Page,
+	testInfo: TestInfo,
+	label: string
+): Promise<void> {
+	const { violations } = await new AxeBuilder({ page })
+		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+		.analyze();
+	if (violations.length > 0) {
+		await testInfo.attach(label, {
+			body: JSON.stringify(violations, null, 2),
+			contentType: 'application/json'
+		});
+	}
+	// a short text: a grid can have hundreds of nodes with one cause
+	const summary = violations.map((v) => {
+		const shown = v.nodes
+			.slice(0, 3)
+			.map(
+				(n) =>
+					`${n.target.join(' ')}: ${n.html.slice(0, 160)} ${JSON.stringify(n.any[0]?.data ?? {}).slice(0, 200)}`
+			);
+		return `${v.id} (${v.nodes.length}): ${shown.join(' | ')}`;
+	});
+	expect(summary, label).toEqual([]);
+}
 
 export const messagesOf = (testInfo: TestInfo): Messages =>
 	messages[testInfo.project.use.locale?.startsWith('de') ? 'de' : 'en'];

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
-import { adminContext, userContext } from './library';
+import { PHONE, adminContext, expectAccessible, userContext } from './library';
 
 type Messages = Record<string, string>;
 
@@ -35,6 +35,17 @@ async function login(p: Page, username: string, password: string) {
 	await p.getByRole('button', { name: m.login_submit }).click();
 }
 
+// A page without a session cannot be in the a11y spec: it is checked here, on desktop and phone.
+async function expectAccessibleOnBoth(p: Page, testInfo: TestInfo, label: string) {
+	await expectAccessible(p, testInfo, `${label} desktop`);
+	const desktop = p.viewportSize();
+	await p.setViewportSize(PHONE);
+	await expectAccessible(p, testInfo, `${label} phone`);
+	const width = await p.evaluate(() => document.documentElement.scrollWidth);
+	expect(width, `${label} scrolls sideways at ${PHONE.width} px`).toBeLessThanOrEqual(PHONE.width);
+	if (desktop) await p.setViewportSize(desktop);
+}
+
 test.beforeAll(async ({ browser }, testInfo) => {
 	const name = testInfo.project.name === 'de' ? 'de' : 'en';
 	m = messages[name];
@@ -48,10 +59,12 @@ test.afterAll(async () => {
 	await page.context().close();
 });
 
-test('setup creates the first admin', async () => {
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('setup creates the first admin', async ({}, testInfo) => {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/setup$/);
 	await expect(page.getByRole('heading', { name: m.setup_title })).toBeVisible();
+	await expectAccessibleOnBoth(page, testInfo, '/setup');
 
 	await page.getByLabel(m.field_username, { exact: true }).fill('admin');
 	await page.getByLabel(m.field_display_name, { exact: true }).fill('Admin');
@@ -63,10 +76,13 @@ test('setup creates the first admin', async () => {
 	await expect(page.getByRole('heading', { name: m.photos_title })).toBeVisible();
 });
 
-test('logout and login', async () => {
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('logout and login', async ({}, testInfo) => {
 	await page.getByRole('button', { name: m.user_menu }).click();
 	await page.getByRole('menuitem', { name: m.logout }).click();
 	await expect(page).toHaveURL(/\/login/);
+	await expect(page.getByRole('heading', { name: m.login_title })).toBeVisible();
+	await expectAccessibleOnBoth(page, testInfo, '/login');
 
 	await login(page, 'admin', 'wrong-password-1');
 	await expect(page.getByRole('alert')).toHaveText(m.error_invalid_credentials);

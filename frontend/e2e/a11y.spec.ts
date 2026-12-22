@@ -1,0 +1,113 @@
+import { expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { PHONE, adminContext, expectAccessible, messagesOf, type Messages } from './library';
+
+// Runs last, on the library the other specs leave: albums, sessions, exports, duplicates and
+// suggestions all exist, so every route shows real content.
+const DESKTOP = { width: 1280, height: 800 };
+
+let admin: BrowserContext;
+let m: Messages;
+let ids: Record<string, string>;
+
+const first = async (path: string) => {
+	const response = await admin.request.get(`/api/v1/${path}`);
+	const body = (await response.json()) as { id: string }[] | { items: { id: string }[] };
+	const list = Array.isArray(body) ? body : body.items;
+	expect(list.length, path).toBeGreaterThan(0);
+	return list[0].id;
+};
+
+test.beforeAll(async ({ browser }, testInfo) => {
+	m = messagesOf(testInfo);
+	admin = await adminContext(browser, testInfo);
+	ids = {
+		albumId: await first('albums'),
+		photoId: await first('photos?limit=1'),
+		sessionId: await first('sessions'),
+		exportId: await first('exports')
+	};
+});
+
+test.afterAll(async () => {
+	await admin.close();
+});
+
+async function open(page: Page, path: string) {
+	await page.goto(path);
+	await page.waitForLoadState('networkidle');
+	await expect(page.locator('h1').first()).toBeVisible();
+}
+
+const ROUTES = [
+	'/',
+	'/albums',
+	'/albums/{albumId}',
+	'/tags',
+	'/photos/{photoId}',
+	'/review',
+	'/import',
+	'/import/upload',
+	'/import/check',
+	'/import/sessions/{sessionId}',
+	'/duplicates',
+	'/exports',
+	'/exports/{exportId}',
+	'/trash',
+	'/settings',
+	'/admin/users',
+	'/admin/targets',
+	'/admin/export',
+	'/admin/ai',
+	'/admin/signin',
+	'/about'
+];
+
+async function check(testInfo: TestInfo, route: string) {
+	const path = route.replace(/\{(\w+)\}/g, (_, key: string) => ids[key]);
+	const page = await admin.newPage();
+	await page.setViewportSize(DESKTOP);
+	await open(page, path);
+	await expectAccessible(page, testInfo, `${path} desktop`);
+
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await open(page, path);
+	await expectAccessible(page, testInfo, `${path} dark`);
+
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.setViewportSize(PHONE);
+	await open(page, path);
+	await expectAccessible(page, testInfo, `${path} phone`);
+	const width = await page.evaluate(() => document.documentElement.scrollWidth);
+	expect(width, `${path} scrolls sideways at ${PHONE.width} px`).toBeLessThanOrEqual(PHONE.width);
+	await page.close();
+}
+
+for (const name of ROUTES) {
+	// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+	test(`${name} is accessible on desktop, dark and phone`, async ({}, testInfo) => {
+		test.setTimeout(120_000);
+		await check(testInfo, name);
+	});
+}
+
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('the keyboard help is accessible', async ({}, testInfo) => {
+	const page = await admin.newPage();
+	await page.setViewportSize(DESKTOP);
+	await open(page, `/photos/${ids.photoId}`);
+	await page.keyboard.press('?');
+	await expect(page.getByTestId('key-help')).toBeVisible();
+	await expectAccessible(page, testInfo, 'keyboard help');
+	await page.close();
+});
+
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('the user menu is accessible', async ({}, testInfo) => {
+	const page = await admin.newPage();
+	await page.setViewportSize(DESKTOP);
+	await open(page, '/');
+	await page.getByRole('button', { name: m.user_menu }).click();
+	await expect(page.getByRole('menuitem', { name: m.logout })).toBeVisible();
+	await expectAccessible(page, testInfo, 'user menu');
+	await page.close();
+});

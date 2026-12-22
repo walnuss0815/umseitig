@@ -26,6 +26,8 @@ const EXPORT = '**/export.spec.ts';
 const DUPLICATES = '**/duplicates.spec.ts';
 // The review spec seeds photos with suggestions and reviews them; it runs last for the same reason.
 const REVIEW = '**/review.spec.ts';
+// The accessibility spec looks at every page of the library the others leave, so it runs last of all.
+const A11Y = '**/a11y.spec.ts';
 
 export default defineConfig({
 	testDir: 'e2e',
@@ -42,12 +44,13 @@ export default defineConfig({
 	projects: locales.flatMap(({ name, locale, port }) => {
 		const use = { locale, baseURL: `http://localhost:${port}` };
 		return [
-			{ name, use, testIgnore: [...LIBRARY, PHOTO, EXPORT, DUPLICATES, REVIEW] },
+			{ name, use, testIgnore: [...LIBRARY, PHOTO, EXPORT, DUPLICATES, REVIEW, A11Y] },
 			{ name: `${name}-library`, use, testMatch: LIBRARY, dependencies: [name] },
 			{ name: `${name}-photo`, use, testMatch: PHOTO, dependencies: [`${name}-library`] },
 			{ name: `${name}-export`, use, testMatch: EXPORT, dependencies: [`${name}-photo`] },
 			{ name: `${name}-duplicates`, use, testMatch: DUPLICATES, dependencies: [`${name}-export`] },
-			{ name: `${name}-review`, use, testMatch: REVIEW, dependencies: [`${name}-duplicates`] }
+			{ name: `${name}-review`, use, testMatch: REVIEW, dependencies: [`${name}-duplicates`] },
+			{ name: `${name}-a11y`, use, testMatch: A11Y, dependencies: [`${name}-review`] }
 		];
 	}),
 	webServer: locales.map(({ port }) => ({
