@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { api, type ExportPreviewOut } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { tagText } from '#lib/export/preview.js';
+	import { momentText, tagText } from '#lib/export/preview.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
 
 	// What an export of the photo would write, read-only. It is fetched when the panel is opened and
 	// again when the photo changes while it is open.
@@ -74,9 +75,13 @@
 						<dl class="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
 							<dt class="text-muted-foreground">{target.name}</dt>
 							<dd class="break-words">
-								{target.file_created_at ?? m.photopage_none()}
+								{target.file_created_at
+									? momentText(target.file_created_at, getLocale())
+									: m.photopage_none()}
 								·
-								{target.file_modified_at ?? m.photopage_none()}
+								{target.file_modified_at
+									? momentText(target.file_modified_at, getLocale())
+									: m.photopage_none()}
 							</dd>
 							{#if target.extra_keywords.length > 0}
 								<dt class="text-muted-foreground">{m.export_preview_keywords()}</dt>
