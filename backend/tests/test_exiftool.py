@@ -1,9 +1,12 @@
+import datetime as dt
+import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.exporthelpers import make_image
+from tests.exporthelpers import make_image, read_tags
 from umseitig.export import metadata
 from umseitig.export.errors import ExportError
 from umseitig.export.metadata import ExifTool
@@ -75,3 +78,39 @@ def test_a_hanging_program_times_out(tmp_path: Path, monkeypatch: pytest.MonkeyP
     with pytest.raises(ExportError, match="timeout"):
         tool.execute(["-ver"])
     assert tool.process is None
+
+
+DESCRIPTION = "Zeile 1\nZeile 2\r\nC:\\pfad\\ 😀 -execute -stay_open {ready1} =0=post1 ä"
+CITY = "Köln\n-execute"
+NAMES = ["Ä-tag", "-stay_open", "-execute", "{ready2}", "😀 \\ back", "-@"]
+
+
+def written(path: Path, exiftool: str | ExifTool) -> dict[str, Any]:
+    metadata.write_metadata(
+        exiftool,
+        path,
+        keep_orientation=False,
+        date=dt.datetime(1974, 6, 14, 19),
+        description=DESCRIPTION,
+        names=NAMES,
+        place=(-33.5, -70.25),
+        city=CITY,
+    )
+    # the file system's own tags (name, dates, permissions) differ between two files
+    return {
+        k: v
+        for k, v in read_tags(path).items()
+        if k != "SourceFile" and not k.startswith("System:")
+    }
+
+
+def test_the_long_running_tool_writes_what_the_one_shot_writes(tmp_path: Path) -> None:
+    one, other = make_image(tmp_path / "one.jpg"), tmp_path / "other.jpg"
+    other.write_bytes(one.read_bytes())
+    expected = written(one, "exiftool")
+    with ExifTool("exiftool") as tool:
+        assert written(other, tool) == expected
+        assert tool.execute(["-ver"]).strip()  # and the session still answers
+    assert hashlib.sha256(one.read_bytes()).digest() == hashlib.sha256(other.read_bytes()).digest()
+    assert expected["IFD0:ImageDescription"] == DESCRIPTION
+    assert sorted(map(str, expected["XMP-dc:Subject"])) == sorted(NAMES)

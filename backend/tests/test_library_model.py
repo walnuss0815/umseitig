@@ -65,6 +65,9 @@ def test_downgrade_turns_part_of_day_into_day(
     command.downgrade(_config(settings.database_url), "0008")
     db.expire_all()
     assert (photo.date_precision, photo.date_value) == ("day", dt.datetime(1974, 6, 14, 19))
+    db.add(Photo(date_value=dt.datetime(1974, 6, 14, 9), date_precision="part_of_day"))
+    with pytest.raises(IntegrityError):  # the old check does not know it
+        db.flush()
     db.rollback()  # PostgreSQL: the migration waits for every reader of the table
     migrate(settings.database_url)
     db.add(Photo(date_value=dt.datetime(1974, 6, 14, 9), date_precision="part_of_day"))
