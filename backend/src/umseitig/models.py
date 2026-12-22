@@ -128,6 +128,25 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
 
 
+class CustomPlace(Base):
+    __tablename__ = "custom_place"
+    __table_args__ = (
+        CheckConstraint("name <> ''", name="ck_custom_place_name"),
+        CheckConstraint("latitude BETWEEN -90 AND 90", name="ck_custom_place_latitude_range"),
+        CheckConstraint("longitude BETWEEN -180 AND 180", name="ck_custom_place_longitude_range"),
+    )
+
+    id: Mapped[uuid.UUID] = id_column()
+    name: Mapped[str] = mapped_column(String)
+    aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
+    latitude: Mapped[float] = mapped_column(Float)
+    longitude: Mapped[float] = mapped_column(Float)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now, onupdate=now)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
 def enum_check(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
     quoted = ",".join(f"'{v}'" for v in values)
     return CheckConstraint(f"{column} IN ({quoted})", name=name)
@@ -442,7 +461,7 @@ class DuplicatePair(Base):
 
 
 READER_SLOTS = ("reader_1", "reader_2")
-READING_TASKS = ("back", "front", "envelope", "orientation")
+READING_TASKS = ("back", "front", "envelope", "orientation", "place_synonym")
 SUGGESTION_FIELDS = (
     "date",
     "back_text",
@@ -453,7 +472,7 @@ SUGGESTION_FIELDS = (
     "period",
     "notes",
 )
-SUGGESTION_ORIGINS = ("model", "album_period", "rule")
+SUGGESTION_ORIGINS = ("model", "album_period", "rule", "lookup")
 SUGGESTION_STATES = ("open", "accepted", "edited", "ignored", "auto_saved", "undone", "replaced")
 FIELD_ORIGINS = ("manual", "accepted", "auto", "merged")
 
@@ -483,11 +502,17 @@ class AiReader(Base):
 
 
 class Reading(Base):
-    """What a model returned for one side, unchanged. Rows are only added."""
+    """What a model returned for one side or place name, unchanged. Rows are only added."""
 
     __tablename__ = "reading"
     __table_args__ = (
         enum_check("task", READING_TASKS, "ck_reading_task"),
+        CheckConstraint(
+            "(task = 'place_synonym') = (side_id IS NULL)"
+            " AND (task = 'place_synonym') = (input IS NOT NULL)",
+            name="ck_reading_side_or_input",
+        ),
+        Index("ix_reading_task_input", "task", "input"),
         CheckConstraint(
             "reader_slot IS NULL OR reader_slot IN ('reader_1','reader_2')",
             name="ck_reading_reader_slot",
@@ -496,7 +521,9 @@ class Reading(Base):
     )
 
     id: Mapped[uuid.UUID] = id_column()
-    side_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("photo_side.id"))
+    side_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("photo_side.id"))
+    # the `place_key` of the name a place_synonym reading is about; empty for side readings
+    input: Mapped[str | None] = mapped_column(String)
     task: Mapped[str] = mapped_column(String)
     # empty for tasks no reader does, such as the orientation classifier
     reader_slot: Mapped[str | None] = mapped_column(String)
