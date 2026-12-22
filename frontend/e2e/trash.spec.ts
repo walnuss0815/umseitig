@@ -4,6 +4,7 @@ import {
 	adminContext,
 	importAlbum,
 	messagesOf,
+	openNav,
 	userContext,
 	type Messages
 } from './library';
@@ -62,7 +63,7 @@ test('photos trashed from the grid appear in the trash with their days left', as
 	await confirm.getByRole('button', { name: m.bulk_trash, exact: true }).click();
 	await expect(tiles(page)).toHaveCount(0);
 
-	await page.getByRole('link', { name: m.nav_trash }).last().click();
+	await openNav(page, m, m.nav_trash);
 	await expect(page).toHaveURL(/\/trash$/);
 	await expect(page.getByRole('heading', { name: m.trash_title, level: 1 })).toBeVisible();
 	for (const side of album.frontSideIds) {

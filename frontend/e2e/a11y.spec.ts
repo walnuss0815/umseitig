@@ -126,3 +126,17 @@ test('the user menu is accessible', async ({}, testInfo) => {
 	await expectAccessible(page, testInfo, 'user menu');
 	await page.close();
 });
+
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('the More menu of the phone bar is accessible', async ({}, testInfo) => {
+	const page = await admin.newPage();
+	await page.setViewportSize(PHONE);
+	await open(page, '/');
+	await page
+		.getByRole('navigation', { name: m.nav_main })
+		.getByRole('button', { name: new RegExp('^' + m.nav_more) })
+		.click();
+	await expect(page.getByRole('menuitem', { name: m.nav_trash })).toBeVisible();
+	await expectAccessible(page, testInfo, 'more menu');
+	await page.close();
+});

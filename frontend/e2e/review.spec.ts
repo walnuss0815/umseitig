@@ -7,6 +7,7 @@ import {
 	adminContext,
 	expectAccessible,
 	messagesOf,
+	openNav,
 	userContext,
 	type Messages
 } from './library';
@@ -88,6 +89,34 @@ test('the open suggestions filter lists the photos and starts the review', async
 	await expect(page).toHaveURL(/open_suggestions=1/);
 	await expect(page.getByTestId('photo-tile')).toHaveCount(COUNT + 4);
 	await expect(page.getByTestId('start-review')).toHaveAttribute('href', '/review');
+
+	// the phone bar: Photos, Albums, Review with its badge, and More
+	const bar = page.getByRole('navigation', { name: m.nav_main });
+	await expect(bar.getByRole('link')).toHaveText([
+		m.nav_photos,
+		m.nav_albums,
+		new RegExp(m.nav_review)
+	]);
+	await expect(page.getByTestId('nav-badge-review').last().locator('[aria-hidden]')).toHaveText(
+		String(COUNT + 4)
+	);
+	await bar.getByRole('button', { name: new RegExp('^' + m.nav_more) }).click();
+	for (const name of [
+		m.nav_tags,
+		m.nav_import,
+		m.nav_exports,
+		m.nav_duplicates,
+		m.nav_trash,
+		m.nav_settings
+	])
+		await expect(page.getByRole('menuitem', { name })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await bar.getByRole('link', { name: new RegExp(m.nav_review) }).click();
+	await expect(page).toHaveURL(/\/review$/);
+	await expect(bar.getByRole('link', { name: new RegExp(m.nav_review) })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
 	await page.close();
 
 	// viewers see accepted values only: no review
@@ -95,6 +124,17 @@ test('the open suggestions filter lists the photos and starts the review', async
 	await other.goto(`/review?album=${ids['Review album']}`);
 	await expect(other.getByTestId('review')).toHaveCount(0);
 	await expect(other.getByRole('heading', { name: m.photos_title })).toBeVisible();
+	await expect(other.getByRole('link', { name: m.nav_review })).toHaveCount(0);
+	await other
+		.getByRole('navigation', { name: m.nav_main })
+		.getByRole('button', { name: new RegExp('^' + m.nav_more) })
+		.click();
+	await expect(other.getByRole('menuitem')).toHaveText([m.nav_tags, m.nav_settings]);
+	await other.keyboard.press('Escape');
+	await openNav(other, m, m.nav_tags);
+	await expect(other).toHaveURL(/\/tags$/);
+	await expect(other.getByRole('row').nth(1)).toBeVisible();
+	await expect(other.getByRole('button', { name: new RegExp(m.tags_rename) })).toHaveCount(0);
 	await other.close();
 });
 

@@ -11,6 +11,7 @@ import {
 	importAlbum,
 	listPhotos,
 	messagesOf,
+	openNav,
 	userContext,
 	type Messages
 } from './library';
@@ -181,7 +182,7 @@ test('the open pairs are counted in the navigation', async () => {
 	const { count } = await openPairs(admin.request);
 	expect(count).toBeGreaterThanOrEqual(6);
 	await expect(badge(page)).toHaveText(String(count));
-	await page.getByRole('link', { name: m.nav_duplicates }).last().click();
+	await openNav(page, m, m.nav_duplicates);
 	await expect(page).toHaveURL(/\/duplicates$/);
 	await expect(page.getByRole('heading', { name: m.duplicates_title, level: 1 })).toBeVisible();
 	await expect(page.getByTestId('position')).toHaveText(

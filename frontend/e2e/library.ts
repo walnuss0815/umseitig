@@ -50,6 +50,16 @@ export async function expectAccessible(
 	expect(summary, label).toEqual([]);
 }
 
+// A main entry: a link of the visible navigation, else an item of the phone bar's More menu.
+export async function openNav(p: Page, m: Messages, name: string): Promise<void> {
+	const nav = p.getByRole('navigation', { name: m.nav_main });
+	const link = nav.getByRole('link', { name: new RegExp('^' + name) });
+	if ((await link.count()) > 0) return link.click();
+	// the button's name ends with the Duplicates badge ("More 6 open"): never exact
+	await nav.getByRole('button', { name: new RegExp('^' + m.nav_more) }).click();
+	await p.getByRole('menuitem', { name }).click();
+}
+
 export const messagesOf = (testInfo: TestInfo): Messages =>
 	messages[testInfo.project.use.locale?.startsWith('de') ? 'de' : 'en'];
 

@@ -184,6 +184,9 @@ async function adminSession(
 	await page.route('**/api/v1/duplicates/count', (route) =>
 		route.fulfill({ json: { open_count: 0 } })
 	);
+	await page.route('**/api/v1/suggestions/count', (route) =>
+		route.fulfill({ json: { open_count: 0 } })
+	);
 	await page.route('**/api/v1/auth/config', (route) =>
 		route.fulfill({
 			json: {

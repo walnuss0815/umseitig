@@ -16,6 +16,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { fieldLabel } from '#lib/review/format.js';
 	import { keyInput, reviewAction } from '#lib/review/keys.js';
+	import { refreshReviewCount } from '#lib/review/count.svelte.js';
 	import { ALBUM } from '#lib/review/queue.js';
 	import { ReviewSession } from '#lib/review/session.svelte.js';
 	import { swipe } from '#lib/review/swipe.js';
@@ -54,6 +55,8 @@
 		albumId ? resolve('/albums/[id]', { id: albumId }) : `${resolve('/')}?open_suggestions=1`
 	);
 
+	// leaving the review shows the new number at once
+	$effect(() => () => void refreshReviewCount(true));
 	// Focus goes to the heading of the photo when it changes, and when a decision removed the
 	// button that had it.
 	$effect(() => {

@@ -17,6 +17,7 @@
 
 	let { data }: PageProps = $props();
 
+	const editor = $derived(data.user?.role === 'admin' || data.user?.role === 'editor');
 	let renaming = $state<TagOut | null>(null);
 	let deleting = $state<TagOut | null>(null);
 	// takes focus when the delete button of the tag is gone
@@ -78,7 +79,9 @@
 				<Table.Row>
 					<Table.Head>{m.tag_name()}</Table.Head>
 					<Table.Head>{m.tags_col_photos()}</Table.Head>
-					<Table.Head></Table.Head>
+					{#if editor}
+						<Table.Head></Table.Head>
+					{/if}
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
@@ -86,24 +89,26 @@
 					<Table.Row>
 						<Table.Cell class="font-medium break-words whitespace-normal">{tag.name}</Table.Cell>
 						<Table.Cell>{tag.photo_count}</Table.Cell>
-						<Table.Cell class="text-right whitespace-nowrap">
-							<Button
-								variant="ghost"
-								size="icon"
-								aria-label="{m.tags_rename()}: {tag.name}"
-								onclick={() => (renaming = tag)}
-							>
-								<PencilIcon aria-hidden="true" />
-							</Button>
-							<Button
-								variant="ghost"
-								size="icon"
-								aria-label="{m.tags_delete()}: {tag.name}"
-								onclick={() => (deleting = tag)}
-							>
-								<Trash2Icon aria-hidden="true" />
-							</Button>
-						</Table.Cell>
+						{#if editor}
+							<Table.Cell class="text-right whitespace-nowrap">
+								<Button
+									variant="ghost"
+									size="icon"
+									aria-label="{m.tags_rename()}: {tag.name}"
+									onclick={() => (renaming = tag)}
+								>
+									<PencilIcon aria-hidden="true" />
+								</Button>
+								<Button
+									variant="ghost"
+									size="icon"
+									aria-label="{m.tags_delete()}: {tag.name}"
+									onclick={() => (deleting = tag)}
+								>
+									<Trash2Icon aria-hidden="true" />
+								</Button>
+							</Table.Cell>
+						{/if}
 					</Table.Row>
 				{/each}
 			</Table.Body>
@@ -111,17 +116,19 @@
 	{/if}
 </div>
 
-{#if renaming}
-	<TagRenameDialog tag={renaming} onclose={() => (renaming = null)} onsaved={saved} />
-{/if}
+{#if editor}
+	{#if renaming}
+		<TagRenameDialog tag={renaming} onclose={() => (renaming = null)} onsaved={saved} />
+	{/if}
 
-<ConfirmDialog
-	open={deleting !== null}
-	title={m.tags_delete_title({ name: deleting?.name ?? '' })}
-	description={tagDeleteText(deleting?.photo_count ?? 0)}
-	confirm={m.tags_delete()}
-	destructive
-	onconfirm={() => deleting && remove(deleting)}
-	oncancel={() => (deleting = null)}
-	oncloseautofocus={afterClose}
-/>
+	<ConfirmDialog
+		open={deleting !== null}
+		title={m.tags_delete_title({ name: deleting?.name ?? '' })}
+		description={tagDeleteText(deleting?.photo_count ?? 0)}
+		confirm={m.tags_delete()}
+		destructive
+		onconfirm={() => deleting && remove(deleting)}
+		oncancel={() => (deleting = null)}
+		oncloseautofocus={afterClose}
+	/>
+{/if}

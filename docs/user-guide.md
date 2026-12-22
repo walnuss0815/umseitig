@@ -8,7 +8,7 @@ How to read this guide:
 
 - A button, tab or field is written in bold with its English label first and the German label in parentheses, for example **Start listening (Zuhören starten)**. Use the label of the language you chose.
 - Keys are written like <kbd>Esc</kbd>. Keys only work when no text field is in use.
-- The sidebar on the left (on a phone: the bar at the bottom) has the main screens: **Photos (Fotos)**, **Albums (Alben)**, **Import (Import)**, **Exports (Exporte)**, **Duplicates (Duplikate)** and **Trash (Papierkorb)**. Your name at the top opens the user menu (**User menu (Benutzermenü)**) with **Settings (Einstellungen)** and **Log out (Abmelden)**.
+- The sidebar on the left has the main screens: **Photos (Fotos)**, **Albums (Alben)**, **Tags (Schlagwörter)**, **Review (Prüfen)** (editors, with the number of photos waiting), **Import (Import)**, **Exports (Exporte)**, **Duplicates (Duplikate)**, **Trash (Papierkorb)** and **Settings (Einstellungen)**. On a phone the bar at the bottom shows **Photos (Fotos)**, **Albums (Alben)**, **Review (Prüfen)** and **More (Mehr)** with the rest. Your name at the top opens the user menu (**User menu (Benutzermenü)**) with **Settings (Einstellungen)** and **Log out (Abmelden)**.
 - To change your language or the light and dark look, open **Settings (Einstellungen)** and use **Language (Sprache)** and **Theme (Design)**.
 
 The way of one envelope, in short:
@@ -192,7 +192,7 @@ For a bulk date without a year (`Sommer`), the year comes from each photo's albu
 - **Remove from album (Aus Album entfernen)** takes selected photos out of this album; they stay in the library. **Delete album (Album löschen)** deletes the album, never its photos.
 - A photo can be in several albums. Add or remove albums on the photo page (**Albums (Alben)**), or for a selection with the bulk bar.
 
-**Tags (Schlagwörter)** are free labels. A tag is created when you add it to a photo. Editors manage tags from **Albums (Alben)** (the link to the tag list): **Rename (Umbenennen)** changes the name on all photos, **Delete tag (Schlagwort löschen)** removes it from all photos and keeps the photos.
+**Tags (Schlagwörter)** are free labels. A tag is created when you add it to a photo. Everyone sees **Tags (Schlagwörter)** in the navigation; editors rename and delete there: **Rename (Umbenennen)** changes the name on all photos, **Delete tag (Schlagwort löschen)** removes it from all photos and keeps the photos.
 
 ## Review AI suggestions
 
@@ -200,7 +200,7 @@ If your admin has set up the AI, it reads the backs and fronts after the import 
 
 What can be suggested: the date, the text of the back, names, the place, a caption, the rotation of a front or back, and, from the envelope, the album's period, place and notes.
 
-To start, open **Photos (Fotos)**, tick the filter **Open suggestions (Offene Vorschläge)** and press **Review suggestions (Vorschläge prüfen)**. The screen shows one photo at a time (the progress reads like "3 of 12 reviewed"): front and back next to each other (on a phone: one above the other, and both can be zoomed), and the suggestions beside them.
+To start, open **Review (Prüfen)** in the navigation, or open **Photos (Fotos)**, tick the filter **Open suggestions (Offene Vorschläge)** and press **Review suggestions (Vorschläge prüfen)**. The screen shows one photo at a time (the progress reads like "3 of 12 reviewed"): front and back next to each other (on a phone: one above the other, and both can be zoomed), and the suggestions beside them.
 
 For every suggestion you see the value, where it comes from (the line "From: …", in German "Quelle: …", for example a reader, the orientation check or the album period), and the text as it was read ("Read as: …", in German "Gelesen als: …"). Where both readers agree, it says so. Where the value differs from one you typed yourself, it warns that accepting replaces your value.
 

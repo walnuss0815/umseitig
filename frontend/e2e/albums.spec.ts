@@ -307,9 +307,12 @@ test('tags are renamed and deleted in the library', async () => {
 	const page = await open(editor, '/albums');
 	await page.getByRole('link', { name: m.tags_title }).click();
 	await expect(page).toHaveURL(/\/tags$/);
-	await expect(
-		page.getByRole('navigation', { name: m.nav_main }).getByRole('link', { name: m.nav_albums })
-	).toHaveAttribute('aria-current', 'page');
+	const nav = page.getByRole('navigation', { name: m.nav_main });
+	await expect(nav.getByRole('button', { name: new RegExp('^' + m.nav_more) })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
+	await expect(nav.getByRole('link', { name: m.nav_albums })).not.toHaveAttribute('aria-current');
 	const row = (name: string) => page.getByRole('row').filter({ hasText: name });
 	await expect(row('Holiday')).toContainText('3');
 	await expect(row('Beach')).toContainText('3');
@@ -348,11 +351,14 @@ test('tags are renamed and deleted in the library', async () => {
 	await page.close();
 });
 
-test('a viewer has no tag settings', async () => {
+test('a viewer sees the tags but cannot change them', async () => {
 	const page = await open(viewer, '/albums');
 	await expect(page.getByRole('link', { name: m.tags_title })).toHaveCount(0);
 	await page.goto('/tags');
-	await expect(page).toHaveURL(/\/$/);
+	await expect(page).toHaveURL(/\/tags$/);
+	await expect(page.getByRole('row').nth(1)).toBeVisible();
+	await expect(page.getByRole('button', { name: new RegExp(m.tags_rename) })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: new RegExp(m.tags_delete) })).toHaveCount(0);
 	await page.close();
 });
 

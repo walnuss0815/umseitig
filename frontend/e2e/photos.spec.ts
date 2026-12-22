@@ -8,6 +8,7 @@ import {
 	adminContext,
 	listPhotos,
 	messagesOf,
+	openNav,
 	userContext,
 	type Listed as Item,
 	type Messages
@@ -412,10 +413,7 @@ test('coming back to the grid keeps the photos and the scroll position', async (
 	const top = await page.evaluate(() => window.scrollY);
 	expect(top).toBeGreaterThan(1500);
 
-	await page
-		.getByRole('navigation', { name: m.nav_main })
-		.getByRole('link', { name: m.nav_settings })
-		.click();
+	await openNav(page, m, m.nav_settings);
 	await expect(page).toHaveURL(/\/settings/);
 	await page.goBack();
 	// the grid is back as it was (the end of the page may load further photos meanwhile)
@@ -490,18 +488,27 @@ test('a viewer browses without selecting or editing', async () => {
 	await page.close();
 });
 
-test('an editor sees Albums, Import and Trash in the navigation', async () => {
+test("an editor's phone bar has Review and More", async () => {
 	const page = await editor.newPage();
 	await page.goto('/');
 	const nav = page.getByRole('navigation', { name: m.nav_main });
-	for (const name of [m.nav_photos, m.nav_albums, m.nav_import, m.nav_trash, m.nav_settings]) {
-		await expect(nav.getByRole('link', { name })).toBeVisible();
-	}
-	// at 360 px no label sticks out of its link or out of the screen
-	for (const link of await nav.getByRole('link').all()) {
-		const box = await link.boundingBox();
+	await expect(nav.getByRole('link')).toHaveText([
+		m.nav_photos,
+		m.nav_albums,
+		new RegExp(m.nav_review)
+	]);
+	const more = nav.getByRole('button', { name: new RegExp('^' + m.nav_more) });
+	await expect(more).toBeVisible();
+	// at 360 px no label sticks out of its entry or out of the screen
+	for (const entry of [...(await nav.getByRole('link').all()), more]) {
+		const box = await entry.boundingBox();
 		expect(box!.x + box!.width).toBeLessThanOrEqual(PHONE.width);
-		expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+		expect(box!.height).toBeGreaterThanOrEqual(44);
+		expect(await entry.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	}
+	await more.click();
+	for (const name of [m.nav_import, m.nav_trash, m.nav_settings]) {
+		await expect(page.getByRole('menuitem', { name })).toBeVisible();
 	}
 	await page.close();
 });
