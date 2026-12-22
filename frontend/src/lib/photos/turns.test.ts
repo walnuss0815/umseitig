@@ -9,11 +9,13 @@ afterEach(() => vi.useRealTimers());
 function setup(start = 0) {
 	const state = { saved: start };
 	const sent: number[] = [];
+	const kept: boolean[] = [];
 	const gates: ((ok: boolean) => void)[] = [];
 	const turns = new Turns(
 		() => state.saved,
-		(rotation: Rotation) => {
+		(rotation: Rotation, { keepalive }) => {
 			sent.push(rotation);
+			kept.push(keepalive);
 			return new Promise<boolean>((resolve) =>
 				gates.push((ok) => {
 					if (ok) state.saved = rotation;
@@ -26,7 +28,7 @@ function setup(start = 0) {
 		gates.shift()?.(ok);
 		await vi.advanceTimersByTimeAsync(0);
 	};
-	return { state, sent, turns, answer };
+	return { state, sent, kept, turns, answer };
 }
 
 test('three turns within a second are one send', async () => {
@@ -90,4 +92,17 @@ test('flush sends at once', async () => {
 	await answer();
 	await done;
 	expect(turns.rotation).toBe(270);
+});
+
+test('only a flush for a page that goes away asks for keepalive', async () => {
+	const { kept, turns, answer } = setup();
+	turns.turn(90);
+	await vi.advanceTimersByTimeAsync(1000);
+	await answer();
+	turns.turn(90);
+	void turns.flush(true);
+	await answer();
+	turns.turn(90);
+	void turns.flush();
+	expect(kept).toEqual([false, true, false]);
 });

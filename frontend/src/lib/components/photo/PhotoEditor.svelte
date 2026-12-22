@@ -90,7 +90,7 @@
 		rotate(by: 90 | -90): void;
 		crop(): Promise<void>;
 		pending(): boolean;
-		flush(): Promise<void>;
+		flush(keepalive?: boolean): Promise<void>;
 	};
 	let front = $state<Card>();
 	let back = $state<Card>();
@@ -118,7 +118,8 @@
 
 	// a turn that waits for its save
 	const turning = $derived(!!front?.pending() || !!back?.pending());
-	const saveTurns = () => void Promise.all([front?.flush(), back?.flush()]);
+	const saveTurns = (keepalive = false) =>
+		void Promise.all([front?.flush(keepalive), back?.flush(keepalive)]);
 
 	// Leaving with unsaved changes asks first: the browser asks when the tab is closed or reloaded.
 	// A turn that waits is saved on the way out, within the app without asking.
@@ -437,7 +438,7 @@
 	}
 </script>
 
-<svelte:window {onkeydown} onpagehide={saveTurns} />
+<svelte:window {onkeydown} onpagehide={() => saveTurns(true)} />
 
 {#snippet suggested(field: string, side?: string)}
 	<FieldSuggestions

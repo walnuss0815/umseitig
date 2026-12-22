@@ -7,12 +7,17 @@ export class Turns {
 	#open = $state(false);
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	#draining = false;
+	#keepalive = false;
 	#done: Promise<void> = Promise.resolve();
 	#saved: () => number;
-	#send: (rotation: Rotation) => Promise<boolean>;
+	#send: (rotation: Rotation, options: { keepalive: boolean }) => Promise<boolean>;
 	#delay: number;
 
-	constructor(saved: () => number, send: (rotation: Rotation) => Promise<boolean>, delay = 1000) {
+	constructor(
+		saved: () => number,
+		send: (rotation: Rotation, options: { keepalive: boolean }) => Promise<boolean>,
+		delay = 1000
+	) {
 		this.#saved = saved;
 		this.#send = send;
 		this.#delay = delay;
@@ -38,8 +43,10 @@ export class Turns {
 		}, this.#delay);
 	}
 
-	// Sends what is open now, or waits for the send that runs.
-	flush(): Promise<void> {
+	// Sends what is open now, or waits for the send that runs. `keepalive` is for a page that is
+	// going away: the browser finishes such a request after the page is gone.
+	flush(keepalive = false): Promise<void> {
+		this.#keepalive ||= keepalive;
 		this.#clear();
 		if (!this.#draining) {
 			this.#draining = true;
@@ -60,7 +67,9 @@ export class Turns {
 				const by = this.#extra;
 				let ok = false;
 				try {
-					ok = await this.#send(normalize(this.#saved() + by));
+					ok = await this.#send(normalize(this.#saved() + by), {
+						keepalive: this.#keepalive
+					});
 				} catch {
 					// a failed send drops the turns like a refused one
 				}
@@ -68,6 +77,7 @@ export class Turns {
 			}
 		} finally {
 			this.#draining = false;
+			this.#keepalive = false;
 			this.#open = this.#timer !== null;
 		}
 	}

@@ -71,7 +71,7 @@
 	// The generated type wants the rotation every time; sending the current one changes nothing.
 	// Only a crop locks the card: turns go on while the previous one is saved.
 	async function send(
-		change: { rotation?: Rotation; crop?: Corners | null },
+		change: { rotation?: Rotation; crop?: Corners | null; keepalive?: boolean },
 		retry = true
 	): Promise<boolean> {
 		const locks = 'crop' in change;
@@ -83,7 +83,8 @@
 					rotation: change.rotation ?? (side.rotation as Rotation),
 					...('crop' in change ? { crop: change.crop } : {}),
 					version: photoVersion
-				}
+				},
+				keepalive: change.keepalive
 			});
 			if (data) {
 				onedited(data);
@@ -110,13 +111,13 @@
 	// the card goes away.
 	const turns = new Turns(
 		() => side.rotation,
-		(rotation) => send({ rotation })
+		(rotation, { keepalive }) => send({ rotation, keepalive })
 	);
 	$effect(() => () => void turns.flush());
 
 	// whether a turn waits to be saved, and a way to save it now
 	export const pending = () => turns.pending;
-	export const flush = () => turns.flush();
+	export const flush = (keepalive = false) => turns.flush(keepalive);
 
 	export function rotate(by: 90 | -90) {
 		if (canEdit && !cropping && !busy) turns.turn(by);
