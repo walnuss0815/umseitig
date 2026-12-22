@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from tests.modelhelpers import add_reader
 from tests.suggesthelpers import (
+    add_custom,
     add_reading,
     back_result,
     by_field,
@@ -26,6 +27,7 @@ from tests.suggesthelpers import (
 from tests.test_suggestions import auto_on, envelope, two_readers
 from umseitig.ai.orientation_model import MODEL_REVISION
 from umseitig.ai.origin import set_origin
+from umseitig.ai.review import adds_coordinates_only
 from umseitig.config import Settings
 from umseitig.models import (
     Album,
@@ -359,7 +361,7 @@ def test_accept_a_clear_place(
     place = by_field(db, s.photo)["place"]
     assert accept(login_as("editor"), place, s.photo.version).json()["state"] == "accepted"
     photo = photo_row(db, s.photo)
-    assert (photo.place_name, photo.latitude, photo.longitude) == ("Wrocław", 51.1, 17.03333)
+    assert (photo.place_name, photo.latitude, photo.longitude) == ("Breslau", 51.1, 17.03333)
     assert origin_of(db, photo, "place").origin == "accepted"  # type: ignore[union-attr]
 
 
@@ -378,11 +380,82 @@ def test_accept_picks_one_of_the_candidates(
     assert response.json()["state"] == "accepted"
     photo = photo_row(db, s.photo)
     assert (photo.place_name, photo.latitude, photo.longitude) == (
-        chosen["name"],
+        "Neustadt",
         chosen["latitude"],
         chosen["longitude"],
     )
     assert origin_of(db, photo, "place").origin == "accepted"  # type: ignore[union-attr]
+    other = make_photo(db, settings)
+    add_reading(db, other.back, back_result(places=("Neustadt",)))
+    run(db, other.photo, places_db)
+    again = by_field(db, other.photo)["place"]
+    value = {"source": "geonames", "place_id": chosen["place_id"]}
+    assert accept(editor, again, other.photo.version, value=value).json()["state"] == "accepted"
+    assert photo_row(db, other.photo).latitude == chosen["latitude"]
+    third = make_photo(db, settings)
+    add_reading(db, third.back, back_result(places=("Neustadt",)))
+    run(db, third.photo, places_db)
+    value = {"source": "custom", "place_id": chosen["place_id"]}
+    bad = accept(editor, by_field(db, third.photo)["place"], third.photo.version, value=value)
+    assert (bad.status_code, bad.json()["detail"]) == (422, "not_a_candidate")
+
+
+def test_a_completion_of_a_typed_name_is_not_an_overwrite(
+    db: Session, settings: Settings, login_as: Login, places_db: Path
+) -> None:
+    s = make_photo(db, settings, place_name="Breslau")
+    set_origin(db, s.photo.id, "place", "manual", None)  # a person typed it
+    t = make_photo(db, settings, place_name="Neustadt")
+    set_origin(db, t.photo.id, "place", "manual", None)
+    db.commit()
+    run(db, s.photo, places_db)
+    run(db, t.photo, places_db)
+    editor = login_as("editor")
+    listed = editor.get("/api/v1/suggestions", params={"photo_id": str(s.photo.id)}).json()
+    assert [(x["field"], x["origin"], x["over_confirmed"]) for x in listed] == [
+        ("place", "lookup", False)
+    ]
+    editor.post(
+        f"/api/v1/photos/{s.photo.id}/suggestions/accept-all", json={"version": s.photo.version}
+    )
+    assert (photo_row(db, s.photo).place_name, photo_row(db, s.photo).latitude) == ("Breslau", 51.1)
+    # the candidates-only completion of "Neustadt" stays open after accept-all
+    editor.post(
+        f"/api/v1/photos/{t.photo.id}/suggestions/accept-all", json={"version": t.photo.version}
+    )
+    assert by_field(db, t.photo)["place"].state == "open"
+    # coordinates typed after the completion was made are never overwritten by accept-all
+    u = make_photo(db, settings, place_name="Breslau")
+    set_origin(db, u.photo.id, "place", "manual", None)
+    db.commit()
+    run(db, u.photo, places_db)
+    patched = editor.patch(
+        f"/api/v1/photos/{u.photo.id}",
+        json={
+            "version": u.photo.version,
+            "place": {"name": "Breslau", "latitude": 50.0, "longitude": 17.0},
+        },
+    ).json()
+    listed = editor.get("/api/v1/suggestions", params={"photo_id": str(u.photo.id)}).json()
+    assert [x for x in listed if x["field"] == "place"] == []
+    editor.post(
+        f"/api/v1/photos/{u.photo.id}/suggestions/accept-all", json={"version": patched["version"]}
+    )
+    assert photo_row(db, u.photo).latitude == 50.0
+
+
+def test_a_completion_never_counts_once_the_photo_has_coordinates(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    s = make_photo(db, settings, place_name="Breslau")
+    run(db, s.photo, places_db)
+    place = by_field(db, s.photo)["place"]
+    photo = photo_row(db, s.photo)
+    assert adds_coordinates_only(photo, place)
+    photo.latitude, photo.longitude = 50.0, 17.0
+    assert not adds_coordinates_only(photo, place)
+    photo.latitude, photo.longitude, photo.place_name = None, None, "Neustadt"
+    assert not adds_coordinates_only(photo, place)
 
 
 def test_accept_an_unclear_place_without_a_choice_writes_the_name(
@@ -603,9 +676,30 @@ def test_accept_album_suggestions(
         date(1974, 6, 1),
         date(1974, 8, 31),
     )
-    assert (album.place_name, album.latitude, album.longitude) == ("Wrocław", 51.1, 17.03333)
+    assert (album.place_name, album.latitude, album.longitude) == ("Breslau", 51.1, 17.03333)
     assert album.notes == "Bilder von Opa"
     assert album.version == version
+
+
+def test_accepting_a_custom_place_on_an_album_leaves_place_id_empty(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    custom = add_custom(db, "Grandma's house", aliases=("Oma's",), lat=51.1, lon=17.0)
+    album = make_album(db, place_name="Oma's")
+    run_album(db, album)
+    place = by_field(db, album)["place"]
+    assert place.value["source"] == "custom"
+    value = {"source": "custom", "place_id": str(custom.id)}
+    response = accept(login_as("editor"), place, album.version, value=value)
+    assert response.json()["state"] == "accepted", response.text
+    db.expire_all()
+    album = db.get_one(Album, album.id)
+    assert (album.place_name, album.latitude, album.longitude, album.place_id) == (
+        "Oma's",
+        51.1,
+        17.0,
+        None,
+    )
 
 
 def test_accept_an_edited_album_period(

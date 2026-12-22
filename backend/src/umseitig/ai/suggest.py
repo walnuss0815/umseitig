@@ -14,7 +14,9 @@ Rules:
 - A photo field gets a suggestion whenever the value differs from the current one,
   also when a person set it: such a suggestion is flagged `over_confirmed` in the API, is never
   taken by accept-all, and changes nothing until a person accepts it. An album field is only
-  suggested while it is empty.
+  suggested while it is empty (an album place also while it has a name but no coordinates).
+- A place match only adds coordinates: the read or saved name stays. A saved name without
+  coordinates is completed by the exact place lookup (origin `lookup`), never replaced.
 - A photo with no date yet gets the album's period as a suggestion (`album_period`), after the
   dates read from it: when those were decided, or none was read.
 - A date is saved unreviewed (`auto`) only under the conditions of `may_auto_save`.
@@ -52,8 +54,8 @@ from umseitig.models import (
     Suggestion,
     now,
 )
-from umseitig.places.lookup import is_clear, lookup
-from umseitig.places.normalise import normalise
+from umseitig.places.lookup import Candidate, clear, exact
+from umseitig.places.normalise import normalise, place_key
 
 log = logging.getLogger(__name__)
 
@@ -266,43 +268,69 @@ def may_auto_save(db: Session, photo: Photo, dated: list[Dated], periods: list[P
 # --- places ----------------------------------------------------------------------------------
 
 
-def _place(texts: list[str], places_db: Path) -> tuple[Any, str] | None:
-    """The first named place the database knows; else the first name as it is."""
-    for text in texts:
-        found = lookup(text, db_path=places_db, limit=5)
-        if not found:
-            continue
-        top = found[0]
-        if is_clear(found):
-            value = {
-                "name": top.name,
-                "latitude": top.latitude,
-                "longitude": top.longitude,
-                "place_id": top.place_id,
-                "text": text,
-            }
-            return value, f"id:{top.place_id}"
-        value = {
+def place_value(text: str, found: list[Candidate]) -> tuple[dict[str, Any], str]:
+    """The value and key of one place text. A match only adds coordinates: the text stays the
+    name."""
+    key = f"name:{normalise(text)}"
+    if not found:
+        return {
             "name": text,
             "latitude": None,
             "longitude": None,
             "place_id": None,
             "text": text,
-            "candidates": [asdict(c) for c in found],
+        }, key
+    top = found[0]
+    if clear(found):
+        value = {
+            "name": text,
+            "latitude": top.latitude,
+            "longitude": top.longitude,
+            "place_id": top.place_id,
+            "source": top.source,
+            "text": text,
         }
-        return value, f"name:{normalise(text)}"
-    if texts:
-        value = {"name": texts[0], "latitude": None, "longitude": None, "place_id": None}
-        return value | {"text": texts[0]}, f"name:{normalise(texts[0])}"
-    return None
+        if top.source == "custom":
+            return value | {"custom_name": top.name}, f"custom:{top.place_id}"
+        return value, f"id:{top.place_id}"
+    value = {"name": text, "latitude": None, "longitude": None, "place_id": None, "text": text}
+    return value | {"candidates": [asdict(c) for c in found]}, key
 
 
-def _places(readings: list[Reading], places_db: Path, side: PhotoSide | None) -> list[Wanted]:
+def _place(db: Session, texts: list[str], places_db: Path) -> tuple[Any, str] | None:
+    """The first named place the databases know; else the first name as it is."""
+    for text in texts:
+        if found := exact(text, db, places_db=places_db):
+            return place_value(text, found)
+    return place_value(texts[0], []) if texts else None
+
+
+def _places(
+    db: Session, readings: list[Reading], places_db: Path, side: PhotoSide | None
+) -> list[Wanted]:
     items = []
     for reading in readings:
-        if found := _place(_strings(reading, "places"), places_db):
+        if found := _place(db, _strings(reading, "places"), places_db):
             items.append((reading, *found))
     return _pick(items, side)
+
+
+def place_wishes(
+    db: Session,
+    target: Photo | Album,
+    readings: list[Reading],
+    places_db: Path,
+    side: PhotoSide | None,
+) -> list[Wanted]:
+    """A saved name without coordinates is completed by the exact lookup, never replaced; else
+    the readers' places."""
+    if target.place_name and target.latitude is None:
+        found = exact(target.place_name, db, places_db=places_db)
+        if not found:
+            return []
+        value, key = place_value(target.place_name, found)
+        return [Wanted(value, key, [], side, "lookup")]
+    return _places(db, readings, places_db, side)
 
 
 # --- bringing the suggestions up to date -----------------------------------------------------
@@ -361,7 +389,12 @@ def _same(photo: Photo, field: str, want: Wanted) -> bool:
             f"{got.isoformat()}|{photo.date_precision}|{photo.date_approximate}"
         )
     if field == "place":
-        return normalise(photo.place_name or "") == normalise(want.value["name"])
+        lat, lon = want.value["latitude"], want.value["longitude"]
+        if place_key(photo.place_name or "") != place_key(want.value["name"]):
+            return False
+        if lat is None:  # a name or candidates only: new just when it could add coordinates
+            return not want.value.get("candidates") or photo.latitude is not None
+        return (photo.latitude, photo.longitude) == (lat, lon)
     return folded(getattr(photo, ORIGIN_OF_SUGGESTION[field]) or "") == want.key
 
 
@@ -390,7 +423,7 @@ def suggest_photo(db: Session, photo_id: UUID, *, places_db: Path, today: date) 
         "date": dates,
         "back_text": _texts(backs, "text", back),
         "names": names,
-        "place": _places(backs, places_db, back),
+        "place": place_wishes(db, photo, backs, places_db, back),
         "caption": _texts(fronts, "caption", front),
     }
     for field in PHOTO_FIELDS:
@@ -443,12 +476,12 @@ def suggest_album(db: Session, album_id: UUID, *, places_db: Path, today: date) 
     readings = current_readings(db, side)
     wanted = {
         "period": _album_period_wanted(readings, today, side),
-        "place": _places(readings, places_db, side),
+        "place": place_wishes(db, album, readings, places_db, side),
         "notes": _texts(readings, "notes", side),
     }
     empty = {
         "period": album.period_start is None and not album.period_text,
-        "place": not album.place_name and album.latitude is None,
+        "place": album.latitude is None,  # no name: the readers' place; a name: its completion
         "notes": not album.notes,
     }
     for field in ALBUM_FIELDS:

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from tests.modelhelpers import MODEL, FakeModel, add_reader, add_side
 from tests.suggesthelpers import (
+    add_custom,
     add_reading,
     back_result,
     by_field,
@@ -154,9 +155,9 @@ def test_a_clear_place_comes_with_coordinates(
     add_reading(db, s.back, back_result(places=("Breslau",)))
     run(db, s.photo, places_db)
     value = by_field(db, s.photo)["place"].value
-    assert (value["name"], value["latitude"], value["longitude"]) == ("Wrocław", 51.1, 17.03333)
+    assert (value["name"], value["latitude"], value["longitude"]) == ("Breslau", 51.1, 17.03333)
     assert value["text"] == "Breslau"
-    assert isinstance(value["place_id"], int)
+    assert (value["source"], isinstance(value["place_id"], int)) == ("geonames", True)
     assert "candidates" not in value
 
 
@@ -195,6 +196,100 @@ def test_without_a_place_database_the_place_is_a_name(db: Session, settings: Set
     run(db, s.photo)
     value = by_field(db, s.photo)["place"].value
     assert (value["name"], value["latitude"]) == ("Breslau", None)
+
+
+def test_a_saved_name_without_coordinates_is_completed_not_replaced(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    s = make_photo(db, settings, place_name="Breslau")
+    add_reading(db, s.back, back_result(places=("Neustadt",)))
+    run(db, s.photo, places_db)
+    found = by_field(db, s.photo)["place"]
+    assert (found.origin, found.value["name"], found.value["latitude"], found.reading_ids) == (
+        "lookup",
+        "Breslau",
+        51.1,
+        [],
+    )
+
+
+def test_an_unclear_saved_name_offers_candidates(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    s = make_photo(db, settings, place_name="Neustadt")
+    run(db, s.photo, places_db)
+    found = by_field(db, s.photo)["place"]
+    assert (found.origin, found.value["name"], len(found.value["candidates"])) == (
+        "lookup",
+        "Neustadt",
+        4,
+    )
+
+
+def test_one_exact_custom_match_wins_over_geonames(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    place = add_custom(db, "Breslau", lat=1.0, lon=2.0)
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(places=("Breslau",)))
+    run(db, s.photo, places_db)
+    v = by_field(db, s.photo)["place"].value
+    assert (v["name"], v["latitude"], v["longitude"], v["source"], v["place_id"]) == (
+        "Breslau",
+        1.0,
+        2.0,
+        "custom",
+        str(place.id),
+    )
+
+
+def test_an_alias_completes_a_saved_name_and_keeps_it(db: Session, settings: Settings) -> None:
+    add_custom(db, "Grandma's house", aliases=("Oma's",), lat=51.1, lon=17.0)
+    s = make_photo(db, settings, place_name="Oma's")
+    run(db, s.photo)
+    v = by_field(db, s.photo)["place"].value
+    assert (v["name"], v["latitude"], v["custom_name"]) == ("Oma's", 51.1, "Grandma's house")
+
+
+def test_a_similar_custom_place_is_never_suggested(db: Session, settings: Settings) -> None:
+    add_custom(db, "Grandma's house", lat=51.1, lon=17.0)
+    s = make_photo(db, settings, place_name="Grandma's place")
+    run(db, s.photo)
+    assert "place" not in by_field(db, s.photo)
+    t = make_photo(db, settings)
+    add_reading(db, t.back, back_result(places=("Grandma's place",)))
+    run(db, t.photo)
+    assert by_field(db, t.photo)["place"].value == {
+        "name": "Grandma's place",
+        "latitude": None,
+        "longitude": None,
+        "place_id": None,
+        "text": "Grandma's place",
+    }
+
+
+def test_a_saved_place_with_coordinates_is_not_questioned_by_the_same_name(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    s = make_photo(db, settings, place_name="Oma's", latitude=51.1, longitude=17.0)
+    add_reading(db, s.back, back_result(places=("Oma's",)))  # no custom place, no GeoNames match
+    run(db, s.photo, places_db)
+    assert "place" not in by_field(db, s.photo)
+    t = make_photo(db, settings, place_name="Neustadt", latitude=50.0, longitude=8.0)
+    add_reading(db, t.back, back_result(places=("Neustadt",)))  # candidates only
+    run(db, t.photo, places_db)
+    assert "place" not in by_field(db, t.photo)
+
+
+def test_an_album_name_without_coordinates_is_completed(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    album = make_album(db, place_name="Breslau")
+    run_album(db, album, places_db)
+    assert by_field(db, album)["place"].origin == "lookup"
+    with_coordinates = make_album(db, place_name="Breslau", latitude=1.0, longitude=2.0)
+    run_album(db, with_coordinates, places_db)
+    assert "place" not in by_field(db, with_coordinates)
 
 
 # --- value rules -----------------------------------------------------------------------------
@@ -270,8 +365,9 @@ def test_a_confirmed_value_is_never_changed_but_a_different_result_is_suggested(
     add_reading(db, s.front, front_result("Etwas anderes", "JUN 74"))
     add_reading(db, s.back, back_result(names=("Opa",), places=("Breslau",)))
     run(db, s.photo)
-    # a different result appears as a suggestion, the value itself stays
-    assert sorted(by_field(db, s.photo)) == ["back_text", "caption", "date", "names", "place"]
+    # a different result appears as a suggestion, the value itself stays; the saved
+    # "Zuhause" has no coordinates, so only its completion is offered, and there is none
+    assert sorted(by_field(db, s.photo)) == ["back_text", "caption", "date", "names"]
     db.refresh(s.photo)
     assert (s.photo.caption, s.photo.back_text, s.photo.back_names) == (
         "Mein Titel",
@@ -651,7 +747,7 @@ def test_an_envelope_gives_album_suggestions(
         "1974-06-01",
         "1974-08-31",
     )
-    assert found["place"].value["name"] == "Wrocław"
+    assert found["place"].value["name"] == "Breslau"
     assert found["notes"].value == "Bilder von Opa"
     for suggestion in found.values():
         assert suggestion.photo_id is None

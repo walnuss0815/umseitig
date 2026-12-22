@@ -41,6 +41,7 @@ from umseitig.models import (
     User,
     now,
 )
+from umseitig.places.normalise import place_key
 from umseitig.storage.previews import rerender
 
 ROTATIONS = (0, 90, 180, 270)
@@ -114,7 +115,10 @@ def outputs(db: Session, items: list[Suggestion]) -> list[SuggestionOut]:
             kind = sides.get(s.side_id) if s.field == "rotation" and s.side_id else None
             field = None if s.field == "rotation" and kind is None else origin_field(s.field, kind)
             if field:
-                over = over_confirmed(photos[s.photo_id], field, origins.get((s.photo_id, field)))
+                photo = photos[s.photo_id]
+                over = over_confirmed(photo, field, origins.get((s.photo_id, field))) and not (
+                    adds_coordinates_only(photo, s)
+                )
         out.append(
             SuggestionOut(
                 id=s.id,
@@ -183,16 +187,39 @@ def _text(value: Any) -> str:
     return value.strip()
 
 
+def adds_coordinates_only(photo: Photo, s: Suggestion) -> bool:
+    """Whether the suggestion only adds coordinates to the photo's own place name: not an
+    overwrite, so accept-all takes it. Coordinates typed since are never replaced."""
+    return (
+        s.field == "place"
+        and s.origin == "lookup"
+        and s.value["latitude"] is not None
+        and photo.latitude is None
+        and place_key(s.value["name"]) == place_key(photo.place_name or "")
+    )
+
+
 def _place(s: Suggestion, value: Any) -> tuple[dict[str, Any], bool, int | None]:
-    """The place to write, whether a person edited it, and its place id if it is a known one."""
+    """The place to write, whether a person edited it, and its GeoNames id if it has one."""
     if value is None:
-        return field_of("place", s.value), False, s.value.get("place_id")
-    if isinstance(value, dict) and set(value) == {"place_id"}:
-        # a choice among what the database offered, or the one place it found
+        geonames = s.value.get("source", "geonames") == "geonames"
+        return field_of("place", s.value), False, s.value.get("place_id") if geonames else None
+    if isinstance(value, dict) and "place_id" in value and set(value) <= {"place_id", "source"}:
+        # a choice among what the databases offered, or the one place found; the name stays
         known = s.value.get("candidates") or [s.value]
+        source = value.get("source", "geonames")
         for candidate in known:
-            if candidate.get("place_id") == value["place_id"] and value["place_id"] is not None:
-                return field_of("place", candidate), False, candidate["place_id"]
+            if (
+                candidate.get("source", "geonames") == source
+                and candidate.get("place_id") == value["place_id"]
+                and value["place_id"] is not None
+            ):
+                new = {
+                    "name": s.value["name"],
+                    "latitude": candidate["latitude"],
+                    "longitude": candidate["longitude"],
+                }
+                return new, False, candidate["place_id"] if source == "geonames" else None
         raise refuse(422, "not_a_candidate")
     try:
         new = PlaceIn.model_validate(value).value()
@@ -247,6 +274,8 @@ def rotation_side(db: Session, photo: Photo, s: Suggestion) -> PhotoSide | None:
 
 def overwrites(db: Session, photo: Photo, s: Suggestion) -> bool:
     """Whether the open suggestion would replace a value that is not the analysis's own."""
+    if adds_coordinates_only(photo, s):
+        return False
     side = rotation_side(db, photo, s) if s.field == "rotation" else None
     field = origin_field(s.field, side.kind if side else None)
     if field is None or (s.field == "rotation" and side is None):

@@ -22,8 +22,9 @@ class AcceptIn(BaseModel):
 
     # the photo's version, or the album's for an album suggestion
     version: int
-    # an edited value: date text, text, a rotation, a place (or `{"place_id": n}` among the
-    # candidates); without it the suggested value is written
+    # an edited value: date text, text, a rotation, a place (or `{"place_id": n}` or
+    # `{"source": "custom" | "geonames", "place_id": id}` among the candidates); without it the
+    # suggested value is written
     value: Any = None
 
 
