@@ -26,6 +26,7 @@ WORDS = {
         "decade": "decade",
         "decade_suffix": "s",
         "day_dot": "",
+        "part_of_day": "part of day",
     },
     "de": {
         "date": "Datum",
@@ -36,7 +37,12 @@ WORDS = {
         "decade": "Jahrzehnt",
         "decade_suffix": "er",
         "day_dot": ".",
+        "part_of_day": "Tageszeit",
     },
+}
+PARTS = {  # by the hour a part of the day is stored with
+    "en": {9: "morning", 15: "afternoon", 19: "evening", 22: "night"},
+    "de": {9: "morgens", 15: "nachmittags", 19: "abends", 22: "nachts"},
 }
 
 
@@ -74,6 +80,8 @@ def _date_note(photo: Photo, language: str) -> str:
         "month": f"{month} {date.year}",
         "year": str(date.year),
     }.get(precision, f"{date.day}{words['day_dot']} {month} {date.year}")
+    if precision == "part_of_day":
+        shown += f", {PARTS[language][date.hour]}"
     # a decade is approximate by nature, so it is named as what it is
     label = words["approximate" if photo.date_approximate and precision != "decade" else precision]
     return f"{words['date']}: {shown} ({label})"

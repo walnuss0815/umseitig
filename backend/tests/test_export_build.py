@@ -78,6 +78,18 @@ def test_metadata_read_back(db: Session, settings: Settings, tmp_path: Path) -> 
     assert names(tags, "ModifyDate") == []
 
 
+def test_a_part_of_day_writes_its_hour(db: Session, settings: Settings, tmp_path: Path) -> None:
+    photo = seed_photo(
+        db,
+        settings,
+        make_image(tmp_path / "a.jpg"),
+        date_value=dt.datetime(1974, 6, 14, 19),
+        date_precision="part_of_day",
+    )
+    tags = read_tags(build(db, settings, photo))
+    assert tags["ExifIFD:DateTimeOriginal"] == "1974:06:14 19:00:00"
+
+
 def test_northern_eastern_refs(db: Session, settings: Settings, tmp_path: Path) -> None:
     photo = seed_photo(db, settings, make_image(tmp_path / "a.jpg"), latitude=47.5, longitude=11.1)
     tags = read_tags(build(db, settings, photo))

@@ -165,6 +165,34 @@ def test_all_names_in_back_text_leaves_no_line() -> None:
             "Date: 1874 (year only)",
             "Datum: 1874 (nur Jahr)",
         ),
+        (
+            dt.datetime(1974, 6, 14, 19),
+            "part_of_day",
+            False,
+            "Date: 14 June 1974, evening (part of day)",
+            "Datum: 14. Juni 1974, abends (Tageszeit)",
+        ),
+        (
+            dt.datetime(1974, 6, 14, 9),
+            "part_of_day",
+            True,
+            "Date: 14 June 1974, morning (approximate)",
+            "Datum: 14. Juni 1974, morgens (ungefähr)",
+        ),
+        (
+            dt.datetime(1974, 6, 14, 15),
+            "part_of_day",
+            False,
+            "Date: 14 June 1974, afternoon (part of day)",
+            "Datum: 14. Juni 1974, nachmittags (Tageszeit)",
+        ),
+        (
+            dt.datetime(1974, 6, 14, 22),
+            "part_of_day",
+            False,
+            "Date: 14 June 1974, night (part of day)",
+            "Datum: 14. Juni 1974, nachts (Tageszeit)",
+        ),
     ],
 )
 def test_date_notes(
