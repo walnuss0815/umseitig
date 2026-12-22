@@ -29,7 +29,7 @@ services:
   # Local model server for reading backs, fronts and envelopes. Photos never leave the machine.
   # The first start downloads about 5.6 GB into the models volume; the app works meanwhile.
   # The files are pinned to a commit of the model repository (llama.cpp cannot check a hash; the
-  # expected sha256 are in the README under "AI"). CPU build; for an Intel GPU or NVIDIA see "AI" in the README.
+  # expected sha256 are in docs/operations.md under "AI models"). CPU build; for an Intel GPU or NVIDIA see "AI models" there.
   models:
     image: ghcr.io/ggml-org/llama.cpp:server-v1.2.0
     command:

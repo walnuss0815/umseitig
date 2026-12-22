@@ -602,7 +602,7 @@
 	"error_target_key_unreadable": "Der gespeicherte Schlüssel ist nicht lesbar. Gib den API-Schlüssel noch einmal ein.",
 	"error_immich_unreachable": "Der Immich-Server ist nicht erreichbar. Prüfe die Adresse und das Netzwerk.",
 	"error_immich_url_invalid": "Die Adresse des Immich-Servers ist ungültig.",
-	"error_immich_tls_failed": "Dem Zertifikat des Immich-Servers wird nicht vertraut. Siehe README für eine eigene CA.",
+	"error_immich_tls_failed": "Dem Zertifikat des Immich-Servers wird nicht vertraut. Siehe Betriebshandbuch (Abschnitt Immich, englisch) für eine eigene CA.",
 	"error_immich_key_missing": "Dieses Immich-Ziel hat keinen API-Schlüssel. Gib einen ein.",
 	"error_immich_key_rejected": "Immich hat den API-Schlüssel abgelehnt. Gib einen gültigen Schlüssel ein.",
 	"error_immich_forbidden": "Der API-Schlüssel darf das in Immich nicht. Prüfe seine Berechtigungen.",

@@ -92,7 +92,7 @@ Settings without a key of their own go into `server.env` and `worker.env`, e.g. 
 - With the default `RollingUpdate`, the old server pods turn unready once the new pod has migrated the database, because they no longer match the head revision. Their requests go to the new pods.
 - `helm upgrade --wait` waits for the migration. Pass a `--timeout` longer than the slowest migration; the default of 5 minutes is enough for small libraries.
 - For a migration that takes longer than 10 minutes, raise `server.startupProbe.failureThreshold` (it counts every 5 seconds): the kubelet restarts the pod when the probe runs out, and the migration starts again.
-- **Rolling back after a migration is not supported.** `helm rollback` restores the old pods, but not the old database schema. Back up the database before an upgrade, and restore it to go back.
+- **Rolling back after a migration is not supported.** `helm rollback` restores the old pods, but not the old database schema. Back up the database before an upgrade, and restore it to go back (see [Backup and restore](#backup-and-restore)).
 
 ## Scaling
 
@@ -138,6 +138,10 @@ All three NetworkPolicies are off by default and need a CNI that enforces them.
 - `models.networkPolicy`: always allows the port `http` from the server and worker pods, plus `ingressFrom`.
 
 With `egress.enabled`, a policy allows DNS and, for the server and the worker, the PostgreSQL port (`postgres.port`, to any destination) and the model server on port 8080. Everything else needs `extraEgress`: the SSO provider, Immich and external AI readers for the server and the worker, and Hugging Face for the model server (the first start downloads the model). An `ingressFrom` list on the server also applies to Prometheus scraping `/metrics`: add its namespace.
+
+## Backup and restore
+
+What belongs to a backup (the PostgreSQL dump, the data volume and the `secretKey`), why server and worker are scaled to 0 meanwhile, and how to restore onto an empty installation are in the [operations guide](../../docs/operations.md#backup) ([restore](../../docs/operations.md#restore), [update](../../docs/operations.md#update)). Keep the `secretKey` with the backup: with another key the stored export target keys cannot be decrypted.
 
 ## Recovery
 

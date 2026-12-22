@@ -1,0 +1,470 @@
+# Operations guide
+
+This guide is for the person who installs and runs Umseitig: install, settings, backup, restore, update, AI models, single sign-on and monitoring. How to use the app is in the [User guide](user-guide.md).
+
+Umseitig runs as one container (the app and its worker, with SQLite or PostgreSQL) or, on Kubernetes, as separate server and worker pods with PostgreSQL. The Compose file also starts a model server for the AI reading.
+
+## Install with Docker Compose
+
+You need Docker with Compose, about 10 GB of free disk space for the image and the AI model, and a place for your photos.
+
+1. Get the files: clone the repository, or download `compose.yaml` and `.env.example` (and `webdav.yml` for the optional WebDAV server) into an empty folder.
+
+   ```sh
+   git clone https://github.com/walnuss0815/umseitig
+   cd umseitig
+   ```
+
+2. Create the folders and the settings file:
+
+   ```sh
+   mkdir data import export
+   sudo chown 1000:1000 data import export
+   cp .env.example .env
+   chmod 600 .env
+   ```
+
+   `data` holds the database and the photos, `import` is the folder scanned photos are read from, `export` is the folder that folder targets write to.
+
+   The container runs as UID/GID 1000 (change with `UMSEITIG_UID` and `UMSEITIG_GID`) with all capabilities dropped and a read-only root filesystem, so it cannot bypass file permissions: `data`, `import` and `export` must be owned by the user it runs as. With rootful Docker that is 1000, hence the `chown` (without `sudo` if you are root). With rootless Docker or Podman, skip the `chown` and set `UMSEITIG_UID=0` and `UMSEITIG_GID=0` in `.env` instead: root inside the container is your own user on the host, so the files stay yours.
+
+3. Open `.env` and set two values (see [Settings](#settings)):
+
+   - `UMSEITIG_SECRET_KEY`: create one with `openssl rand -base64 32`. **Keep it with your backups**, see [Backup](#backup).
+   - `UMSEITIG_BASE_URL`: the address you open in the browser. For plain HTTP on a LAN this must be `UMSEITIG_BASE_URL=http://<address>:8080`, otherwise login silently fails.
+
+4. Start it:
+
+   ```sh
+   docker compose up -d
+   ```
+
+   The first start downloads about 5.6 GB for the AI model, see [AI models](#ai-models). The app works meanwhile. To run without the model, see [Run without the model](#run-without-the-model) before you start.
+
+5. Open the base URL (by default http://localhost:8080) and create the [first admin](#first-admin).
+
+Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address, and use an https `UMSEITIG_BASE_URL`. Without it every client shares the proxy's address, so failed logins from anyone slow down logins for everyone. Let the proxy accept request bodies up to the largest upload you want (`UMSEITIG_MAX_FILE_MB`, 300 by default).
+
+Building the image from source (`docker compose up -d --build`) needs BuildKit (the default in current Docker) and internet access: the build downloads and checks the rotation model from huggingface.co.
+
+### First admin
+
+Open the base URL: the setup screen creates the first admin account. Alternatively create it on the command line (only works while there are no users):
+
+```sh
+docker compose exec umseitig umseitig create-admin --username <name> --display-name <name>
+```
+
+It asks for the password, or reads `UMSEITIG_ADMIN_PASSWORD`. Further users are added by the admin in the app, or sign in through [single sign-on](#single-sign-on-oidc).
+
+## Settings
+
+All settings are environment variables in `.env`, listed with an explanation in `.env.example`. Every setting also accepts a `_FILE` variant that reads the value from a file, for example for Docker secrets. The most important ones:
+
+| Variable | Meaning |
+|---|---|
+| `UMSEITIG_SECRET_KEY` | Encrypts the stored export target keys. Required. A different key makes them unreadable. |
+| `UMSEITIG_BASE_URL` | The address users open. Needed for login cookies and for single sign-on. |
+| `UMSEITIG_TRUSTED_PROXIES` | Addresses of reverse proxies whose `X-Forwarded-*` headers are trusted. |
+| `UMSEITIG_DATABASE_URL` | Empty: SQLite in `/data`. Or a PostgreSQL URL such as `postgresql+psycopg://user:password@host/dbname`. |
+| `UMSEITIG_STABLE_SECONDS` | A scan is imported this long (10 s by default) after it stops changing. |
+| `UMSEITIG_IMPORT_POLLING` | `true` on NFS or SMB mounts and Kubernetes volumes, where file change events do not arrive. |
+| `UMSEITIG_UID`, `UMSEITIG_GID` | The user the container runs as, see [Install](#install-with-docker-compose). |
+| `UMSEITIG_METRICS_TOKEN` | Turns on `/metrics`, see [Monitoring](#monitoring). |
+| `UMSEITIG_MODEL_URL`, `UMSEITIG_MODEL_NAME` | The bundled AI reader, see [AI models](#ai-models). |
+
+## Scanner and import folders
+
+To import scans, an editor opens Import and chooses "Start listening" ("Zuhören starten"), then scans into `import/<username>/` while the session runs; see [Scan an envelope](user-guide.md#scan-an-envelope). Files that arrive without a running session become photos without an album. The scanner settings are in the [User guide](user-guide.md#scanner-settings).
+
+- A scan is imported about 10 seconds after it stops changing (`UMSEITIG_STABLE_SECONDS`). Raise it for slow network shares or scanners.
+- The app notices new files at once and checks every folder once a minute. Where it notices nothing (NFS or SMB mounts, Kubernetes volumes), set `UMSEITIG_IMPORT_POLLING=true`; it then checks every `UMSEITIG_POLL_SECONDS` (3 by default).
+- A file that cannot be imported is moved to `import/_error/` with a `.txt` file next to it that gives the reason.
+- The scanner can write over the network. Start the optional WebDAV server with `docker compose --profile webdav up -d` and set `WEBDAV_USERNAME` and `WEBDAV_PASSWORD` (a bcrypt hash, see `.env.example`). The scanner location is `http://<host>:6065/<username>`. The WebDAV user can read and write every user's import folder over plain HTTP: use it only on a trusted LAN.
+- The original file is never changed. The app straightens and crops the scans on its own; where it is not sure, the photo is listed under "Needs crop check" ("Zuschnitt prüfen") in the library. When you update from a version without automatic crop, the first start checks every existing scan and renders most previews again, which takes a while in the background on a big library; photos cropped by hand are left alone.
+
+## Install on Kubernetes
+
+The chart `charts/umseitig` runs the server and the worker as separate Deployments. No chart repository is published: install from a checkout of the repository. Every value is described in the [chart README](../charts/umseitig/README.md).
+
+You need:
+
+- Kubernetes 1.28 or newer and Helm.
+- An external PostgreSQL (CI tests version 18), with an empty database and a user that owns it. The password must be URL-safe.
+- A data volume: a storage class with `ReadWriteMany`, or `ReadWriteOnce` (then the worker runs on the node of the server pod).
+- A secret key: `openssl rand -base64 48`. Keep it with your backups.
+
+1. Create the Secret with the key and the database password:
+
+   ```sh
+   kubectl create secret generic umseitig-secrets \
+     --from-literal=secret-key="$(openssl rand -base64 48)" \
+     --from-literal=db-password='<database password>'
+   ```
+
+2. Write `values.yaml`:
+
+   ```yaml
+   baseUrl: https://umseitig.example.com
+   secretKey:
+     secretKeyRef:
+       name: umseitig-secrets
+       key: secret-key
+   postgres:
+     host: umseitig-db-rw
+     username:
+       value: umseitig
+     password:
+       secretKeyRef:
+         name: umseitig-secrets
+         key: db-password
+   persistence:
+     data:
+       size: 50Gi
+       accessModes: [ReadWriteOnce]
+   trustedProxies: 10.0.0.0/8
+   server:
+     env:
+       UMSEITIG_IMPORT_POLLING: "true"
+     ingress:
+       enabled: true
+       className: nginx
+       hosts:
+         - host: umseitig.example.com
+           paths:
+             - path: /
+               pathType: Prefix
+   worker:
+     env:
+       UMSEITIG_IMPORT_POLLING: "true"
+   ```
+
+   Use an `httpRoute` instead of the `ingress` for the Gateway API. Both workloads need the same settings, so set `env` in both. Behind ingress-nginx also set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `server.ingress.annotations`. Set `models.enabled: false` to run without the AI model server, see [AI models](#ai-models).
+
+3. Install from the checkout:
+
+   ```sh
+   helm install umseitig ./charts/umseitig -f values.yaml
+   ```
+
+4. Wait until the pods are ready (`kubectl get pods -w`), open the address and create the [first admin](#first-admin) on the setup screen, or run `kubectl exec -it deploy/umseitig-server -- umseitig create-admin --username <name> --display-name <name>`.
+
+Scanned files get into the cluster through the web upload (a phone or computer browser). Folder import works too, but the `import` folder is an `emptyDir` unless you enable `persistence.import`.
+
+The name of the Deployments is `<release>-umseitig`, or just the release name if it already contains `umseitig`. This guide uses the release name `umseitig`, so the Deployments are `umseitig-server` and `umseitig-worker` and the data volume claim is `umseitig-data`.
+
+## Backup
+
+A backup has three parts. Without all of them a restore is incomplete.
+
+1. **The data folder or volume** with the originals (`originals/`), the previews (`previews/`, they can be rebuilt, but are included for a fast restore) and, with SQLite, the database file `umseitig.db`.
+2. **The PostgreSQL database**, if you use one.
+3. **The secret key** (`.env` with `UMSEITIG_SECRET_KEY`, or the Secret with `secretKey`). Without the same key the stored Immich keys and other target keys cannot be decrypted; you would enter them again. Keep the key apart from the backup if you store the backup somewhere you do not trust.
+
+The `export` folder holds results that can be made again, and `import` holds files that are not imported yet; they are not part of this backup.
+
+Stop the app while you copy. A running app writes the database (SQLite uses a write-ahead log) and adds files, so a copy made meanwhile can be inconsistent: a photo in the database without its file, or the reverse.
+
+### Backup with Docker Compose and SQLite
+
+Run this in the folder with `compose.yaml`:
+
+```sh
+docker compose stop umseitig
+mkdir -p backup
+docker compose run --rm --no-deps -T --entrypoint tar umseitig \
+  -C /data --exclude=./tmp -cpf - . > backup/data.tar
+cp -p .env backup/env
+docker compose start umseitig
+```
+
+The `tar` runs inside the container as the user that owns the files, so it needs no `sudo` and keeps the ownership. Copy the `backup` folder to another machine or disk. It contains the secret key (`env`): keep it private.
+
+### Backup with Kubernetes and PostgreSQL
+
+The server and the worker write files and database rows one after the other, so stop both for the backup:
+
+```sh
+kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=0
+```
+
+With `server.autoscaling.enabled` switch the autoscaler off first, or it scales the server up again.
+
+Dump the database from a temporary pod. `-Fc` writes the compressed custom format, which `pg_restore` reads:
+
+```sh
+kubectl run pg-backup --rm -i -q --restart=Never --image=postgres:18 \
+  --env=PGPASSWORD="$(kubectl get secret umseitig-secrets -o jsonpath='{.data.db-password}' | base64 -d)" \
+  -- pg_dump -Fc -h umseitig-db-rw -U umseitig umseitig > umseitig.dump
+```
+
+Copy the data volume with a temporary pod that mounts the claim. It uses the image of the release and runs as the same user:
+
+```sh
+IMAGE=$(kubectl get deploy/umseitig-server -o jsonpath='{.spec.template.spec.containers[0].image}')
+kubectl apply -f - <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: umseitig-data-copy
+spec:
+  securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+  containers:
+    - name: copy
+      image: $IMAGE
+      command: [sleep, "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      volumeMounts: [{name: data, mountPath: /data}]
+  volumes:
+    - name: data
+      persistentVolumeClaim: {claimName: umseitig-data}
+EOF
+kubectl wait --for=condition=Ready pod/umseitig-data-copy
+kubectl exec umseitig-data-copy -- tar -C /data --exclude=./tmp -cpf - . > data.tar
+kubectl delete pod umseitig-data-copy
+kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=1
+```
+
+Store the secret key as well, from your password manager or from the Secret: `kubectl get secret umseitig-secrets -o jsonpath='{.data.secret-key}' | base64 -d`. Keep the output private.
+
+## Restore
+
+Restore onto an empty installation: a new folder or cluster, with no photos in it. Restoring over a running installation is not supported.
+
+**Use the same secret key as the backup.** With another key everything restores, but the stored target keys (Immich) cannot be decrypted: Admin → Export targets (Verwaltung → Exportziele) then shows those targets as needing their key, and you enter each key again.
+
+### Restore with Docker Compose and SQLite
+
+1. In a fresh folder, get `compose.yaml` (and `.env.example`) as in [Install](#install-with-docker-compose), and create the folders with the right owner:
+
+   ```sh
+   mkdir data import export
+   sudo chown 1000:1000 data import export
+   ```
+
+   (Rootless Docker or Podman: skip the `chown`, as in the install.)
+
+2. Put the saved `.env` in place:
+
+   ```sh
+   cp /path/to/backup/env .env
+   chmod 600 .env
+   ```
+
+3. Extract the data, as the container user, so the files get the right owner:
+
+   ```sh
+   docker compose run --rm --no-deps -T --entrypoint tar umseitig \
+     -C /data -xpf - < /path/to/backup/data.tar
+   ```
+
+4. Start it, and check that it is ready:
+
+   ```sh
+   docker compose up -d
+   docker compose ps
+   ```
+
+Do not start the app before step 3: it would create an empty database next to the restored files.
+
+Check the result: sign in, open a photo, and open Admin → Export targets (Verwaltung → Exportziele) and use "Test connection" ("Verbindung testen") on each target. If you import one new file and change a photo's date, the restore is complete.
+
+### Restore with Kubernetes and PostgreSQL
+
+1. Create an empty database and a user for it, as in [Install on Kubernetes](#install-on-kubernetes), and the Secret with the **saved** secret key.
+2. Install the chart with the same `values.yaml`, then stop the app at once, before it can write anything:
+
+   ```sh
+   helm install umseitig ./charts/umseitig -f values.yaml
+   kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=0
+   ```
+
+3. Restore the database into the empty one. `--clean --if-exists` also replaces what the first start may have created:
+
+   ```sh
+   kubectl run pg-restore --rm -i -q --restart=Never --image=postgres:18 \
+     --env=PGPASSWORD="$(kubectl get secret umseitig-secrets -o jsonpath='{.data.db-password}' | base64 -d)" \
+     -- pg_restore --clean --if-exists --no-owner -h umseitig-db-rw -U umseitig -d umseitig < umseitig.dump
+   ```
+
+4. Extract the data into the volume with the temporary pod of the [backup](#backup-with-kubernetes-and-postgresql) (the same manifest), and scale up:
+
+   ```sh
+   kubectl exec -i umseitig-data-copy -- tar -C /data -xpf - < data.tar
+   kubectl delete pod umseitig-data-copy
+   kubectl scale deploy/umseitig-server deploy/umseitig-worker --replicas=1
+   ```
+
+   The pod runs as user 1000 with `fsGroup` 1000, so the files get the owner the app needs.
+
+5. Wait for the pods, then check as for Compose: sign in, open a photo, test the export targets, run `helm test umseitig`.
+
+## Update
+
+**Back up first**, see [Backup](#backup). A new version migrates the database when it starts. There is no way back across a migration: an older version cannot read the migrated database. To go back, restore the backup with the older image.
+
+Docker Compose, from a checkout:
+
+```sh
+git pull
+docker compose pull
+docker compose up -d
+```
+
+Use `docker compose up -d --build` to build the image from source instead of pulling it. The image tag in `compose.yaml` is `edge` (built from the main branch).
+
+The first update to a version with AI reading downloads about 5.6 GB in the new `models` service and uses up to 12 GB of memory (`UMSEITIG_MODELS_MEM_LIMIT`). The bundled reader is enabled at once, and the whole library is queued for reading one time, which takes long on a CPU. To update without it, see [Run without the model](#run-without-the-model) before you start.
+
+Kubernetes:
+
+```sh
+git pull
+helm upgrade umseitig ./charts/umseitig -f values.yaml --wait --timeout 15m
+```
+
+The server migrates the database under a lock when it starts; the worker waits for it. The old server pods turn unready once the new pod has migrated, and their requests go to the new pods. For a migration that takes longer than 10 minutes, raise `server.startupProbe.failureThreshold`. The [chart README](../charts/umseitig/README.md#upgrades) has the details. `helm rollback` restores the old pods, not the old database: restore the backup to go back.
+
+## AI models
+
+Umseitig reads the writing on the backs of photos, captions and printed date stamps on the fronts, and the notes on envelopes with a vision model, and offers the result as suggestions. The model runs on your own machine: `docker compose up -d` also starts the `models` service (llama.cpp with Gemma 4 E4B, Q4), and the photos never leave your network. The rotation check runs inside the app with onnxruntime, whose telemetry is switched off (`ORT_DISABLE_TELEMETRY=1`, set in the code, the image, Compose and the chart).
+
+The first start downloads about 5.6 GB into the `models` volume (the files are pinned to a commit of the model repository). The app works meanwhile; Admin → AI (Verwaltung → KI) shows "downloading" and "loading" with a progress value, and jobs wait until the model is ready. Reading is slow on a CPU (minutes per image) and runs after imports, previews and exports.
+
+The `models` service has no key unless `UMSEITIG_MODEL_API_KEY` is set, and must not be published to the internet: the Compose file does not publish its port, and it sits on a network of its own that only the app shares. It is limited to 12 GB of memory (`UMSEITIG_MODELS_MEM_LIMIT`) and 512 processes.
+
+Results of a general model on handwriting are often wrong in detail, so nothing is saved without a review, and dates are never saved automatically unless an admin turns that on.
+
+### Check the downloaded files
+
+llama.cpp cannot check a hash itself. To check the downloaded files, run `sha256sum` on them in the `models` volume (`cache/` inside it):
+
+```sh
+docker compose run --rm --no-deps --entrypoint sh models -c 'sha256sum /tmp/cache/*.gguf'
+```
+
+Expected: `gemma-4-E4B-it-Q4_K_M.gguf` `85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87`, `mmproj-F16.gguf` `ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51`.
+
+### Run without the model
+
+Before the first start, set both of these empty in `.env`, and stop the `models` service from starting:
+
+```sh
+UMSEITIG_MODEL_URL=
+UMSEITIG_MODEL_NAME=
+```
+
+```sh
+docker compose up -d umseitig
+```
+
+Naming the service starts only the app. A plain `docker compose up -d` starts all services, so use the same command on every update. Then Admin → AI shows no reader, and you can add one later.
+
+### Faster: a GPU
+
+Put an override next to `compose.yaml` as `compose.override.yaml`, which Compose reads by itself.
+
+Intel (and AMD) GPU with Vulkan, `GID` being the group of `/dev/dri/renderD128` (`stat -c %g /dev/dri/renderD128`):
+
+```yaml
+services:
+  models:
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan-v1.2.0
+    devices: ["/dev/dri:/dev/dri"]
+    group_add: ["GID"]
+    environment:
+      LLAMA_ARG_N_GPU_LAYERS: "99"
+```
+
+NVIDIA GPU with the NVIDIA Container Toolkit installed:
+
+```yaml
+services:
+  models:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda-v1.2.0
+    environment:
+      LLAMA_ARG_N_GPU_LAYERS: "99"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+```
+
+On Kubernetes see the chart README, section "Model server".
+
+### Another model server
+
+Admin → AI takes up to two readers, each an address ending in `/v1`, a model name and an optional key, for any server that speaks the OpenAI API (llama.cpp, Ollama, vLLM, LM Studio, Jan). Saving needs the model name exactly as the server lists it, and enabling needs a passed vision check (a typed word on a generated image, which the model must read). Two readers from different model families let you compare their answers. The reader that comes from `UMSEITIG_MODEL_URL` and `UMSEITIG_MODEL_NAME` (its optional key is `UMSEITIG_MODEL_API_KEY`) skips the vision check: the bundled model is known to read images. Saving it in the app makes it an ordinary reader, which needs the check to be enabled again. A reading that failed for a passing reason (a timeout, an HTTP error, an oversized answer) is made again the next time photos are analysed; an answer outside the schema twice in a row is kept as it is. An address outside your network (not localhost, a private address, a `.local` name or a single-word host name; a name is resolved when the reader is saved and counts as outside if any of its addresses is public) needs a confirmation that photos will leave your network.
+
+Some servers can also forward requests to cloud models: Jan and similar apps list them next to local ones (the names often contain groq, openai, deepseek, kimi and so on). Admin → AI warns when the server offers one. Pick a local model by name: a wrongly typed name must not send your photos to a cloud provider. For reading old German script (Kurrent, Sütterlin) a specialised model as the second reader may do better than a general one.
+
+To run the real-model test on your own scans (it prints only measurements): `UMSEITIG_TEST_MODEL_URL=http://127.0.0.1:8080/v1 pytest tests/test_ai_real_model.py -s` in `backend`, with `UMSEITIG_TEST_BACKS_DIR` naming a folder of back scans and a `back_text.md` with the typed text (`## <file name>` above each text).
+
+## Place database
+
+Place lookup (including historical names such as Breslau for Wrocław) reads a SQLite file built from GeoNames. The "Places" workflow (`.github/workflows/places.yaml`, run by hand and monthly) publishes it as a release asset `places-YYYY-MM-DD.sqlite` together with its sha256. Images are built with that asset through the build arguments `PLACES_URL` and `PLACES_SHA256`:
+
+```sh
+docker build --build-arg PLACES_URL=<asset url> --build-arg PLACES_SHA256=<sha256> .
+```
+
+The defaults of these arguments in the `Dockerfile` pin the asset shipped with the image; CI image builds pass no arguments and rely on them. After each places release, update `PLACES_URL` and `PLACES_SHA256` there. While both are empty, which is the case until the first release exists, the image has no place database and lookups simply find nothing. To use your own file, mount it and point `UMSEITIG_PLACES_DB` at it.
+
+## Export targets
+
+Every exported photo is a JPEG with its caption, date, place and tags written into the file (ExifTool is part of the image). The album is not written into the file: it only decides the folder of a folder target and the Immich album. Admins add targets under Admin → Export targets (Verwaltung → Exportziele) and set the file name pattern (`{date}_{number}.jpg` by default) and the description template under Admin → Export settings (Verwaltung → Export-Einstellungen). How editors use them is in the [User guide](user-guide.md#export).
+
+- A target that has been used for an export cannot be deleted, only disabled. Each target sends up to 4 photos at once ("parallel exports", 1 to 8, set per target).
+- **Folder** targets write to `export/<subfolder>/<album>/` and never overwrite a file. `./export` on the host must be owned by the user the container runs as (see [Install](#install-with-docker-compose)). "Test connection" ("Verbindung testen") tells when the folder is missing or not writable. The folder inside the container is `/export` (`UMSEITIG_EXPORT_DIR`); a target cannot leave it.
+
+### Immich
+
+Add an Immich target with the server address and an API key. Immich 3 and 4 are supported. Create the key in Immich (Account Settings, API Keys) with the permissions `asset.upload`, `album.read`, `album.create` and `albumAsset.create`; "Test connection" ("Verbindung testen") lists what is missing. Photos belong to the Immich user who owns the key.
+
+- Photos are filed into the Immich album named like the Umseitig album (an own album of that name is reused). Photos without an album are not added to any Immich album.
+- A photo Immich already has (same file) is not uploaded again. If somebody moved that photo to Immich's trash, Immich would still answer an upload with that trashed photo, so Umseitig reports it as failed (`immich_in_trash`): restore it in Immich, or delete it there for good, then retry it on the Exports page.
+- Immich shows places from the GPS position (its own reverse geocoding); the place name written into the file is not used by Immich.
+- An HTTPS address with a certificate from your own CA fails with `immich_tls_failed`. Mount the CA file into the container (for example `./ca.pem:/ca.pem:ro` under `volumes:` in `compose.yaml`) and set `SSL_CERT_FILE=/ca.pem` in `.env`. That replaces the built-in list of CAs for all outgoing HTTPS connections of Umseitig.
+- The key is stored encrypted with `UMSEITIG_SECRET_KEY`, see [Backup](#backup).
+
+## Single sign-on (OIDC)
+
+Umseitig can sign users in through any OpenID Connect provider (authorization code flow with PKCE). Set `UMSEITIG_BASE_URL`, `UMSEITIG_OIDC_ISSUER`, `UMSEITIG_OIDC_CLIENT_ID` and `UMSEITIG_OIDC_CLIENT_SECRET` (or `UMSEITIG_OIDC_CLIENT_SECRET_FILE`) as described in `.env.example`, and register `<UMSEITIG_BASE_URL>/api/v1/auth/oidc/callback` as the redirect URI. The issuer must use https; plain http is accepted only for localhost.
+
+- Roles come from the groups claim (default `groups`, which the default scopes ask for): `UMSEITIG_OIDC_ADMIN_GROUPS` beats `UMSEITIG_OIDC_EDITOR_GROUPS` beats `UMSEITIG_OIDC_VIEWER_GROUPS`. The role is recomputed at every sign-in. Without viewer groups everyone who signs in is a viewer; with them, a user in none of the groups is refused. If the ID token has no groups, the provider's userinfo endpoint is asked.
+- A user is identified by the provider and its subject, never by name or email: an OIDC user is not linked to a local password user, and gets a username derived from `preferred_username` or the email (with a short suffix if it is taken).
+- Roles are recomputed at every sign-in from the groups, so a role changed in the user list is overwritten at the user's next sign-in. With no group lists configured at all, everyone is a viewer and that includes users whose role you raised by hand.
+- Email addresses are shown but never used to find or link a user, and Umseitig sends no mail.
+- Many providers do not send groups by default. Keycloak needs a groups mapper on the client (added to the ID token) and Microsoft Entra ID needs the groups claim enabled in the token configuration; Entra sends group object IDs, so list those as the group names. Change the requested scopes with `UMSEITIG_OIDC_SCOPES` if the provider rejects `groups` (for example `openid profile email`), and the claim name with `UMSEITIG_OIDC_GROUPS_CLAIM`.
+- The authorization code appears in the access log of the callback request (`/api/v1/auth/oidc/callback?code=…`). It is single-use and useless without the browser's state cookie, but keep such logs private.
+- On an empty database the first sign-in must be an admin; it creates the first user, so the setup page is not needed.
+- The last active admin keeps the admin role even if their groups no longer grant it (a warning is logged), so a provider change cannot lock everyone out.
+- Sign-in with OIDC ends with the normal Umseitig session; signing out only ends that session, not the one at the provider.
+
+To allow only OIDC, an admin who signed in through OIDC switches off local login under Admin → Sign-in (Verwaltung → Anmeldung) (`PUT /api/v1/settings/auth` with `{"local_login": false}`). That page also shows the provider and a warning when the last admin kept the admin role against the groups. It is refused for a password session, and while it is off the server refuses password login, setup, and creating users or resetting passwords; existing sessions stay. The switch has no effect while OIDC is not configured. If the provider is unreachable or misconfigured, recover in two steps (prefix with `docker compose exec umseitig`): run `umseitig admin enable-local-login` to allow password login again, then sign in with a user that has a password. If there is none, set one with `umseitig admin reset-password <username>` (it asks for the password twice; refused for OIDC users, and it ends that user's sessions), or create a local admin with `umseitig admin create-admin --force --username <name> --display-name <name>` (works although users exist; the password comes from the prompt or `UMSEITIG_ADMIN_PASSWORD`). On Kubernetes use `kubectl exec -it deploy/umseitig-server -- …`.
+
+## Monitoring
+
+`umseitig serve` runs the web app and the worker in one container (SQLite or PostgreSQL). To run them separately (for example on Kubernetes) use PostgreSQL and start `umseitig serve --no-worker` and `umseitig worker`; both refuse to start with SQLite (exit code 2). The worker waits until the database is at the head revision, so a migration Job (`umseitig migrate`) can run first; `serve` migrates at startup, and concurrent migrations on PostgreSQL are serialised by an advisory lock. The worker stops cleanly on SIGTERM and SIGINT.
+
+- A folder export of 500 scans of 10×15 cm at 600 dpi peaked at about 1.3 GiB for the whole worker with 4 parallel exports and about 2.2 GiB with 8 (about 0.5 GiB with 1; decoding runs in separate processes, and each parallel export holds one scan). Lower "parallel exports" on a target to save memory; the Helm chart asks for 1280Mi for the worker.
+- `GET /health/live`: the process is up. `GET /health/ready`: the database is reachable and at the head revision, and `data/tmp` is writable.
+- The worker writes a heartbeat every 15 seconds. `umseitig worker --check-heartbeat` exits 0 if a worker on this host wrote one in the last 2 minutes, for an exec liveness probe.
+- `GET /metrics` serves Prometheus metrics, but only when `UMSEITIG_METRICS_TOKEN` is set: without a token it answers 404 (disabled); with one it requires `Authorization: Bearer <token>`. It reports requests by method, route template and status class, request durations, jobs by type and state (types the code does not know are grouped as `other`), age of the oldest queued job, photos (total, visible, trashed), sides by kind, import sessions and export items by state, and the worker heartbeat age. They contain no names, texts, file names, user names or ids. Scraping runs a few `COUNT` queries each time; keep the scrape interval at 30 s or more on large libraries.
+- Alert suggestion: `umseitig_job_oldest_queued_age_seconds > 600` for 10 minutes means the worker is down or stuck (a due job has been waiting for over 10 minutes).
+
+## Third-party software
+
+The same list is in [NOTICE](../NOTICE) and on the About page of the app.
+
+- [GeoNames](https://www.geonames.org/), CC BY 4.0: the place database (changed: filtered and converted to SQLite).
+- [tinylens/image-orientation-small](https://huggingface.co/tinylens/image-orientation-small), Apache-2.0: the rotation model in the image, used unchanged.
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime), MIT: runs the rotation model inside the app.
+- [ExifTool](https://exiftool.org/), Artistic-1.0 or GPL-1.0+: writes the metadata of exported photos. It is the unmodified Debian package `libimage-exiftool-perl` (see `/usr/share/doc/libimage-exiftool-perl/copyright` in the image). Umseitig runs it as a separate program and does not link to it.
+- [llama.cpp](https://github.com/ggml-org/llama.cpp), MIT: the official image runs as the separate `models` container, not part of the Umseitig image.
+- [Gemma 4 E4B](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF) (GGUF files by unsloth), Apache-2.0 ([Gemma terms](https://ai.google.dev/gemma/docs/gemma_4_license)): downloaded by the `models` container on first start, not part of the Umseitig image.
+- [hacdias/webdav](https://github.com/hacdias/webdav), MIT: the optional `webdav` profile runs its official image as a separate container.

@@ -602,7 +602,7 @@
 	"error_target_key_unreadable": "The saved key cannot be read. Enter the API key again.",
 	"error_immich_unreachable": "The Immich server could not be reached. Check the address and the network.",
 	"error_immich_url_invalid": "The address of the Immich server is not valid.",
-	"error_immich_tls_failed": "The certificate of the Immich server is not trusted. See the README for your own CA.",
+	"error_immich_tls_failed": "The certificate of the Immich server is not trusted. See the operations guide (section Immich) for your own CA.",
 	"error_immich_key_missing": "This Immich target has no API key. Enter one.",
 	"error_immich_key_rejected": "Immich rejected the API key. Enter a valid key.",
 	"error_immich_forbidden": "The API key may not do this in Immich. Check its permissions.",
