@@ -48,10 +48,26 @@ def test_date_needs_value_and_known_precision(db: Session, fields: dict[str, Any
         db.flush()
 
 
-@pytest.mark.parametrize("precision", ["minute", "day", "month", "season", "year", "decade"])
+@pytest.mark.parametrize(
+    "precision", ["minute", "day", "part_of_day", "month", "season", "year", "decade"]
+)
 def test_every_precision_is_accepted(db: Session, precision: str) -> None:
     db.add(Photo(date_value=dt.datetime(1974, 6, 1), date_precision=precision))
     db.flush()
+
+
+def test_downgrade_turns_part_of_day_into_day(
+    settings: Settings, engine: Engine, db: Session
+) -> None:
+    photo = Photo(date_value=dt.datetime(1974, 6, 14, 19), date_precision="part_of_day")
+    db.add(photo)
+    db.commit()
+    command.downgrade(_config(settings.database_url), "0008")
+    db.expire_all()
+    assert (photo.date_precision, photo.date_value) == ("day", dt.datetime(1974, 6, 14, 19))
+    migrate(settings.database_url)
+    db.add(Photo(date_value=dt.datetime(1974, 6, 14, 9), date_precision="part_of_day"))
+    db.commit()
 
 
 @pytest.mark.parametrize("model", [Photo, Album])

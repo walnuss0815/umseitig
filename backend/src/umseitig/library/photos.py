@@ -55,7 +55,7 @@ from umseitig.models import now as utcnow
 from umseitig.storage.previews import rerender
 
 PAGE = 120
-REJECTED = ("invalid_date", "future", "unrecognised")
+REJECTED = ("invalid_date", "future", "unrecognised", "part_of_day_needs_day")
 NO_DATE = {"value": None, "precision": None, "approximate": False, "text": None}
 
 

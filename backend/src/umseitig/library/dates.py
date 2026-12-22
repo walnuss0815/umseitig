@@ -7,8 +7,8 @@ from datetime import date, datetime, time, timedelta
 from functools import partial
 from typing import Literal, NoReturn
 
-Precision = Literal["minute", "day", "month", "season", "year", "decade"]
-DateError = Literal["invalid_date", "future", "unrecognised", "no_year"]
+Precision = Literal["minute", "day", "part_of_day", "month", "season", "year", "decade"]
+DateError = Literal["invalid_date", "future", "unrecognised", "no_year", "part_of_day_needs_day"]
 
 
 @dataclass(frozen=True)
@@ -103,12 +103,26 @@ _SPECIAL: dict[str, tuple[Precision, Callable[[int], date]]] = {
     word: ("season", partial(date, month=month, day=1)) for word, month in _SEASONS.items()
 } | {word: ("day", holiday) for word, holiday in _HOLIDAYS.items()}
 
+PARTS_OF_DAY = {
+    "morgens": 9,
+    "morning": 9,
+    "mittags": 12,
+    "noon": 12,
+    "nachmittags": 15,
+    "afternoon": 15,
+    "abends": 19,
+    "evening": 19,
+    "nachts": 22,
+    "night": 22,
+}
+
 _YEAR = r"(\d{4}|['’]?\d{2})"
 _MONTH = r"(0?[1-9]|1[0-2])"
 _TIME = r"(?:(?:\s+|t)(\d{1,2}):(\d{2}))?"
 _WORD = r"([^\W\d_]+)"
 
 _APPROX = re.compile(r"(?:ca\.\s*|ca\s+|circa\s+|um\s+|around\s+|about\s+)")
+_PART = re.compile(rf"(.+?),?\s+({'|'.join(PARTS_OF_DAY)})")
 _NO_YEAR = re.compile(rf"(\d{{1,2}})\.{_MONTH}(\.?)")
 _ISO = re.compile(rf"(\d{{4}})[-./](\d{{1,2}})[-./](\d{{1,2}}){_TIME}")
 _NUMERIC = re.compile(rf"(\d{{1,2}})[./-](\d{{1,2}})[./-]{_YEAR}{_TIME}")
@@ -177,6 +191,20 @@ def _interpret(
     approximate = False
     if m := _APPROX.match(s):
         approximate, s = True, s[m.end() :]
+    if m := _PART.fullmatch(s):
+        hour = PARTS_OF_DAY[m[2]]
+        try:
+            value, precision, inner, _ = _interpret(m[1], period, today)
+        except _Reject as rejected:
+            suggestion = rejected.suggestion and rejected.suggestion.replace(hour=hour)
+            raise _Reject(rejected.error, suggestion) from None
+        if precision in ("minute", "part_of_day"):  # a time already, or a second part of the day
+            raise _Reject("unrecognised")
+        if precision != "day":
+            raise _Reject("part_of_day_needs_day")
+        # noon is an exact time, the other parts are only a guess at the hour
+        precision = "minute" if hour == 12 else "part_of_day"
+        return value.replace(hour=hour, minute=0), precision, approximate or inner, None
     # `13.5` is a day and month only when it cannot be month and year, `13.5.` always is
     if (m := _NO_YEAR.fullmatch(s)) and (m[3] or int(m[1]) > 12):
         day, month = int(m[1]), int(m[2])

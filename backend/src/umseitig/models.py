@@ -133,7 +133,7 @@ def enum_check(column: str, values: tuple[str, ...], name: str) -> CheckConstrai
     return CheckConstraint(f"{column} IN ({quoted})", name=name)
 
 
-DATE_PRECISIONS = ("minute", "day", "month", "season", "year", "decade")
+DATE_PRECISIONS = ("minute", "day", "part_of_day", "month", "season", "year", "decade")
 
 
 def place_checks(table: str) -> tuple[CheckConstraint, ...]:

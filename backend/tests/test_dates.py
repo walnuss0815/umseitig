@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from umseitig.library.dates import Period, parse_date
+from umseitig.library.dates import Period, parse_date, period_of
 from umseitig.library.routes import album_period
 from umseitig.models import Album
 
@@ -62,6 +62,16 @@ TABLE = [
     ("Pentecost 1974", "1974-06-02T12:00", "day", True),
     ("1974-06", "1974-06-01T12:00", "month", False),
     ("1974-06-14 15:30", "1974-06-14T15:30", "minute", False),
+    ("14.6.1974 mittags", "1974-06-14T12:00", "minute", False),
+    ("14.6.1974 noon", "1974-06-14T12:00", "minute", False),
+    ("14.6.1974 morgens", "1974-06-14T09:00", "part_of_day", False),
+    ("14.6.1974 morning", "1974-06-14T09:00", "part_of_day", False),
+    ("14.6.1974 nachmittags", "1974-06-14T15:00", "part_of_day", False),
+    ("14.6.1974 afternoon", "1974-06-14T15:00", "part_of_day", False),
+    ("14.6.1974 abends", "1974-06-14T19:00", "part_of_day", False),
+    ("14.6.1974 evening", "1974-06-14T19:00", "part_of_day", False),
+    ("14.6.1974 nachts", "1974-06-14T22:00", "part_of_day", False),
+    ("14.6.1974 night", "1974-06-14T22:00", "part_of_day", False),
 ]
 
 
@@ -372,6 +382,68 @@ def test_endpoint_error(login_as: Callable[[str], TestClient]) -> None:
     client = login_as("viewer")
     body = client.post("/api/v1/dates/parse", json={"text": "31.2.74"}).json()
     assert (body["value"], body["error"]) == (None, "invalid_date")
+
+
+@pytest.mark.parametrize(
+    "text", ["Juni 1974 abends", "1974 morning", "Sommer 74 abends", "1960er nachts"]
+)
+def test_part_of_day_needs_a_full_day(text: str) -> None:
+    parsed = parse_date(text, today=TODAY)
+    assert (parsed.value, parsed.error) == (None, "part_of_day_needs_day")
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "precision", "approximate"),
+    [
+        ("14.6.1974, Abends", datetime(1974, 6, 14, 19), "part_of_day", False),
+        ("14. Juni 1974 ABENDS", datetime(1974, 6, 14, 19), "part_of_day", False),
+        ("ca. 14.6.1974 abends", datetime(1974, 6, 14, 19), "part_of_day", True),
+        ("um 14.6.1974 mittags", datetime(1974, 6, 14, 12), "minute", True),
+        ("Weihnachten 1974 abends", datetime(1974, 12, 24, 19), "part_of_day", True),
+        ("June 14, 1974 evening", datetime(1974, 6, 14, 19), "part_of_day", False),
+    ],
+)
+def test_part_of_day_spellings(
+    text: str, value: datetime, precision: str, approximate: bool
+) -> None:
+    parsed = parse_date(text, today=TODAY)
+    assert (parsed.value, parsed.precision, parsed.approximate, parsed.error) == (
+        value,
+        precision,
+        approximate,
+        None,
+    )
+
+
+def test_noon_equals_twelve_o_clock() -> None:
+    a, b = parse_date("14.6.1974 noon", today=TODAY), parse_date("14.6.1974 12:00", today=TODAY)
+    assert (a.value, a.precision, a.approximate) == (b.value, b.precision, b.approximate)
+
+
+@pytest.mark.parametrize("text", ["14.6.74 15:30 abends", "abends", "14.6.1974 abends morgens"])
+def test_part_of_day_after_a_time_or_alone_is_unrecognised(text: str) -> None:
+    assert parse_date(text, today=TODAY).error == "unrecognised"
+
+
+def test_part_of_day_without_year_suggests_its_hour() -> None:
+    period = Period(date(1974, 1, 1), date(1974, 12, 31))
+    parsed = parse_date("14.6. abends", today=TODAY, period=period)
+    assert (parsed.error, parsed.suggestion) == ("no_year", datetime(1974, 6, 14, 19))
+
+
+def test_a_part_of_day_covers_its_day() -> None:
+    parsed = parse_date("14.6.1974 nachts", today=TODAY)
+    assert period_of(parsed) == Period(date(1974, 6, 14), date(1974, 6, 14))
+
+
+def test_endpoint_part_of_day(login_as: Callable[[str], TestClient]) -> None:
+    client = login_as("viewer")
+    body = client.post("/api/v1/dates/parse", json={"text": "14.6.1974 abends"}).json()
+    assert (body["value"], body["precision"], body["approximate"]) == (
+        "1974-06-14T19:00:00",
+        "part_of_day",
+        False,
+    )
 
 
 def test_album_period() -> None:

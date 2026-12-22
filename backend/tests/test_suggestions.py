@@ -74,7 +74,15 @@ def test_running_twice_changes_nothing(db: Session, settings: Settings) -> None:
     assert {x.id for x in suggestions(db, s.photo, state=None)} == first
 
 
-@pytest.mark.parametrize("text", ["31.2.74", "13.5.", "1.1.2999", "irgendwann"])
+def test_a_read_part_of_day_is_suggested(db: Session, settings: Settings) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(text="Opa 14.6.1974 abends", date="14.6.1974 abends"))
+    run(db, s.photo)
+    value = by_field(db, s.photo)["date"].value
+    assert (value["value"], value["precision"]) == ("1974-06-14T19:00:00", "part_of_day")
+
+
+@pytest.mark.parametrize("text", ["31.2.74", "13.5.", "1.1.2999", "irgendwann", "Juni 1974 abends"])
 def test_a_date_text_that_is_not_a_date_is_not_suggested(
     db: Session, settings: Settings, text: str
 ) -> None:

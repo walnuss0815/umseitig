@@ -2007,9 +2007,9 @@ export interface components {
             /** End */
             end?: string | null;
             /** Error */
-            error: ("invalid_date" | "future" | "unrecognised" | "no_year") | null;
+            error: ("invalid_date" | "future" | "unrecognised" | "no_year" | "part_of_day_needs_day") | null;
             /** Precision */
-            precision: ("minute" | "day" | "month" | "season" | "year" | "decade") | null;
+            precision: ("minute" | "day" | "part_of_day" | "month" | "season" | "year" | "decade") | null;
             /** Suggestion */
             suggestion: string | null;
             /** Text */

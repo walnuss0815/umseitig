@@ -279,6 +279,18 @@ def test_patch_date(api: TestClient, db: Session) -> None:
     assert cleared["date_text"] is None
 
 
+def test_a_part_of_day_is_saved(api: TestClient, db: Session) -> None:
+    photo = seed(db, date=day(1980), date_text="1980")
+    data = patch(api, photo, date_text="14.6.1974 abends").json()
+    assert data["date_value"] == "1974-06-14T19:00:00"
+    assert (data["date_precision"], data["date_approximate"]) == ("part_of_day", False)
+    response = patch(api, photo, version=2, date_text="Juni 1974 abends")
+    assert (response.status_code, response.json()) == (422, {"detail": "part_of_day_needs_day"})
+    db.expire_all()
+    kept = db.get_one(Photo, photo.id)
+    assert (kept.date_value, kept.date_precision) == (dt.datetime(1974, 6, 14, 19), "part_of_day")
+
+
 @pytest.mark.parametrize(
     ("text", "code"),
     [("31.2.1970", "invalid_date"), ("3.6.2999", "future"), ("whenever", "unrecognised")],
