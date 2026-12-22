@@ -129,7 +129,7 @@ Under **Details (Angaben)**:
 | **Back text (Text der Rückseite)** | What is written on the back, in the original wording and spelling. |
 | **Names on the back (Namen auf der Rückseite)** | People named on the back, one name per line. |
 | **Caption (Bildunterschrift)** | What the photo shows. If the AI wrote it, it is marked as AI text. |
-| **Place (Ort)** | **Place name (Ortsname)** and, if you know them, **Latitude (Breitengrad)** and **Longitude (Längengrad)**. |
+| **Place (Ort)** | **Place name (Ortsname)** and, if you know them, **Latitude (Breitengrad)** and **Longitude (Längengrad)**. While you type the name, matching places are listed (from 2 characters, after a short pause); choosing one fills the coordinates and keeps the name you typed, except when you typed only the start of the name: then the name of the place is taken. Paste a pair like `51.1079, 17.0385` into either coordinate field to fill both. A name without coordinates does not appear on the map in Immich; the form tells you so. |
 | **Tags (Schlagwörter)** | Type to find or **Add a tag (Schlagwort hinzufügen)**. |
 | **Albums (Alben)** | The albums of the photo. Type to search; recently used ones come first. |
 
@@ -177,7 +177,7 @@ If another person saved the same photo while you were editing, you see **Someone
 
 ### Edit several photos at once
 
-Select photos in the grid (the checkbox on a tile, <kbd>X</kbd> on a focused tile, or the checkbox "Select all loaded photos (n)", in German "Alle geladenen Fotos auswählen (n)"). The bar **Selected photos (Ausgewählte Fotos)** offers **Set date (Datum setzen)**, **Set place (Ort setzen)**, **Tags (Schlagwörter)**, **Album (Album)**, **Rotate (Drehen)** and **Move to trash (In den Papierkorb)**. A bulk change applies to all selected photos at once, or to none. At most 1000 photos can be changed at once.
+Select photos in the grid (the checkbox on a tile, <kbd>X</kbd> on a focused tile, or the checkbox "Select all loaded photos (n)", in German "Alle geladenen Fotos auswählen (n)"). The bar **Selected photos (Ausgewählte Fotos)** offers **Set date (Datum setzen)**, **Set place (Ort setzen)**, **Tags (Schlagwörter)**, **Album (Album)**, **Rotate (Drehen)** and **Move to trash (In den Papierkorb)**. **Set place** offers the same matching places as the photo page. A bulk change applies to all selected photos at once, or to none. At most 1000 photos can be changed at once.
 
 For a bulk date without a year (`Sommer`), the year comes from each photo's album.
 
@@ -202,7 +202,7 @@ What can be suggested: the date, the text of the back, names, the place, a capti
 
 To start, open **Review (Prüfen)** in the navigation, or open **Photos (Fotos)**, tick the filter **Open suggestions (Offene Vorschläge)** and press **Review suggestions (Vorschläge prüfen)**. The screen shows one photo at a time (the progress reads like "3 of 12 reviewed"): the front with the back under it on the left, the suggestions on the right, each with its number; **Accept all (Alle übernehmen)** and **Ignore all (Alle ignorieren)** under the list. Only the list scrolls when it is long. On a phone everything is one column, and both images can be zoomed.
 
-For every suggestion you see the value, where it comes from (the line "From: …", in German "Quelle: …", for example a reader, the orientation check or the album period), and the text as it was read ("Read as: …", in German "Gelesen als: …"). Where both readers agree, it says so. Where the value differs from one you typed yourself, it warns that accepting replaces your value. Each suggestion carries the number of its type (for example 3 for a place), the same on every photo and on the photo page; a number without a suggestion does nothing.
+For every suggestion you see the value, where it comes from (the line "From: …", in German "Quelle: …", for example a reader, the orientation check, the album period or the place database), and the text as it was read ("Read as: …", in German "Gelesen als: …"). Where both readers agree, it says so. Where the value differs from one you typed yourself, it warns that accepting replaces your value. A place that only adds coordinates to the name you saved says so ("Adds coordinates to …", in German "Ergänzt Koordinaten zu …") and keeps the name. The place database completes a saved place name this way once it knows the name. Each suggestion carries the number of its type (for example 3 for a place), the same on every photo and on the photo page; a number without a suggestion does nothing.
 
 For each suggestion choose:
 
@@ -210,7 +210,7 @@ For each suggestion choose:
 - **Edit (Bearbeiten)**: change the value, then **Save (Speichern)**.
 - **Ignore (Ignorieren)**: the suggestion is dropped and does not come back unless a new reading gives a different value.
 
-**Accept all (Alle übernehmen)** accepts all suggestions of the photo, **Ignore all (Alle ignorieren)** ignores them all. For a place, you may be asked **Which place? (Welcher Ort?)** when several places have that name; the choice shows the region and the number of inhabitants.
+**Accept all (Alle übernehmen)** accepts all suggestions of the photo, **Ignore all (Alle ignorieren)** ignores them all. For a place, you may be asked **Which place? (Welcher Ort?)** when several places have that name; the choice shows the region and the number of inhabitants. Every choice keeps the name as it was read and only adds the coordinates of the chosen place; **Name only, without coordinates (Nur der Name, ohne Koordinaten)** adds none.
 
 On a computer use the keys in [Keyboard shortcuts](#keyboard-shortcuts). On a phone, swipe to the next or previous photo and use the buttons to accept and ignore. A swipe alone never saves anything.
 

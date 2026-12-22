@@ -23,11 +23,11 @@
 	import AlbumPicker from '#lib/components/albums/AlbumPicker.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ConflictDialog, { type Row } from '#lib/components/ConflictDialog.svelte';
+	import PlaceField from '#lib/components/places/PlaceField.svelte';
 	import AiActions from '#lib/components/review/AiActions.svelte';
 	import KeyHelp from '#lib/components/review/KeyHelp.svelte';
 	import FieldSuggestions from '#lib/components/review/FieldSuggestions.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -528,39 +528,21 @@
 
 		<fieldset class="grid gap-2">
 			<legend class="mb-2 text-sm font-medium">{m.photopage_field_place()}</legend>
-			<div class="grid gap-2">
-				<Label for="place-name">{m.photopage_place_name()}</Label>
-				<Input id="place-name" bind:value={form.place_name} readonly={!canEdit} />
-			</div>
-			<div class="grid grid-cols-2 gap-2">
-				<div class="grid gap-2">
-					<Label for="latitude">{m.photopage_latitude()}</Label>
-					<Input
-						id="latitude"
-						inputmode="decimal"
-						bind:value={form.latitude}
-						readonly={!canEdit}
-						aria-invalid={problem !== null}
-						aria-describedby={problem ? 'place-problem' : undefined}
-					/>
-				</div>
-				<div class="grid gap-2">
-					<Label for="longitude">{m.photopage_longitude()}</Label>
-					<Input
-						id="longitude"
-						inputmode="decimal"
-						bind:value={form.longitude}
-						readonly={!canEdit}
-						aria-invalid={problem !== null}
-						aria-describedby={problem ? 'place-problem' : undefined}
-					/>
-				</div>
-			</div>
-			{#if problem}
-				<p id="place-problem" class="text-sm text-destructive">
-					{problem === 'pair' ? m.bulk_place_pair() : m.bulk_place_range()}
-				</p>
-			{/if}
+			<PlaceField
+				bind:name={form.place_name}
+				bind:latitude={form.latitude}
+				bind:longitude={form.longitude}
+				nameLabel={m.photopage_place_name()}
+				latitudeLabel={m.photopage_latitude()}
+				longitudeLabel={m.photopage_longitude()}
+				ids={{
+					name: 'place-name',
+					latitude: 'latitude',
+					longitude: 'longitude',
+					problem: 'place-problem'
+				}}
+				readonly={!canEdit}
+			/>
 			{#if canEdit}{@render suggested('place')}{/if}
 		</fieldset>
 

@@ -1,0 +1,277 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+
+type Messages = Record<string, string>;
+
+const load = (locale: string) =>
+	JSON.parse(readFileSync(`messages/${locale}.json`, 'utf8')) as Messages;
+const messages = { en: load('en'), de: load('de') };
+
+const PASSWORD = 'correct-horse-battery';
+const HEADERS = { 'X-Umseitig': '1' };
+const ALBUM = 'Photo page';
+const HOUSE = "Grandma's house";
+
+test.describe.configure({ mode: 'serial' });
+test.setTimeout(120_000);
+
+type Place = { place_name: string | null; latitude: number | null; longitude: number | null };
+type PhotoJson = Place & { version: number };
+
+let page: Page;
+let m: Messages;
+let albumId = '';
+let photo = '';
+let before: { id: string; place: Place }[] = [];
+const customPlaces: string[] = [];
+
+const photoJson = async (request: APIRequestContext, id: string) =>
+	(await (await request.get(`/api/v1/photos/${id}`)).json()) as PhotoJson;
+
+const photosOf = async (request: APIRequestContext) =>
+	(
+		(await (await request.get(`/api/v1/photos?album_id=${albumId}`)).json()) as {
+			items: { id: string }[];
+		}
+	).items.map((item) => item.id);
+
+async function setPlace(request: APIRequestContext, id: string, place: Place) {
+	const { version } = await photoJson(request, id);
+	const given = place.place_name !== null || place.latitude !== null;
+	const response = await request.patch(`/api/v1/photos/${id}`, {
+		headers: HEADERS,
+		data: {
+			version,
+			place: given
+				? { name: place.place_name, latitude: place.latitude, longitude: place.longitude }
+				: null
+		}
+	});
+	expect(response.ok()).toBe(true);
+}
+
+const field = (label: string) => page.getByLabel(label, { exact: true });
+const nameField = () => field(m.photopage_place_name);
+const latitude = () => field(m.photopage_latitude);
+const longitude = () => field(m.photopage_longitude);
+const option = (name: string) => page.getByRole('option', { name });
+
+async function open() {
+	await page.goto(`/photos/${photo}`);
+	await expect(page.getByRole('heading', { name: m.photopage_title, level: 1 })).toBeVisible();
+}
+
+test.beforeAll(async ({ browser }, testInfo) => {
+	const { baseURL, locale } = testInfo.project.use;
+	m = messages[locale?.startsWith('de') ? 'de' : 'en'];
+	const context = await browser.newContext({ baseURL, locale });
+	// the style of the map picker is never fetched from the internet
+	await context.route('https://tiles.openfreemap.org/**', (route) => route.abort());
+	const login = await context.request.post('/api/v1/auth/login', {
+		headers: HEADERS,
+		data: { username: 'admin', password: PASSWORD }
+	});
+	expect(login.ok()).toBe(true);
+	const albums = (await (await context.request.get('/api/v1/albums')).json()) as {
+		id: string;
+		name: string;
+	}[];
+	albumId = albums.find((album) => album.name === ALBUM)!.id;
+	const ids = await photosOf(context.request);
+	before = await Promise.all(
+		ids.map(async (id) => {
+			const { place_name, latitude, longitude } = await photoJson(context.request, id);
+			return { id, place: { place_name, latitude, longitude } };
+		})
+	);
+	photo = ids[0];
+	const created = await context.request.post('/api/v1/custom-places', {
+		headers: HEADERS,
+		data: { name: HOUSE, aliases: ["Oma's"], latitude: 51.1, longitude: 17.0 }
+	});
+	expect(created.status()).toBe(201);
+	customPlaces.push(((await created.json()) as { id: string }).id);
+	page = await context.newPage();
+});
+
+test.afterAll(async () => {
+	const request = page.context().request;
+	for (const { id, place } of before) {
+		await setPlace(request, id, place);
+		const open = (await (
+			await request.get(`/api/v1/suggestions?photo_id=${id}&state=open`)
+		).json()) as { id: string }[];
+		for (const suggestion of open) {
+			await request.post(`/api/v1/suggestions/${suggestion.id}/ignore`, { headers: HEADERS });
+		}
+	}
+	for (const id of customPlaces) {
+		await request.delete(`/api/v1/custom-places/${id}`, { headers: HEADERS });
+	}
+	const after = await Promise.all(
+		(await photosOf(request)).map(async (id) => {
+			const { place_name, latitude, longitude } = await photoJson(request, id);
+			return { id, place: { place_name, latitude, longitude } };
+		})
+	);
+	expect(after).toEqual(before);
+	await page.context().close();
+});
+
+test('a match adds coordinates and keeps the typed name', async () => {
+	await open();
+	const asked: number[] = [];
+	page.on('request', (request) => {
+		if (request.url().includes('/api/v1/places')) asked.push(Date.now());
+	});
+	const typed = Date.now();
+	await nameField().fill("Grandma's place");
+	await option(HOUSE).click();
+	expect(asked.length).toBeGreaterThan(0);
+	expect(asked[0] - typed).toBeGreaterThanOrEqual(240);
+	await expect(nameField()).toHaveValue("Grandma's place");
+	await expect(latitude()).toHaveValue('51.1');
+	await expect(longitude()).toHaveValue('17');
+
+	await page.getByTestId('save').click();
+	await expect(page.getByText(m.photopage_saved, { exact: true })).toBeVisible();
+	await page.reload();
+	await expect(nameField()).toHaveValue("Grandma's place");
+	await expect(latitude()).toHaveValue('51.1');
+	await expect(longitude()).toHaveValue('17');
+});
+
+test('a prefix pick takes the matched name', async () => {
+	await open();
+	await nameField().fill('Grand');
+	await option(HOUSE).click();
+	await expect(nameField()).toHaveValue(HOUSE);
+	await expect(latitude()).toHaveValue('51.1');
+});
+
+test('a name without coordinates warns, a pasted pair fills both fields', async () => {
+	await open();
+	await latitude().fill('');
+	await longitude().fill('');
+	await nameField().fill('Irgendwo');
+	const warning = page.getByText(m.place_no_coordinates, { exact: true });
+	await expect(warning).toBeVisible();
+	await expect(nameField()).toHaveAttribute('aria-describedby', /./);
+
+	const paste = (label: string, text: string) =>
+		field(label).evaluate((input, pasted) => {
+			const data = new DataTransfer();
+			data.setData('text/plain', pasted);
+			const event = new ClipboardEvent('paste', {
+				clipboardData: data,
+				bubbles: true,
+				cancelable: true
+			});
+			input.dispatchEvent(event);
+			return event.defaultPrevented;
+		}, text);
+	expect(await paste(m.photopage_longitude, '51.1079, 17.0385')).toBe(true);
+	await expect(latitude()).toHaveValue('51.1079');
+	await expect(longitude()).toHaveValue('17.0385');
+	await expect(warning).toHaveCount(0);
+});
+
+test('a name that looks like a pair stays a name', async () => {
+	await open();
+	await latitude().fill('');
+	await longitude().fill('');
+	await nameField().fill('2 15');
+	await expect(latitude()).toHaveValue('');
+	await expect(longitude()).toHaveValue('');
+	// a pair pasted into the name is a name too
+	const prevented = await nameField().evaluate((input) => {
+		const data = new DataTransfer();
+		data.setData('text/plain', '51.1079, 17.0385');
+		const event = new ClipboardEvent('paste', {
+			clipboardData: data,
+			bubbles: true,
+			cancelable: true
+		});
+		input.dispatchEvent(event);
+		return event.defaultPrevented;
+	});
+	expect(prevented).toBe(false);
+	await expect(latitude()).toHaveValue('');
+	await expect(longitude()).toHaveValue('');
+});
+
+test('no match is offered while a search for newer text is pending', async () => {
+	await open();
+	await nameField().fill('Grandm');
+	await expect(option(HOUSE)).toBeVisible();
+
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	let held = 0;
+	await page.route('**/api/v1/places?*', async (route) => {
+		held++;
+		await gate;
+		await route.continue();
+	});
+	await nameField().fill('Grandma');
+	await expect.poll(() => held, { timeout: 5_000 }).toBe(1);
+	// the list of "Grandm" must not be picked from while "Grandma" is asked
+	await expect(option(HOUSE)).toHaveCount(0);
+	release();
+	await expect(option(HOUSE)).toBeVisible();
+	await page.unroute('**/api/v1/places?*');
+});
+
+test('bulk "Set place" and the album form use the same field', async () => {
+	await page.goto('/');
+	await page.getByTestId('photo-tile').getByRole('checkbox').first().click();
+	await page
+		.getByRole('region', { name: m.select_bar })
+		.getByRole('button', { name: m.bulk_place })
+		.click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel(m.bulk_place_name, { exact: true }).fill("Grandma's place");
+	await option(HOUSE).click();
+	await expect(dialog.getByLabel(m.bulk_place_latitude, { exact: true })).toHaveValue('51.1');
+	await dialog.getByRole('button', { name: m.cancel }).click();
+
+	await page.goto(`/albums/${albumId}`);
+	await page.getByRole('button', { name: m.album_edit, exact: true }).click();
+	await page.getByLabel(m.bulk_place_name, { exact: true }).fill("Grandma's place");
+	await option(HOUSE).click();
+	await expect(page.getByLabel(m.bulk_place_longitude, { exact: true })).toHaveValue('17');
+});
+
+test('a saved name is completed as a suggestion that keeps the name', async () => {
+	// the job waits behind the analysis of every photo the earlier specs imported
+	test.setTimeout(360_000);
+	await setPlace(page.context().request, photo, {
+		place_name: "Oma's",
+		latitude: null,
+		longitude: null
+	});
+	await expect
+		.poll(
+			async () =>
+				(
+					(await (
+						await page.request.get(`/api/v1/suggestions?photo_id=${photo}&state=open`)
+					).json()) as { field: string; origin: string }[]
+				).some((s) => s.field === 'place' && s.origin === 'lookup'),
+			{ timeout: 300_000 }
+		)
+		.toBe(true);
+
+	await open();
+	const suggestion = page.locator('[data-testid=field-suggestion][data-field=place]');
+	await expect(suggestion).toContainText(
+		m.review_source.replace('{source}', m.review_source_lookup)
+	);
+	// it adds coordinates to the name: no hint that it replaces a value of the person's
+	await expect(suggestion).toContainText(m.review_adds_coordinates.replace('{name}', "Oma's"));
+	await expect(suggestion).not.toContainText(m.review_over_confirmed.split('{value}')[0]);
+	await suggestion.getByTestId('field-accept').click();
+	await expect(nameField()).toHaveValue("Oma's");
+	await expect(latitude()).toHaveValue('51.1');
+	await expect(longitude()).toHaveValue('17');
+});

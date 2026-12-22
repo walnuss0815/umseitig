@@ -20,6 +20,8 @@ const locales = [
 const LIBRARY = ['**/albums.spec.ts', '**/trash.spec.ts'];
 // The photo page spec imports photos of its own and runs last, so that it leaves the others' counts alone.
 const PHOTO = '**/photo.spec.ts';
+// The places spec builds on the photos of the photo page spec and puts their places back; it runs after it.
+const PLACES = '**/places.spec.ts';
 // The export spec imports an album of its own and sends it out; it runs after the others for the same reason.
 const EXPORT = '**/export.spec.ts';
 // The duplicates spec merges and restores photos of the whole library and runs after all others.
@@ -44,9 +46,9 @@ export default defineConfig({
 	projects: locales.flatMap(({ name, locale, port }) => {
 		const use = { locale, baseURL: `http://localhost:${port}` };
 		return [
-			{ name, use, testIgnore: [...LIBRARY, PHOTO, EXPORT, DUPLICATES, REVIEW, A11Y] },
+			{ name, use, testIgnore: [...LIBRARY, PHOTO, PLACES, EXPORT, DUPLICATES, REVIEW, A11Y] },
 			{ name: `${name}-library`, use, testMatch: LIBRARY, dependencies: [name] },
-			{ name: `${name}-photo`, use, testMatch: PHOTO, dependencies: [`${name}-library`] },
+			{ name: `${name}-photo`, use, testMatch: [PHOTO, PLACES], dependencies: [`${name}-library`] },
 			{ name: `${name}-export`, use, testMatch: EXPORT, dependencies: [`${name}-photo`] },
 			{ name: `${name}-duplicates`, use, testMatch: DUPLICATES, dependencies: [`${name}-export`] },
 			{ name: `${name}-review`, use, testMatch: REVIEW, dependencies: [`${name}-duplicates`] },

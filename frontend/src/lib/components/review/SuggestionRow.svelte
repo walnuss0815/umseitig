@@ -4,6 +4,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
 	import DateField from '#lib/components/photo/DateField.svelte';
+	import PlaceField from '#lib/components/places/PlaceField.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -16,6 +17,7 @@
 		editedValue,
 		editStart,
 		fieldLabel,
+		keptName,
 		originalText,
 		placeStart,
 		rotationDelta,
@@ -50,6 +52,10 @@
 	const candidates = $derived(candidatesOf(suggestion));
 	const original = $derived(originalText(suggestion));
 	const current = $derived(currentText(suggestion, photo, album));
+	// a lookup or model match of the saved name only adds coordinates: nothing is overwritten
+	const kept = $derived(keptName(suggestion, photo, album));
+	const keyOf = (c: { source?: string; place_id: number | string }) =>
+		`${c.source ?? 'geonames'}:${c.place_id}`;
 	const side = $derived(
 		suggestion.field === 'rotation' && photo
 			? photo.front?.id === suggestion.side_id
@@ -68,7 +74,7 @@
 	let editing = $state(false);
 	let text = $state('');
 	let place = $state<PlaceEdit>({ name: '', latitude: '', longitude: '' });
-	// the place the person picked among the candidates; '' keeps the name as it was read
+	// the key of the place the person picked among the candidates; '' keeps the name as it was read
 	let choice = $state('');
 	let rejected = $state(false);
 	let empty = $state(false);
@@ -97,7 +103,10 @@
 	export function accept() {
 		if (busy) return;
 		if (!editing) {
-			onaccept(choice === '' ? undefined : { place_id: Number(choice) });
+			const picked = candidates.find((c) => keyOf(c) === choice);
+			onaccept(
+				picked ? { source: picked.source ?? 'geonames', place_id: picked.place_id } : undefined
+			);
 			return;
 		}
 		const value = editedValue(suggestion, text, place);
@@ -173,7 +182,11 @@
 				{m.review_original({ text: original })}
 			</p>
 		{/if}
-		{#if current}
+		{#if kept}
+			<p class="text-sm break-words text-muted-foreground" data-testid="adds-coordinates">
+				{m.review_adds_coordinates({ name: kept })}
+			</p>
+		{:else if current}
 			<p
 				class="text-sm break-words {suggestion.over_confirmed
 					? 'rounded-md border border-amber-500 p-2'
@@ -200,13 +213,13 @@
 				/>
 				<span class="break-words">{m.review_place_as_read({ name: valueText(suggestion) })}</span>
 			</label>
-			{#each candidates as candidate (candidate.place_id)}
+			{#each candidates as candidate (keyOf(candidate))}
 				<label class="flex min-h-11 items-center gap-2 text-sm md:min-h-8">
 					<input
 						type="radio"
 						class="size-5 shrink-0"
 						name="place-{id}"
-						value={String(candidate.place_id)}
+						value={keyOf(candidate)}
 						bind:group={choice}
 					/>
 					<span class="break-words">{candidateText(candidate)}</span>
@@ -220,11 +233,14 @@
 			{#if suggestion.field === 'date'}
 				<DateField bind:value={text} {albumId} stored={null} bind:rejected />
 			{:else if suggestion.field === 'place'}
-				<Field label={m.photopage_place_name()} bind:value={place.name} />
-				<div class="grid grid-cols-2 gap-2">
-					<Field label={m.photopage_latitude()} inputmode="decimal" bind:value={place.latitude} />
-					<Field label={m.photopage_longitude()} inputmode="decimal" bind:value={place.longitude} />
-				</div>
+				<PlaceField
+					bind:name={place.name}
+					bind:latitude={place.latitude}
+					bind:longitude={place.longitude}
+					nameLabel={m.photopage_place_name()}
+					latitudeLabel={m.photopage_latitude()}
+					longitudeLabel={m.photopage_longitude()}
+				/>
 			{:else if suggestion.field === 'rotation'}
 				<OptionSelect label={m.review_field_rotation()} options={ROTATIONS} bind:value={text} />
 			{:else if suggestion.field === 'period'}

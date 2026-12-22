@@ -2,6 +2,7 @@
 	import type { AlbumOut, BulkSet, TagOut } from '#lib/api/client.js';
 	import Field from '#lib/components/Field.svelte';
 	import OptionSelect from '#lib/components/OptionSelect.svelte';
+	import PlaceField from '#lib/components/places/PlaceField.svelte';
 	import TagInput from '#lib/components/photo/TagInput.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -122,18 +123,14 @@
 					{/if}
 				</p>
 			{:else if kind === 'place'}
-				<Field label={m.bulk_place_name()} bind:value={placeName} maxlength={200} />
-				<div class="grid grid-cols-2 gap-2">
-					<Field label={m.bulk_place_latitude()} bind:value={latitude} inputmode="decimal" />
-					<Field label={m.bulk_place_longitude()} bind:value={longitude} inputmode="decimal" />
-				</div>
-				<p role="status" class="min-h-5 text-sm text-destructive">
-					{problem === 'pair'
-						? m.bulk_place_pair()
-						: problem === 'range'
-							? m.bulk_place_range()
-							: ''}
-				</p>
+				<PlaceField
+					bind:name={placeName}
+					bind:latitude
+					bind:longitude
+					nameLabel={m.bulk_place_name()}
+					latitudeLabel={m.bulk_place_latitude()}
+					longitudeLabel={m.bulk_place_longitude()}
+				/>
 			{:else if kind === 'tags_add' || kind === 'tags_remove'}
 				<TagInput
 					bind:tags={names}

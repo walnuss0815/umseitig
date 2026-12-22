@@ -7,6 +7,7 @@
 	import AreaField from '#lib/components/AreaField.svelte';
 	import ConflictDialog, { type Row } from '#lib/components/ConflictDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
+	import PlaceField from '#lib/components/places/PlaceField.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -216,16 +217,14 @@
 			{/if}
 		</p>
 	</div>
-	<Field label={m.bulk_place_name()} bind:value={form.place_name} maxlength={200} />
-	<div class="grid grid-cols-2 gap-2">
-		<Field label={m.bulk_place_latitude()} bind:value={form.latitude} inputmode="decimal" />
-		<Field label={m.bulk_place_longitude()} bind:value={form.longitude} inputmode="decimal" />
-	</div>
-	{#if problem}
-		<p role="alert" class="text-sm text-destructive">
-			{problem === 'pair' ? m.bulk_place_pair() : m.bulk_place_range()}
-		</p>
-	{/if}
+	<PlaceField
+		bind:name={form.place_name}
+		bind:latitude={form.latitude}
+		bind:longitude={form.longitude}
+		nameLabel={m.bulk_place_name()}
+		latitudeLabel={m.bulk_place_latitude()}
+		longitudeLabel={m.bulk_place_longitude()}
+	/>
 	<AreaField label={m.album_notes()} bind:value={form.notes} />
 	{#if error}
 		<p role="alert" class="text-sm text-destructive">{error}</p>

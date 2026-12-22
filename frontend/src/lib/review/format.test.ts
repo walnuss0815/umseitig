@@ -6,6 +6,7 @@ import {
 	candidateText,
 	editedValue,
 	editStart,
+	keptName,
 	originalText,
 	rotationDelta,
 	sortSuggestions,
@@ -176,4 +177,21 @@ test('the current value of a field is empty until it has one', async () => {
 	expect(currentText(sug('back_text', ''), photo, null)).toBe('Oma');
 	expect(currentText(sug('rotation', {}, { side_id: 'f' }), photo, null)).toBe('90°');
 	expect(currentText(sug('rotation', {}, { side_id: 'b' }), photo, null)).toBeNull();
+});
+
+test('a place that only adds coordinates to the saved name keeps the name', () => {
+	const photo = { place_name: "Oma's", latitude: null, longitude: null } as PhotoOut;
+	const value = { name: "Oma's", latitude: 51.1, longitude: 17 };
+	expect(keptName(sug('place', value, { origin: 'lookup' }), photo, null)).toBe("Oma's");
+	// the model taking the saved name to mean a custom place
+	expect(keptName(sug('place', value, { origin: 'model' }), photo, null)).toBe("Oma's");
+	expect(
+		keptName(sug('place', { name: "Oma's" }, { origin: 'lookup', candidates: [{}] }), photo, null)
+	).toBe("Oma's");
+	// another name, coordinates already there, or no coordinates to add: a real change
+	expect(keptName(sug('place', { ...value, name: 'Rom' }), photo, null)).toBeNull();
+	expect(keptName(sug('place', value), { ...photo, latitude: 1 }, null)).toBeNull();
+	expect(keptName(sug('place', { name: "Oma's", latitude: null }), photo, null)).toBeNull();
+	expect(keptName(sug('place', value, { origin: 'album_period' }), photo, null)).toBeNull();
+	expect(keptName(sug('caption', "Oma's"), photo, null)).toBeNull();
 });

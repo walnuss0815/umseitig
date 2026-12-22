@@ -7,6 +7,7 @@
 		candidateText,
 		currentText,
 		fieldLabel,
+		keptName,
 		originalText,
 		sourceText,
 		valueText
@@ -38,6 +39,7 @@
 	{@const current = currentText(suggestion, photo, none)}
 	{@const original = originalText(suggestion)}
 	{@const n = keyOf?.(suggestion)}
+	{@const kept = keptName(suggestion, photo, none)}
 	<div
 		class="grid gap-2 rounded-lg border border-primary/50 p-2 text-sm"
 		data-testid="field-suggestion"
@@ -64,7 +66,9 @@
 			{m.review_source({ source: sourceText(suggestion) })}
 			{#if original}· {m.review_original({ text: original })}{/if}
 		</p>
-		{#if suggestion.over_confirmed && current}
+		{#if kept}
+			<p class="text-muted-foreground">{m.review_adds_coordinates({ name: kept })}</p>
+		{:else if suggestion.over_confirmed && current}
 			<p class="rounded-md border border-amber-500 p-2">
 				{m.review_over_confirmed({ value: current })}
 			</p>
@@ -79,11 +83,15 @@
 			>
 				{m.review_accept()}
 			</Button>
-			{#each candidatesOf(suggestion) as candidate (candidate.place_id)}
+			{#each candidatesOf(suggestion) as candidate (`${candidate.source ?? 'geonames'}:${candidate.place_id}`)}
 				<Button
 					variant="outline"
 					disabled={busy}
-					onclick={() => onaccept(suggestion, { place_id: candidate.place_id })}
+					onclick={() =>
+						onaccept(suggestion, {
+							source: candidate.source ?? 'geonames',
+							place_id: candidate.place_id
+						})}
 				>
 					{m.review_use_place({ place: candidateText(candidate) })}
 				</Button>

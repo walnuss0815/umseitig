@@ -155,6 +155,28 @@ export function currentText(
 	return null;
 }
 
+// The saved name of a place suggestion that only adds coordinates to it (the exact lookup, or the
+// model taking the name to mean a custom place): accepting keeps the name, so it overwrites nothing
+// even when a person set the name. Null for any other suggestion.
+export function keptName(
+	s: Pick<SuggestionOut, 'field' | 'value' | 'origin' | 'candidates'>,
+	photo: PhotoOut | null,
+	album: AlbumDetail | null
+): string | null {
+	const target = photo ?? album;
+	const v = valueOf(s);
+	const saved = target?.place_name?.trim();
+	const coordinates = typeof v.latitude === 'number' && typeof v.longitude === 'number';
+	return s.field === 'place' &&
+		(s.origin === 'lookup' || s.origin === 'model') &&
+		saved &&
+		target?.latitude == null &&
+		(coordinates || candidatesOf(s).length > 0) &&
+		asText(v.name).trim().toLowerCase() === saved.toLowerCase()
+		? saved
+		: null;
+}
+
 export const rotationDelta = (current: number, suggested: number) =>
 	(((suggested - current) % 360) + 360) % 360;
 
