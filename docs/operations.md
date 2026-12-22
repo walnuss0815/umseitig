@@ -79,7 +79,7 @@ All settings are environment variables in `.env`, listed with an explanation in 
 
 ## Scanner and import folders
 
-To import scans, an editor opens Import and chooses "Start listening" ("Zuhören starten"), then scans into `import/<username>/` while the session runs; see [Scan an envelope](user-guide.md#scan-an-envelope). Files that arrive without a running session become photos without an album. The scanner settings are in the [User guide](user-guide.md#scanner-settings).
+To import scans, an editor opens Import and chooses "Start listening" ("Zuhören starten"), then scans into `import/<username>/` while the session runs (the app creates the folder within a minute after the account exists); see [Scan an envelope](user-guide.md#scan-an-envelope). Files that arrive without a running session become photos without an album. The scanner settings are in the [User guide](user-guide.md#scanner-settings).
 
 - A scan is imported about 10 seconds after it stops changing (`UMSEITIG_STABLE_SECONDS`). Raise it for slow network shares or scanners.
 - The app notices new files at once and checks every folder once a minute. Where it notices nothing (NFS or SMB mounts, Kubernetes volumes), set `UMSEITIG_IMPORT_POLLING=true`; it then checks every `UMSEITIG_POLL_SECONDS` (3 by default).
