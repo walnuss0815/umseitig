@@ -39,9 +39,13 @@ You need Docker with Compose, about 10 GB of free disk space for the image and t
    docker compose up -d
    ```
 
-   The first start downloads about 5.6 GB for the AI model, see [AI models](#ai-models). The app works meanwhile. To run without the model, see [Run without the model](#run-without-the-model) before you start.
+   The first start downloads about 5.6 GB for the AI model, see [AI models](#ai-models). The app works meanwhile. To run without the model, see [Run without the model](#run-without-the-model) and start with `docker compose up -d umseitig` instead.
 
 5. Open the base URL (by default http://localhost:8080) and create the [first admin](#first-admin).
+
+If `docker compose ps` shows the container restarting, read why with `docker compose logs umseitig`. The usual reasons: `UMSEITIG_SECRET_KEY` is empty or shorter than 32 characters (a validation error that names `secret_key`), or `/data is not writable for UID 1000` (the folders have the wrong owner, see step 2).
+
+Run every `docker compose` command of this guide in the folder with `compose.yaml`: Compose names the installation after that folder.
 
 Behind a reverse proxy, set `UMSEITIG_TRUSTED_PROXIES` to the proxy's address, and use an https `UMSEITIG_BASE_URL`. Without it every client shares the proxy's address, so failed logins from anyone slow down logins for everyone. Let the proxy accept request bodies up to the largest upload you want (`UMSEITIG_MAX_FILE_MB`, 300 by default).
 
@@ -233,7 +237,7 @@ Store the secret key as well, from your password manager or from the Secret: `ku
 
 Restore onto an empty installation: a new folder or cluster, with no photos in it. Restoring over a running installation is not supported.
 
-**Use the same secret key as the backup.** With another key everything restores, but the stored target keys (Immich) cannot be decrypted: Admin → Export targets (Verwaltung → Exportziele) then shows those targets as needing their key, and you enter each key again.
+**Use the same secret key as the backup.** With another key everything restores, but the stored target keys (Immich) cannot be decrypted. Admin → Export targets (Verwaltung → Exportziele) still lists the target, but "Test connection" ("Verbindung testen") and every export to it fail with "The saved key cannot be read. Enter the API key again." ("Der gespeicherte Schlüssel ist nicht lesbar. Gib den API-Schlüssel noch einmal ein."). Edit the target and enter its key again; nothing else is lost. Folder targets have no key and are not affected.
 
 ### Restore with Docker Compose and SQLite
 
@@ -260,12 +264,14 @@ Restore onto an empty installation: a new folder or cluster, with no photos in i
      -C /data -xpf - < /path/to/backup/data.tar
    ```
 
-4. Start it, and check that it is ready:
+4. If the address you open in the browser changed, set `UMSEITIG_BASE_URL` in `.env` to the new one. Start it, and check that it is ready:
 
    ```sh
    docker compose up -d
    docker compose ps
    ```
+
+   Use `docker compose up -d umseitig` if you [run without the model](#run-without-the-model).
 
 Do not start the app before step 3: it would create an empty database next to the restored files.
 
@@ -313,7 +319,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Use `docker compose up -d --build` to build the image from source instead of pulling it. The image tag in `compose.yaml` is `edge` (built from the main branch).
+Use `docker compose up -d --build` to build the image from source instead of pulling it, and `docker compose up -d umseitig` if you [run without the model](#run-without-the-model). Check afterwards with `docker compose ps` that the container is healthy; the database is migrated when it has started. The image tag in `compose.yaml` is `edge` (built from the main branch).
 
 The first update to a version with AI reading downloads about 5.6 GB in the new `models` service and uses up to 12 GB of memory (`UMSEITIG_MODELS_MEM_LIMIT`). The bundled reader is enabled at once, and the whole library is queued for reading one time, which takes long on a CPU. To update without it, see [Run without the model](#run-without-the-model) before you start.
 
@@ -348,7 +354,7 @@ Expected: `gemma-4-E4B-it-Q4_K_M.gguf` `85a896a047553e842f25297ee5b031d64ff30147
 
 ### Run without the model
 
-Before the first start, set both of these empty in `.env`, and stop the `models` service from starting:
+Before the first start, remove the `#` in front of these two lines in `.env` and leave the values empty, and start only the app service:
 
 ```sh
 UMSEITIG_MODEL_URL=
