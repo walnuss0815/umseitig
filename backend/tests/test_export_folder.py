@@ -1,9 +1,11 @@
 import errno
 import hashlib
 import os
+import shutil
 import time
 import uuid
 from pathlib import Path
+from typing import IO, Any
 
 import pytest
 
@@ -166,6 +168,99 @@ def test_without_hard_links_it_renames_and_still_never_overwrites(
     assert not [f for f in files(root) if ".tmp" in f]
     other = target.send(built(tmp_path, b"other"), item(), folder, PHOTO)
     assert (other.file_name or "").endswith("003.jpg")
+
+
+def _no_hard_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_links(*_: object) -> None:
+        raise OSError(errno.EXDEV, "no hard links here")
+
+    monkeypatch.setattr(os, "link", no_links)
+
+
+def test_without_hard_links_the_same_bytes_count_as_already_there(
+    target: FolderTarget, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_hard_links(monkeypatch)
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"jpeg bytes")
+    result = target.send(built(tmp_path), item(), folder, PHOTO)
+    assert (result.state, result.file_name) == ("already_there", NAME)
+    assert files(root) == [f"kids/Urlaub/{NAME}"]
+
+
+def test_without_hard_links_a_file_that_appears_before_the_claim_is_kept(
+    target: FolderTarget, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_hard_links(monkeypatch)
+    folder = target.prepare_album("Urlaub")
+    real_open = Path.open
+
+    def person_is_faster(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> IO[Any]:
+        if self == folder / NAME and "x" in mode:
+            real_open(self, "wb").write(b"precious")  # lands right before our claim
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", person_is_faster)
+    result = target.send(built(tmp_path), item(), folder, PHOTO)
+    assert result.file_name == "1974-06-14_002.jpg"
+    assert (folder / NAME).read_bytes() == b"precious"
+    assert (folder / "1974-06-14_002.jpg").read_bytes() == b"jpeg bytes"
+    assert not [f for f in files(root) if ".tmp" in f]
+
+
+def test_without_hard_links_a_write_error_removes_only_the_claimed_name(
+    target: FolderTarget, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_hard_links(monkeypatch)
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"precious")
+    real_copy = shutil.copyfileobj
+    calls: list[int] = []
+
+    def full_on_the_claim(source: IO[bytes], target_file: IO[bytes], length: int = 0) -> None:
+        calls.append(1)
+        if len(calls) == 2:  # the first copy fills the hidden file, the second the claimed name
+            raise OSError(errno.ENOSPC, "no space")
+        real_copy(source, target_file, length)
+
+    monkeypatch.setattr(shutil, "copyfileobj", full_on_the_claim)
+    with pytest.raises(OSError, match="no space") as caught:
+        target.send(built(tmp_path), item(), folder, PHOTO)
+    assert target.describe_error(caught.value) == "disk_full"
+    assert files(root) == [f"kids/Urlaub/{NAME}"]
+    assert (folder / NAME).read_bytes() == b"precious"
+
+
+def test_without_hard_links_a_kill_mid_copy_leaves_a_partial_file_that_is_never_reused(
+    target: FolderTarget, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_hard_links(monkeypatch)
+    folder = target.prepare_album("Urlaub")
+    content = b"0123456789" * 1000
+    real_copy = shutil.copyfileobj
+    calls: list[int] = []
+
+    def killed_half_way(source: IO[bytes], target_file: IO[bytes], length: int = 0) -> None:
+        calls.append(1)
+        if len(calls) == 2:
+            target_file.write(content[:4000])
+            target_file.flush()
+            raise Crash
+        real_copy(source, target_file, length)
+
+    monkeypatch.setattr(shutil, "copyfileobj", killed_half_way)
+    with pytest.raises(Crash):
+        target.send(built(tmp_path, content), item(), folder, PHOTO)
+    assert (folder / NAME).read_bytes() == content[:4000]  # cut off, but nothing else was lost
+    monkeypatch.undo()
+    _no_hard_links(monkeypatch)
+
+    retry = target.send(built(tmp_path, content), item(), folder, PHOTO)
+    assert (retry.state, retry.file_name) == ("done", "1974-06-14_002.jpg")
+    assert (folder / "1974-06-14_002.jpg").read_bytes() == content
+    assert (folder / NAME).read_bytes() == content[:4000]  # not overwritten, not taken as the photo
+    full = [f for f in files(root) if not f.endswith(".tmp") and (root / f).read_bytes() == content]
+    assert full == ["kids/Urlaub/1974-06-14_002.jpg"]  # exactly one complete copy
 
 
 def test_album_names_cannot_leave_the_folder(

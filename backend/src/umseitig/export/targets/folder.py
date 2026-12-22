@@ -4,7 +4,6 @@ import os
 import re
 import secrets
 import shutil
-import threading
 import time
 from pathlib import Path
 
@@ -28,14 +27,6 @@ ERROR_CODES = {
     errno.EROFS: "permission_denied",
     errno.ENAMETOOLONG: "name_too_long",
 }
-
-_LOCKS: dict[Path, threading.Lock] = {}
-_LOCKS_GUARD = threading.Lock()
-
-
-def _lock_for(folder: Path) -> threading.Lock:
-    with _LOCKS_GUARD:
-        return _LOCKS.setdefault(folder, threading.Lock())
 
 
 def _sha256(path: Path) -> str:
@@ -63,7 +54,8 @@ class FolderTarget:
     """Writes final files under `UMSEITIG_EXPORT_DIR/<subfolder>/<album>/`, never over a file.
 
     A file is written to a hidden `.<name>.<random>.tmp` in its folder, then hard-linked to its
-    name: the link fails when the name is taken, and the final name never shows a half file.
+    name: the link fails when the name is taken, and the final name never shows a half file. Where
+    hard links do not exist, the name is claimed with an exclusive create and filled by a copy.
     """
 
     def __init__(self, settings: Settings, target: ExportTarget) -> None:
@@ -176,14 +168,20 @@ class FolderTarget:
         except OSError as error:
             if error.errno not in NO_HARD_LINKS:
                 raise
-        # no hard links here (SMB, FAT, some FUSE mounts): check, then rename
-        # shortcut: the lock only orders the threads of this process, and a rename replaces what
-        # is there; a file that another process or a person puts under this name between the
-        # check and the rename is overwritten. Use a filesystem with hard links to rule that out.
-        with _lock_for(final.parent):
-            if final.exists():
-                raise FileExistsError(errno.EEXIST, "exists", str(final))
-            os.rename(tmp, final)
+        # no hard links here (SMB, FAT, some FUSE mounts): claim the name with an exclusive
+        # create, which fails when anything is there (FileExistsError, as os.link does), then
+        # copy the bytes in. shortcut: a kill mid-copy leaves a cut-off file under the final
+        # name; the next run sees another size, counts it as taken and uses the next number, so
+        # nothing is overwritten, but the cut-off file stays for a person to delete.
+        claimed = final.open("xb")
+        try:
+            with claimed, tmp.open("rb") as source:
+                shutil.copyfileobj(source, claimed, 1 << 20)
+                claimed.flush()
+                os.fsync(claimed.fileno())
+        except Exception:
+            final.unlink(missing_ok=True)  # this run created it a moment ago
+            raise
 
     def describe_error(self, error: Exception) -> str:
         if isinstance(error, ExportError | TargetError):
