@@ -3,8 +3,10 @@ import json
 import logging
 import os
 import re
+import selectors
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +34,111 @@ def _stamp(date: dt.datetime) -> str:
     )
 
 
-def _run(exiftool: str, args: list[str]) -> str:
+class ExifTool:
+    """One long-running ExifTool (`-stay_open`), so that many files cost one process start.
+
+    Started on first use and again after it died. Not thread-safe: one per thread.
+    """
+
+    def __init__(self, program: str) -> None:
+        self.program = program
+        self.process: subprocess.Popen[bytes] | None = None
+        self._count = 0
+
+    def __enter__(self) -> ExifTool:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _start(self) -> subprocess.Popen[bytes]:
+        if self.process is not None and self.process.poll() is None:
+            return self.process
+        self._discard()
+        try:
+            self.process = subprocess.Popen(  # noqa: S603
+                [self.program, "-stay_open", "True", "-@", "-"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
+            )
+        except FileNotFoundError as error:
+            raise ExportError("exiftool_missing", self.program) from error
+        return self.process
+
+    def _discard(self) -> None:
+        process, self.process = self.process, None
+        if process is None:
+            return
+        process.kill()
+        process.wait()
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            if pipe:
+                pipe.close()
+
+    def execute(self, args: list[str]) -> str:
+        """The stdout of one command; an exit status other than 0 is an error."""
+        process = self._start()
+        assert process.stdin and process.stdout and process.stderr  # noqa: S101
+        self._count += 1
+        mark = self._count
+        # -echo4 prints the command's exit status on stderr after everything else it said there
+        lines = [*args, "-echo4", f"=${{status}}=post{mark}", f"-execute{mark}"]
+        ready, status = f"{{ready{mark}}}\n".encode(), re.compile(rb"=(\d+)=post%d\n" % mark)
+        out, err = b"", b""
+        deadline = time.monotonic() + TIMEOUT
+        try:
+            process.stdin.write(("\n".join(lines) + "\n").encode())
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                selector.register(process.stderr, selectors.EVENT_READ)
+                while not (out.endswith(ready) and status.search(err)):
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise ExportError("exiftool_failed", "timeout")
+                    for key, _ in selector.select(left):
+                        chunk = os.read(key.fd, 1 << 16)
+                        if not chunk:
+                            raise ExportError("exiftool_failed", "ended unexpectedly")
+                        if key.fileobj is process.stdout:
+                            out += chunk
+                        else:
+                            err += chunk
+        except OSError as error:  # a broken pipe
+            self._discard()
+            raise ExportError("exiftool_failed", str(error)) from error
+        except ExportError:
+            self._discard()
+            raise
+        found = status.search(err)
+        assert found  # noqa: S101
+        if found[1] != b"0":
+            reason = (err[: found.start()].decode() or out.decode()).strip()
+            log.error("exiftool failed with exit status %s: %s", found[1].decode(), reason)
+            raise ExportError("exiftool_failed", reason)
+        return out[: -len(ready)].decode()
+
+    def close(self) -> None:
+        process, self.process = self.process, None
+        if process is None:
+            return
+        try:
+            assert process.stdin  # noqa: S101
+            process.stdin.write(b"-stay_open\nFalse\n")
+            process.stdin.close()
+            process.wait(10)
+        except OSError, subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        for pipe in (process.stdout, process.stderr):
+            if pipe:
+                pipe.close()
+
+
+def _run(exiftool: str | ExifTool, args: list[str]) -> str:
+    if isinstance(exiftool, ExifTool):
+        return exiftool.execute(args)
     try:
         result = subprocess.run(  # noqa: S603
             [exiftool, *args],
@@ -52,7 +158,7 @@ def _run(exiftool: str, args: list[str]) -> str:
     return result.stdout
 
 
-def read_back(exiftool: str, path: Path) -> dict[str, Any]:
+def read_back(exiftool: str | ExifTool, path: Path) -> dict[str, Any]:
     out = _run(exiftool, ["-j", "-n", "-G1", str(path)])
     # numbers stay as written ("1.50", "1e3", "-0"): a description can look like one
     return json.loads(out, parse_float=str, parse_int=str)[0]  # type: ignore[no-any-return]
@@ -121,7 +227,7 @@ def _check(
 
 
 def write_metadata(
-    exiftool: str,
+    exiftool: str | ExifTool,
     path: Path,
     *,
     keep_orientation: bool,

@@ -15,6 +15,7 @@ from umseitig.config import Settings
 from umseitig.export import metadata
 from umseitig.export.build import build_export_file
 from umseitig.export.errors import ExportError
+from umseitig.export.metadata import ExifTool
 from umseitig.export.render import SRGB_ICC
 from umseitig.export.template import DEFAULT_TEMPLATE, render_description
 from umseitig.models import Photo, PhotoSide, SourceFile
@@ -88,6 +89,20 @@ def test_a_part_of_day_writes_its_hour(db: Session, settings: Settings, tmp_path
     )
     tags = read_tags(build(db, settings, photo))
     assert tags["ExifIFD:DateTimeOriginal"] == "1974:06:14 19:00:00"
+
+
+def test_a_session_writes_the_same_bytes_as_single_runs(
+    db: Session, settings: Settings, tmp_path: Path
+) -> None:
+    photo = seed_photo(
+        db, settings, make_image(tmp_path / "a.jpg"), rotation=90, caption="c", tags=("x",)
+    )
+    single = build_export_file(db, settings, photo, language="en", template=DEFAULT_TEMPLATE)
+    with ExifTool(settings.exiftool) as tool:
+        kept = build_export_file(
+            db, settings, photo, language="en", template=DEFAULT_TEMPLATE, exiftool=tool
+        )
+    assert kept.sha256 == single.sha256
 
 
 def test_northern_eastern_refs(db: Session, settings: Settings, tmp_path: Path) -> None:

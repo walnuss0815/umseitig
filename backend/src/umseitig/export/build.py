@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from umseitig.config import Settings
 from umseitig.export.errors import ExportError
-from umseitig.export.metadata import write_metadata
+from umseitig.export.metadata import ExifTool, write_metadata
 from umseitig.export.render import render_final
 from umseitig.export.template import render_description
 from umseitig.library.history import side_of
@@ -90,10 +90,13 @@ def plan_export(
     )
 
 
-def build_planned(settings: Settings, plan: ExportPlan) -> BuiltFile:
+def build_planned(
+    settings: Settings, plan: ExportPlan, exiftool: ExifTool | None = None
+) -> BuiltFile:
     """The final JPEG of the planned front in `data/tmp`; the caller deletes it.
 
-    The original stays as it is, and a back or an envelope is never read.
+    The original stays as it is, and a back or an envelope is never read. Without `exiftool`,
+    every build starts ExifTool twice.
     """
     if not plan.stored.is_file():
         raise ExportError("source_missing", str(plan.stored))
@@ -117,7 +120,7 @@ def build_planned(settings: Settings, plan: ExportPlan) -> BuiltFile:
         except (RuntimeError, UnreadableFile, Image.DecompressionBombError, OSError) as error:
             raise ExportError("render_failed", str(error)) from error
         write_metadata(
-            settings.exiftool,
+            exiftool or settings.exiftool,
             path,
             keep_orientation=copied,
             date=plan.date,
@@ -141,8 +144,9 @@ def build_export_file(
     language: str,
     template: str,
     extra_tags: Iterable[str] = (),
+    exiftool: ExifTool | None = None,
 ) -> BuiltFile:
     plan = plan_export(
         db, settings, photo, language=language, template=template, extra_tags=extra_tags
     )
-    return build_planned(settings, plan)
+    return build_planned(settings, plan, exiftool)
