@@ -999,7 +999,7 @@ def test_a_failed_album_gives_each_item_its_own_error(
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def no_space(self: FolderTarget, name: str) -> Any:
+    def no_space(self: FolderTarget, name: str, description: str | None = None) -> Any:
         raise OSError(errno.ENOSPC, "full")
 
     seen: list[Exception] = []

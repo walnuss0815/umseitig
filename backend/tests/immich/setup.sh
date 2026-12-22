@@ -24,7 +24,7 @@ post() { # path, JSON body, optional bearer token
 post /api/auth/admin-sign-up \
   "{\"email\":\"$email\",\"name\":\"Admin\",\"password\":\"$password\"}" >/dev/null
 token=$(post /api/auth/login "{\"email\":\"$email\",\"password\":\"$password\"}" | jq -er .accessToken)
-# only what an export needs, so that the test also proves these four are enough
+# only what an export needs, so that the test also proves these five are enough
 post /api/api-keys \
-  '{"name":"umseitig","permissions":["asset.upload","album.read","album.create","albumAsset.create"]}' \
+  '{"name":"umseitig","permissions":["asset.upload","album.read","album.create","album.update","albumAsset.create"]}' \
   "$token" | jq -er .secret

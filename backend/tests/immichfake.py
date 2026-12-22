@@ -31,9 +31,14 @@ class FakeImmich:
     def count(self, method: str, path: str) -> int:
         return sum(1 for call in self.calls if call == (method, path))
 
-    def add_album(self, name: str, *, owned: bool = True) -> str:
+    def add_album(self, name: str, *, owned: bool = True, description: str = "") -> str:
         album_id = f"album-{len(self.albums) + 1}"
-        self.albums[album_id] = {"name": name, "owned": owned, "assets": []}
+        self.albums[album_id] = {
+            "name": name,
+            "owned": owned,
+            "description": description,
+            "assets": [],
+        }
         return album_id
 
     @staticmethod
@@ -69,6 +74,8 @@ class FakeImmich:
             return self.create_album(request)
         if request.method == "PUT" and (match := re.fullmatch(r"/api/albums/([^/]+)/assets", path)):
             return self.add_to_album(request, match[1])
+        if request.method == "PATCH" and (match := re.fullmatch(r"/api/albums/([^/]+)", path)):
+            return self.update_album(request, match[1])
         if (request.method, path) == ("POST", "/api/assets"):
             return self.upload(request)
         if (request.method, path) == ("POST", "/api/assets/bulk-upload-check"):
@@ -78,7 +85,7 @@ class FakeImmich:
     def list_albums(self, request: httpx2.Request) -> httpx2.Response:
         query = request.url.params
         found = [
-            {"id": album_id, "albumName": album["name"]}
+            {"id": album_id, "albumName": album["name"], "description": album["description"]}
             for album_id, album in self.albums.items()
             if album["name"] == query.get("name")
             and (album["owned"] or query.get("isOwned") != "true")
@@ -87,8 +94,22 @@ class FakeImmich:
 
     def create_album(self, request: httpx2.Request) -> httpx2.Response:
         assert request.headers["content-type"].startswith("application/json")
-        album_id = self.add_album(json.loads(request.content)["albumName"])
-        return self.json(201, {"id": album_id, "albumName": self.albums[album_id]["name"]})
+        body = json.loads(request.content)
+        album_id = self.add_album(body["albumName"], description=body.get("description", ""))
+        album = self.albums[album_id]
+        return self.json(
+            201, {"id": album_id, "albumName": album["name"], "description": album["description"]}
+        )
+
+    def update_album(self, request: httpx2.Request, album_id: str) -> httpx2.Response:
+        assert request.headers["content-type"].startswith("application/json")
+        album = self.albums.get(album_id)
+        if album is None:
+            return self.json(400, {"message": "Not found or no album.update access"})
+        album["description"] = json.loads(request.content).get("description", album["description"])
+        return self.json(
+            200, {"id": album_id, "albumName": album["name"], "description": album["description"]}
+        )
 
     def add_to_album(self, request: httpx2.Request, album_id: str) -> httpx2.Response:
         assert request.headers["content-type"].startswith("application/json")

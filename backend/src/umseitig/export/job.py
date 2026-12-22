@@ -2,7 +2,7 @@ import logging
 import threading
 import time
 import uuid
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -27,10 +27,11 @@ from umseitig.export.targets.base import (
     TargetError,
     TargetUnreachable,
 )
+from umseitig.export.template import render_album_description
 from umseitig.jobs.queue import RetryLater
 from umseitig.jobs.registry import register
 from umseitig.library.photos import usable
-from umseitig.models import ExportItem, ExportRun, ExportTarget, Job, Photo, now
+from umseitig.models import Album, ExportItem, ExportRun, ExportTarget, Job, Photo, now
 
 log = logging.getLogger(__name__)
 
@@ -115,12 +116,14 @@ def _process(
             built.path.unlink(missing_ok=True)
 
 
-def _prepare_album(db: Session, run: ExportRun, client: TargetClient, name: str) -> Any:
+def _prepare_album(
+    db: Session, run: ExportRun, client: TargetClient, name: str, description: str | None
+) -> Any:
     """Looks up or creates the album with the target row locked, so that two runs to one target
     do not both create it (SQLite has no row locks; its writers wait for each other anyway)."""
     db.execute(select(ExportTarget.id).where(ExportTarget.id == run.target_id).with_for_update())
     try:
-        return client.prepare_album(name)
+        return client.prepare_album(name, description=description)
     finally:
         db.commit()  # ends the lock
 
@@ -196,14 +199,26 @@ def parallel_exports(target: ExportTarget) -> int:
     return max(1, min(MAX_PARALLEL_EXPORTS, value))
 
 
+def _album_descriptions(db: Session, names: Iterable[str], language: str) -> dict[str, str | None]:
+    """The album text per album name; None when the name is not one album's or the text is empty."""
+    found: dict[str, list[Album]] = defaultdict(list)
+    for album in db.scalars(select(Album).where(Album.name.in_(list(names)))):
+        found[album.name].append(album)
+    return {
+        name: (render_album_description(albums[0], language) or None) if len(albums) == 1 else None
+        for name, albums in found.items()
+    }
+
+
 def _prepare_albums(
     db: Session, run: ExportRun, client: TargetClient, names: Iterable[str]
 ) -> dict[str, Any]:
     """Each album once, before the lanes start; one that cannot be made fails its items later."""
     albums: dict[str, Any] = {}
+    descriptions = _album_descriptions(db, names, run.content_language)
     for name in names:
         try:
-            albums[name] = _prepare_album(db, run, client, name)
+            albums[name] = _prepare_album(db, run, client, name, descriptions.get(name))
         except TargetUnreachable:
             raise
         except Exception as error:

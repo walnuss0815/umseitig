@@ -13,7 +13,13 @@ from umseitig.export.targets.base import CheckResult, SendResult, TargetError, T
 from umseitig.models import ExportItem, ExportTarget, Photo
 
 SUPPORTED_MAJORS = (3, 4)
-REQUIRED_PERMISSIONS = ("asset.upload", "album.read", "album.create", "albumAsset.create")
+REQUIRED_PERMISSIONS = (
+    "asset.upload",
+    "album.read",
+    "album.create",
+    "album.update",
+    "albumAsset.create",
+)
 DATE_UNKNOWN = {"de": "Datum unbekannt", "en": "date unknown"}
 TIMEOUT = httpx2.Timeout(30.0, read=300.0)  # Immich may think a while about a large upload
 
@@ -152,13 +158,20 @@ class ImmichTarget:
     def extra_tags(self, photo: Photo, language: str) -> tuple[str, ...]:
         return date_unknown(photo, language)
 
-    def prepare_album(self, name: str) -> str:
-        """The id of the own album called exactly `name`; created when there is none."""
+    def prepare_album(self, name: str, description: str | None = None) -> str:
+        """The id of the own album called exactly `name`; created when there is none.
+
+        A set `description` is written when it differs from the album's; None never clears it."""
         found = self._json("GET", "/api/albums", params={"name": name, "isOwned": "true"})
         for album in found if isinstance(found, list) else []:
             if isinstance(album, dict) and album.get("albumName") == name and album.get("id"):
+                if description and album.get("description", "") != description:
+                    self._json(
+                        "PATCH", f"/api/albums/{album['id']}", json={"description": description}
+                    )
                 return str(album["id"])
-        created = self._json("POST", "/api/albums", json={"albumName": name})
+        body = {"albumName": name, **({"description": description} if description else {})}
+        created = self._json("POST", "/api/albums", json=body)
         if not isinstance(created, dict) or not created.get("id"):
             raise TargetError("immich_bad_response")
         return str(created["id"])

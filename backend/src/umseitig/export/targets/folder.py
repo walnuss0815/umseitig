@@ -79,7 +79,7 @@ class FolderTarget:
         if not os.access(self.base, os.W_OK | os.X_OK):
             raise TargetUnreachable("folder_not_writable", str(self.base))
 
-    def prepare_album(self, name: str) -> Path:
+    def prepare_album(self, name: str, description: str | None = None) -> Path:
         folder = self.base / sanitize(name)
         folder.mkdir(parents=True, exist_ok=True)
         if not folder.resolve().is_relative_to(self.root.resolve()):

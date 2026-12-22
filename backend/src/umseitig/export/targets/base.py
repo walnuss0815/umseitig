@@ -56,8 +56,10 @@ class TargetClient(Protocol):
     def check(self) -> None:
         """Raises TargetUnreachable when nothing can be sent now."""
 
-    def prepare_album(self, name: str) -> Any:
-        """The target's handle for the album `name`; called once per album and batch."""
+    def prepare_album(self, name: str, description: str | None = None) -> Any:
+        """The target's handle for the album `name`; called once per album and batch.
+
+        `description` is the text the target's album should carry; None leaves it as it is."""
 
     def extra_tags(self, photo: Photo, language: str) -> tuple[str, ...]:
         """Tags only this target wants in the file, besides the photo's own."""

@@ -365,6 +365,152 @@ def test_an_owned_album_with_the_name_is_reused(
     assert dict(asked.url.params) == {"name": "Urlaub", "isOwned": "true"}
 
 
+DESCRIBED = {
+    "de": "Umschlag\nZeitraum: Sommer 1974 (ungefähr)\nOrt: Breslau\nEcke geknickt",
+    "en": "Umschlag\nPeriod: Summer 1974 (approximate)\nPlace: Breslau\nEcke geknickt",
+}
+
+
+def described_album(db: Session, name: str = "Urlaub") -> str:
+    album_id = album(db, name)
+    row = db.get_one(Album, uuid.UUID(album_id))
+    row.description, row.period_text = "Umschlag", "Sommer 1974"
+    row.place_name, row.notes = "Breslau", "Ecke geknickt"
+    db.commit()
+    return album_id
+
+
+def created(immich: FakeImmich) -> list[Any]:
+    return [
+        json.loads(r.content)
+        for r in immich.requests
+        if (r.method, r.url.path) == ("POST", "/api/albums")
+    ]
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_a_new_album_gets_the_album_description(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    language: export_settings.Language,
+) -> None:
+    export_settings.set_content_language(db, language, None)
+    db.commit()
+    run_all(engine, settings, start(editor, target, [make.photo()], album_id=described_album(db)))
+    assert created(immich) == [{"albumName": "Urlaub", "description": DESCRIBED[language]}]
+    [made] = immich.albums.values()
+    assert made["description"] == DESCRIBED[language]
+
+
+def test_an_album_without_own_fields_is_created_without_a_description(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    run_all(engine, settings, start_in_album(editor, db, target, [make.photo()]))
+    assert created(immich) == [{"albumName": "Urlaub"}]
+
+
+def test_an_existing_album_gets_the_new_description_once(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    own = immich.add_album("Urlaub", description="alt")
+    album_id = described_album(db)
+    photo = make.photo()
+    run_all(engine, settings, start(editor, target, [photo], album_id=album_id))
+    run_all(engine, settings, start(editor, target, [photo], album_id=album_id, send_anyway=True))
+    assert immich.count("PATCH", f"/api/albums/{own}") == 1
+    assert immich.albums[own]["description"] == DESCRIBED["de"]
+    assert created(immich) == []
+
+
+def test_an_unchanged_description_is_not_sent_again(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    own = immich.add_album("Urlaub", description=DESCRIBED["de"])
+    run_all(engine, settings, start(editor, target, [make.photo()], album_id=described_album(db)))
+    assert immich.count("PATCH", f"/api/albums/{own}") == 0
+
+
+def test_empty_album_fields_leave_the_immich_description_alone(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    own = immich.add_album("Urlaub", description="von Hand in Immich")
+    run_all(engine, settings, start_in_album(editor, db, target, [make.photo()]))
+    assert immich.count("PATCH", f"/api/albums/{own}") == 0
+    assert immich.albums[own]["description"] == "von Hand in Immich"
+
+
+def test_two_albums_of_one_name_leave_the_description_alone(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    album_id = described_album(db)
+    db.add(Album(name="Urlaub", notes="andere Notizen"))
+    db.commit()
+    run_all(engine, settings, start(editor, target, [make.photo()], album_id=album_id))
+    assert created(immich) == [{"albumName": "Urlaub"}]
+
+
+def test_a_key_without_album_update_fails_only_when_the_text_changes(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    own = immich.add_album("Urlaub", description="alt")
+    immich.before = lambda r: (
+        immich.json(403, {"message": "Missing required permission: album.update"})
+        if r.method == "PATCH"
+        else None
+    )
+    run_id = start(editor, target, [make.photo()], album_id=described_album(db))
+    run_all(engine, settings, run_id)
+    [row] = items(db, run_id)
+    assert (row.state, row.error) == ("failed", "immich_forbidden")
+    assert immich.assets == {}  # nothing uploaded for an album that could not be prepared
+    assert immich.albums[own]["description"] == "alt"
+    immich.albums[own]["description"] = DESCRIBED["de"]  # unchanged text: no PATCH, works
+    retry = start(editor, target, [make.photo()], album_id=described_album(db))
+    run_all(engine, settings, retry)
+    assert [r.state for r in items(db, retry)] == ["done"]
+
+
 def test_an_album_is_looked_up_once_per_batch(
     immich: FakeImmich,
     editor: TestClient,
@@ -889,9 +1035,18 @@ def test_check_lists_missing_permissions(
     immich.permissions = ["asset.upload", "album.read"]
     body = admin_client.post(f"/api/v1/targets/{target.id}/check").json()
     assert body["ok"] is False
-    assert body["missing_permissions"] == ["album.create", "albumAsset.create"]
+    assert body["missing_permissions"] == ["album.create", "album.update", "albumAsset.create"]
     assert body["version"] == "4.0.2"
     immich.permissions = ["asset.upload", "album.read", "album.create", "albumAsset.create"]
+    body = admin_client.post(f"/api/v1/targets/{target.id}/check").json()
+    assert (body["ok"], body["missing_permissions"]) == (False, ["album.update"])
+    immich.permissions = [
+        "asset.upload",
+        "album.read",
+        "album.create",
+        "album.update",
+        "albumAsset.create",
+    ]
     assert admin_client.post(f"/api/v1/targets/{target.id}/check").json()["ok"] is True
 
 
