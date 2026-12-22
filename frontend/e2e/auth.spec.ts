@@ -102,6 +102,12 @@ test('a login returns to the page it was asked for, query string included', asyn
 	await expect(guest).toHaveURL(/\/settings\?next-test=1$/);
 
 	await guest.context().clearCookies();
+	await guest.goto('/?undated=1');
+	await expect(guest).toHaveURL(/\/login\?next=%2F%3Fundated%3D1$/);
+	await login(guest, 'admin', PASSWORD);
+	await expect(guest).toHaveURL(/\/\?undated=1$/);
+
+	await guest.context().clearCookies();
 	await guest.goto('/login?next=%2F%5Cevil.test');
 	await login(guest, 'admin', PASSWORD);
 	await expect(guest).toHaveURL(/\/$/);

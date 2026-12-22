@@ -19,10 +19,11 @@ export const load: LayoutLoad = async ({ url }) => {
 		);
 	}
 	if (!setupNeeded && !user && path !== resolve('/login')) {
+		const target = path + url.search;
 		const next =
-			path === resolve('/') || path === resolve('/setup')
+			target === resolve('/') || path === resolve('/setup')
 				? ''
-				: `?next=${encodeURIComponent(path + url.search)}`;
+				: `?next=${encodeURIComponent(target)}`;
 		redirect(307, `${resolve('/login')}${next}`);
 	}
 	if (user && (path === resolve('/login') || path === resolve('/setup')))

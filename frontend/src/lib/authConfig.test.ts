@@ -5,12 +5,22 @@ test('a same-origin path with its query string is kept', () => {
 	expect(safeNext('/review?album=X&a=b')).toBe('/review?album=X&a=b');
 });
 
-test.each([null, '', 'https://evil.test/', '//evil.test/', '/\\evil.test', '/a\nb'])(
-	'safeNext sends %j to the start page',
-	(next) => {
-		expect(safeNext(next)).toBe('/');
-	}
-);
+test('a hash is kept', () => {
+	expect(safeNext('/p?a=1#h')).toBe('/p?a=1#h');
+});
+
+test.each([
+	null,
+	'',
+	'https://evil.test/',
+	'//evil.test/',
+	'/\\evil.test',
+	'/a\nb',
+	'javascript:alert(1)',
+	'\\\\evil'
+])('safeNext sends %j to the start page', (next) => {
+	expect(safeNext(next)).toBe('/');
+});
 
 test('the sign-in link returns to a same-origin path', () => {
 	expect(oidcStartUrl('/albums/1?x=2')).toBe(
