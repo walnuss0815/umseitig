@@ -510,5 +510,8 @@ test("an editor's phone bar has Review and More", async () => {
 	for (const name of [m.nav_import, m.nav_trash, m.nav_settings]) {
 		await expect(page.getByRole('menuitem', { name })).toBeVisible();
 	}
+	for (const item of await page.getByRole('menuitem').all()) {
+		expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	}
 	await page.close();
 });

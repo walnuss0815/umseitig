@@ -54,9 +54,11 @@ export async function expectAccessible(
 export async function openNav(p: Page, m: Messages, name: string): Promise<void> {
 	const nav = p.getByRole('navigation', { name: m.nav_main });
 	const link = nav.getByRole('link', { name: new RegExp('^' + name) });
-	if ((await link.count()) > 0) return link.click();
 	// the button's name ends with the Duplicates badge ("More 6 open"): never exact
-	await nav.getByRole('button', { name: new RegExp('^' + m.nav_more) }).click();
+	const more = nav.getByRole('button', { name: new RegExp('^' + m.nav_more) });
+	await link.or(more).first().waitFor();
+	if ((await link.count()) > 0) return link.click();
+	await more.click();
 	await p.getByRole('menuitem', { name }).click();
 }
 

@@ -22,6 +22,7 @@
 
 	const editor = $derived(user.role === 'admin' || user.role === 'editor');
 	const nav = $derived(navItems(user.role));
+	const phoneItems = $derived(nav.filter((item) => item.phone));
 	const more = $derived(nav.filter((item) => !item.phone));
 	// The photos to review and the pairs waiting for a decision change in the background: asked
 	// again on every page change. The duplicates page knows its number itself.
@@ -146,7 +147,7 @@
 		aria-label={m.nav_main()}
 		class="fixed inset-x-0 bottom-0 z-10 flex border-t bg-background md:hidden"
 	>
-		{#each nav.filter((item) => item.phone) as item (item.route)}
+		{#each phoneItems as item (item.route)}
 			<a
 				href={resolve(item.route)}
 				aria-current={isActive(item.route) ? 'page' : undefined}

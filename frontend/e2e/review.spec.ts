@@ -121,6 +121,10 @@ test('the open suggestions filter lists the photos and starts the review', async
 
 	// viewers see accepted values only: no review
 	const other = await viewer.newPage();
+	const counted: string[] = [];
+	other.on('request', (request) => {
+		if (request.url().includes('/suggestions/count')) counted.push(request.url());
+	});
 	await other.goto(`/review?album=${ids['Review album']}`);
 	await expect(other.getByTestId('review')).toHaveCount(0);
 	await expect(other.getByRole('heading', { name: m.photos_title })).toBeVisible();
@@ -135,6 +139,7 @@ test('the open suggestions filter lists the photos and starts the review', async
 	await expect(other).toHaveURL(/\/tags$/);
 	await expect(other.getByRole('row').nth(1)).toBeVisible();
 	await expect(other.getByRole('button', { name: new RegExp(m.tags_rename) })).toHaveCount(0);
+	expect(counted).toEqual([]);
 	await other.close();
 });
 
