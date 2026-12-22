@@ -131,13 +131,16 @@ export const keyInput = (event: KeyboardEvent): KeyInput => ({
 	editable: isEditable(event.target)
 });
 
-// Whether a key event comes from something the person types into.
+// Whether a key event is not for the page: it comes from something the person types into, or from
+// an open menu, list or dialog, which have their own keys.
 export function isEditable(target: EventTarget | null): boolean {
-	if (!(target instanceof HTMLElement)) return false;
+	const element = target as HTMLElement | null;
+	if (typeof element?.closest !== 'function') return false;
 	return (
-		target.isContentEditable ||
-		['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
-		target.getAttribute('role') === 'textbox' ||
-		target.getAttribute('role') === 'radio'
+		element.isContentEditable ||
+		['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName) ||
+		element.getAttribute('role') === 'textbox' ||
+		element.getAttribute('role') === 'radio' ||
+		element.closest('[role=menu], [role=listbox], [role=dialog]') !== null
 	);
 }

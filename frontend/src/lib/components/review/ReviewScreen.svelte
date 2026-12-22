@@ -14,7 +14,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { fieldLabel } from '#lib/review/format.js';
-	import { isEditable, reviewAction } from '#lib/review/keys.js';
+	import { keyInput, reviewAction } from '#lib/review/keys.js';
 	import { ALBUM } from '#lib/review/queue.js';
 	import { ReviewSession } from '#lib/review/session.svelte.js';
 	import { swipe } from '#lib/review/swipe.js';
@@ -77,15 +77,7 @@
 		const target = event.target as Element | null;
 		// a dialog (the zoomed image) has its own keys
 		if (target?.closest?.('[role="dialog"]')) return;
-		const action = reviewAction({
-			key: event.key,
-			code: event.code,
-			shiftKey: event.shiftKey,
-			ctrlKey: event.ctrlKey,
-			metaKey: event.metaKey,
-			altKey: event.altKey,
-			editable: isEditable(target)
-		});
+		const action = reviewAction(keyInput(event));
 		if (!action) return;
 		event.preventDefault();
 		switch (action.type) {

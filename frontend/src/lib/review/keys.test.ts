@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { KEYS, editorAction, keysOf, reviewAction, type KeyInput } from './keys.js';
+import { KEYS, editorAction, isEditable, keysOf, reviewAction, type KeyInput } from './keys.js';
 
 const press = (key: string, extra: Partial<KeyInput> = {}): KeyInput => ({
 	key,
@@ -121,4 +121,24 @@ test('the check page lists its keys in the shared help', () => {
 		])
 	);
 	expect(keysOf('review').map((k) => k.id)).not.toContain('check_swap');
+});
+
+// a stand-in for an element: its role, and whether it sits inside an open menu, list or dialog
+const element = (tagName: string, role: string | null = null, inside = false) =>
+	({
+		tagName,
+		isContentEditable: false,
+		getAttribute: () => role,
+		closest: () => (inside ? {} : null)
+	}) as unknown as EventTarget;
+
+test('keys from fields, menus, lists and dialogs are not for the page', () => {
+	expect(isEditable(null)).toBe(false);
+	expect(isEditable(element('BODY'))).toBe(false);
+	expect(isEditable(element('BUTTON'))).toBe(false);
+	expect(isEditable(element('INPUT'))).toBe(true);
+	expect(isEditable(element('DIV', 'textbox'))).toBe(true);
+	expect(isEditable(element('DIV', 'menuitem', true))).toBe(true);
+	expect(isEditable(element('LI', 'option', true))).toBe(true);
+	expect(isEditable(element('BUTTON', null, true))).toBe(true);
 });

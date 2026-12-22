@@ -603,6 +603,21 @@ test('keys do nothing while typing', async () => {
 	await caption.fill(before);
 });
 
+test('keys do nothing while a menu is open', async () => {
+	await open(page, withBack);
+	const own = page.url();
+	const turn = (await photoJson(page.request, withBack)).front.rotation;
+	await page.getByRole('button', { name: m.user_menu }).click();
+	await expect(page.getByRole('menu')).toBeVisible();
+	for (const key of ['j', 'r', '1', 'b', 'c']) await page.keyboard.press(key);
+	await expect(page).toHaveURL(own);
+	await expect(page.getByTestId('front-state')).toHaveText(rotation(turn));
+	await expect(page.getByTestId('front-handle-0')).toHaveCount(0);
+	await page.keyboard.press('Escape'); // closes the menu, does not leave the photo
+	await expect(page.getByRole('menu')).toHaveCount(0);
+	await expect(page).toHaveURL(own);
+});
+
 test('a year-less date offer is picked with its number', async () => {
 	await open(page, withBack);
 	const date = field(page, m.photopage_field_date);
