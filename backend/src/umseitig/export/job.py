@@ -201,8 +201,10 @@ def parallel_exports(target: ExportTarget) -> int:
 
 def _album_descriptions(db: Session, names: Iterable[str], language: str) -> dict[str, str | None]:
     """The album text per album name; None when the name is not one album's or the text is empty."""
+    if not (wanted := list(names)):
+        return {}
     found: dict[str, list[Album]] = defaultdict(list)
-    for album in db.scalars(select(Album).where(Album.name.in_(list(names)))):
+    for album in db.scalars(select(Album).where(Album.name.in_(wanted))):
         found[album.name].append(album)
     return {
         name: (render_album_description(albums[0], language) or None) if len(albums) == 1 else None

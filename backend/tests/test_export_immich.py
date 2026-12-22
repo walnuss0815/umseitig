@@ -511,6 +511,36 @@ def test_a_key_without_album_update_fails_only_when_the_text_changes(
     assert [r.state for r in items(db, retry)] == ["done"]
 
 
+def test_a_network_error_on_the_album_update_waits_and_retries(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    own = immich.add_album("Urlaub", description="alt")
+
+    def drop_patch(request: httpx2.Request) -> httpx2.Response | None:
+        if request.method == "PATCH":
+            raise httpx2.ConnectError("refused", request=request)
+        return None
+
+    immich.before = drop_patch
+    run_id = start(editor, target, [make.photo()], album_id=described_album(db))
+    assert batch(engine, settings, run_id).delay == job.UNREACHABLE_DELAY
+    assert [(r.state, r.attempts) for r in items(db, run_id)] == [("waiting", 0)]
+    assert run_row(db, run_id).error == "immich_unreachable"
+    assert immich.assets == {}
+    immich.before = None
+    run_all(engine, settings, run_id)
+    assert [r.state for r in items(db, run_id)] == ["done"]
+    assert len(immich.assets) == 1
+    assert immich.count("POST", "/api/assets") == 1
+    assert immich.albums[own]["description"] == DESCRIBED["de"]
+
+
 def test_an_album_is_looked_up_once_per_batch(
     immich: FakeImmich,
     editor: TestClient,
