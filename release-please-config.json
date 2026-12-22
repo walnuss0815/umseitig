@@ -14,7 +14,8 @@
         },
         { "type": "json", "path": "frontend/package.json", "jsonpath": "$.version" },
         { "type": "yaml", "path": "charts/umseitig/Chart.yaml", "jsonpath": "$.version" },
-        { "type": "yaml", "path": "charts/umseitig/Chart.yaml", "jsonpath": "$.appVersion" }
+        { "type": "yaml", "path": "charts/umseitig/Chart.yaml", "jsonpath": "$.appVersion" },
+        { "type": "generic", "path": "charts/umseitig/README.md" }
       ]
     }
   }
