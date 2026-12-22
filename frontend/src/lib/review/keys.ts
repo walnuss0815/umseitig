@@ -1,11 +1,10 @@
 import { m } from '#lib/paraglide/messages.js';
 
-// Every keyboard shortcut of the review screen and of the photo editor, in one place: the key
-// handling, the `?` help and the editor of M9 read this list, so a key means the same everywhere.
-// `scopes` says where a key works; the editor keys without `review` are reserved for M9 and not
-// handled yet, but the review must not use them for something else.
+// Every keyboard shortcut of the review screen, the photo editor and the import check, in one
+// place: the key handling and the `?` help read this list, so a key means the same everywhere.
+// `scopes` says where a key works; the review must not use an editor key for something else.
 
-export type Scope = 'review' | 'editor';
+export type Scope = 'review' | 'editor' | 'check';
 
 export type KeyDef = {
 	id: string;
@@ -24,10 +23,23 @@ export const KEYS: KeyDef[] = [
 	{ id: 'next', keys: ['J', '→'], label: () => m.key_next(), scopes: ['review', 'editor'] },
 	{ id: 'previous', keys: ['K', '←'], label: () => m.key_previous(), scopes: ['review', 'editor'] },
 	{ id: 'leave', keys: ['Esc'], label: () => m.key_leave(), scopes: ['review', 'editor'] },
-	{ id: 'help', keys: ['?'], label: () => m.key_help(), scopes: ['review', 'editor'] },
+	{ id: 'help', keys: ['?'], label: () => m.key_help(), scopes: ['review', 'editor', 'check'] },
 	{ id: 'flip', keys: ['B'], label: () => m.key_flip(), scopes: ['editor'] },
 	{ id: 'rotate', keys: ['R', 'Shift + R'], label: () => m.key_rotate(), scopes: ['editor'] },
-	{ id: 'crop', keys: ['C'], label: () => m.key_crop(), scopes: ['editor'] }
+	{ id: 'crop', keys: ['C'], label: () => m.key_crop(), scopes: ['editor'] },
+	{
+		id: 'check_move',
+		keys: ['←', '→', 'J', 'K'],
+		label: () => m.check_key_move(),
+		scopes: ['check']
+	},
+	{ id: 'check_select', keys: ['X'], label: () => m.check_key_select(), scopes: ['check'] },
+	{ id: 'check_swap', keys: ['S'], label: () => m.check_swap(), scopes: ['check'] },
+	{ id: 'check_no_back', keys: ['N'], label: () => m.check_no_back(), scopes: ['check'] },
+	{ id: 'check_attach', keys: ['A'], label: () => m.check_attach(), scopes: ['check'] },
+	{ id: 'check_shift', keys: ['H'], label: () => m.check_shift(), scopes: ['check'] },
+	{ id: 'check_discard', keys: ['D'], label: () => m.check_discard(), scopes: ['check'] },
+	{ id: 'check_looks_right', keys: ['C'], label: () => m.check_looks_right(), scopes: ['check'] }
 ];
 
 export const keysOf = (scope: Scope) => KEYS.filter((key) => key.scopes.includes(scope));

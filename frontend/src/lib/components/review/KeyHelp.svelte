@@ -7,7 +7,16 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md" data-testid="key-help">
+	<!-- `?` closes the help the way it opens it -->
+	<Dialog.Content
+		class="sm:max-w-md"
+		data-testid="key-help"
+		onkeydown={(event: KeyboardEvent) => {
+			if (event.key !== '?') return;
+			event.preventDefault();
+			open = false;
+		}}
+	>
 		<Dialog.Header>
 			<Dialog.Title>{m.keys_title()}</Dialog.Title>
 			<Dialog.Description>{m.keys_text()}</Dialog.Description>

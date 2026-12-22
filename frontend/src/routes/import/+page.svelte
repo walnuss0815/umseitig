@@ -159,13 +159,4 @@
 			</ul>
 		{/if}
 	</section>
-
-	<div class="flex flex-wrap gap-2">
-		<Button variant="outline" href={resolve('/import/check')}>
-			{m.import_check_link()}
-		</Button>
-		<Button variant="outline" href={resolve('/import/upload')}>
-			{m.import_upload_link()}
-		</Button>
-	</div>
 </div>

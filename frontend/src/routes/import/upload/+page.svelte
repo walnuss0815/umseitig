@@ -72,12 +72,7 @@
 </script>
 
 <div class="mx-auto grid max-w-2xl gap-6 p-4">
-	<div class="grid gap-1">
-		<p class="text-sm text-muted-foreground">
-			<a href={resolve('/import')} class="underline-offset-4 hover:underline">{m.import_title()}</a>
-		</p>
-		<h1 class="text-xl font-semibold">{m.upload_title()}</h1>
-	</div>
+	<h1 class="text-xl font-semibold">{m.upload_title()}</h1>
 
 	<Card.Root>
 		<Card.Content>

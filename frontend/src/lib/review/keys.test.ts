@@ -76,3 +76,20 @@ test('every key is listed once, with its alternatives and a text', () => {
 		expect(key.label()).not.toBe('');
 	}
 });
+
+test('the check page lists its keys in the shared help', () => {
+	expect(keysOf('check').map((k) => k.id)).toEqual(
+		expect.arrayContaining([
+			'check_move',
+			'check_select',
+			'check_swap',
+			'check_no_back',
+			'check_attach',
+			'check_shift',
+			'check_discard',
+			'check_looks_right',
+			'help'
+		])
+	);
+	expect(keysOf('review').map((k) => k.id)).not.toContain('check_swap');
+});

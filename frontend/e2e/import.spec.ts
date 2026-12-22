@@ -216,7 +216,21 @@ test('phone layout', async () => {
 		for (const select of await page.getByRole('combobox').all()) {
 			expect((await select.boundingBox())?.height, path).toBeGreaterThanOrEqual(44);
 		}
+		await expect(page.getByRole('tablist', { name: m.import_tabs })).toBeVisible();
+		for (const tab of await page.getByRole('tab').all()) {
+			expect((await tab.boundingBox())?.height, path).toBeGreaterThanOrEqual(44);
+		}
 	}
+
+	// the help fits the screen
+	await page.goto('/import/check');
+	await page.getByTestId('show-keys').click();
+	const help = page.getByTestId('key-help');
+	await expect(help).toBeVisible();
+	const box = (await help.boundingBox())!;
+	expect(box.x).toBeGreaterThanOrEqual(0);
+	expect(box.x + box.width).toBeLessThanOrEqual(360);
+	await page.keyboard.press('Escape');
 });
 
 // real dragleave events carry the pointer position
@@ -243,7 +257,7 @@ test('keyboard only: fix a load until the session is closed', async () => {
 
 	await page.goto('/import/check');
 	await expect(page.getByRole('heading', { name: m.check_title })).toBeVisible();
-	await expect(page.getByText(m.check_shortcuts, { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: m.keys_show })).toBeVisible();
 	const session = page.getByRole('region', { name: 'Keys', exact: true });
 	const pairs = session.getByTestId('pair');
 	const waiting = session.getByTestId('waiting-back');
@@ -299,6 +313,76 @@ test('keyboard only: fix a load until the session is closed', async () => {
 
 	await page.goto(sessionUrl);
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_closed);
+});
+
+test('the import pages are tabs, Check shows how many to review', async () => {
+	await page.setViewportSize(DESKTOP);
+	// one pair and a leftover image
+	await upload(page, 'Tabs', m.import_mode_scan_order, threeScans());
+	const tabs = page.getByRole('tablist', { name: m.import_tabs });
+	const scanTab = tabs.getByRole('tab', { name: m.import_tab_scan });
+	const check = tabs.getByRole('tab', { name: m.import_tab_check });
+	// a session is opened from the scan tab
+	await expect(scanTab).toHaveAttribute('aria-selected', 'true');
+	const reviewCount = async () => {
+		const body = (await (await page.request.get('/api/v1/import/check')).json()) as {
+			sessions: { loads: { pairs: unknown[]; waiting_backs: unknown[] }[] }[];
+			unsessioned: { waiting_backs: unknown[] };
+		};
+		return (
+			body.unsessioned.waiting_backs.length +
+			body.sessions.reduce(
+				(sum, session) =>
+					sum +
+					session.loads.reduce((n, load) => n + load.pairs.length + load.waiting_backs.length, 0),
+				0
+			)
+		);
+	};
+	expect(await reviewCount()).toBe(2);
+	await expect(check).toContainText('2');
+	await expect(check).toContainText(m.import_check_open.replace('{count}', '2'));
+
+	await page.goto('/import');
+	await expect(scanTab).toHaveAttribute('aria-selected', 'true');
+	await scanTab.focus();
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/import\/upload$/);
+	await expect(tabs.getByRole('tab', { name: m.import_tab_upload })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+	// a navigation moves the focus to the page, so the next tab is reached from its tab again
+	await tabs.getByRole('tab', { name: m.import_tab_upload }).focus();
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/import\/check$/);
+
+	// the number follows what is done on the check page, without a reload: with the leftover image
+	// gone the load is clean, the session closes and nothing is left to check
+	const session = page.getByRole('region', { name: 'Tabs', exact: true });
+	await session.getByTestId('waiting-back').getByRole('button', { name: m.check_discard }).click();
+	await page
+		.getByRole('dialog', { name: m.check_discard_title })
+		.getByRole('button', { name: m.check_discard })
+		.click();
+	await expect(check).toHaveText(m.import_tab_check);
+	expect(await reviewCount()).toBe(0);
+});
+
+test('the check page help opens with ? and the button, and closes with ?', async () => {
+	await page.goto('/import/check');
+	await expect(page.getByRole('heading', { name: m.check_title })).toBeVisible();
+	await page.keyboard.press('?');
+	const help = page.getByTestId('key-help');
+	await expect(help).toContainText(m.check_key_select);
+	await page.keyboard.press('?');
+	await expect(help).toHaveCount(0);
+	await page.getByRole('button', { name: m.keys_show }).click();
+	await expect(help).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(help).toHaveCount(0);
 });
 
 test('keyboard only: looks right closes a session with a blank front', async () => {

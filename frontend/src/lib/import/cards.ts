@@ -1,4 +1,4 @@
-import type { BulkItem, LoadOut, PairOut, SideOut } from '#lib/api/client.js';
+import type { BulkItem, CheckOut, LoadOut, PairOut, SideOut } from '#lib/api/client.js';
 import type { Selectable } from '#lib/selection.svelte.js';
 
 export type BulkAction = 'discard' | 'no_back' | 'looks_right';
@@ -16,3 +16,14 @@ export const loadCards = (load: LoadOut) => [
 	...load.pairs.map(pairCard),
 	...load.waiting_backs.map(backCard)
 ];
+
+// The number the Check tab shows: every card the check page lists (pairs and waiting backs of all
+// loads, and waiting backs without a session).
+export const checkCount = (check: CheckOut | null): number =>
+	check
+		? check.sessions.reduce(
+				(sum, session) =>
+					sum + session.loads.reduce((inner, load) => inner + loadCards(load).length, 0),
+				0
+			) + check.unsessioned.waiting_backs.length
+		: 0;

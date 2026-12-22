@@ -109,6 +109,10 @@ test('an album of 30 photos is reviewed with the keyboard only', async () => {
 	// the help lists the keys
 	await page.keyboard.press('Shift+?');
 	await expect(page.getByTestId('key-help')).toContainText('J');
+	await page.keyboard.press('Shift+?'); // the same key closes it
+	await expect(page.getByTestId('key-help')).toHaveCount(0);
+	await page.keyboard.press('Shift+?');
+	await expect(page.getByTestId('key-help')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('key-help')).toHaveCount(0);
 

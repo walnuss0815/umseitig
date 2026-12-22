@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import KeyboardIcon from '@lucide/svelte/icons/keyboard';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { untrack } from 'svelte';
 	import {
@@ -16,6 +17,7 @@
 	import ModeSwitch from '#lib/components/import/ModeSwitch.svelte';
 	import PairCard from '#lib/components/import/PairCard.svelte';
 	import PlanDialog from '#lib/components/import/PlanDialog.svelte';
+	import KeyHelp from '#lib/components/review/KeyHelp.svelte';
 	import SelectAll from '#lib/components/selection/SelectAll.svelte';
 	import SelectBox from '#lib/components/selection/SelectBox.svelte';
 	import SelectionBar from '#lib/components/selection/SelectionBar.svelte';
@@ -26,6 +28,7 @@
 	import { warningLines, warningText } from '#lib/import/labels.js';
 	import { backCard, loadCards, pairCard, type BulkAction } from '#lib/import/cards.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { pageKey } from '#lib/selection.svelte.js';
 	import type { PageProps } from './$types';
 
 	// A pair (`photo` set, `side` is its front) or a waiting back, with the load it sits in.
@@ -91,20 +94,19 @@
 	const canShift = (item: Item) => item.session?.pairing_mode === 'scan_order';
 	const canConfirm = (item: Item) => (item.load?.warnings.length ?? 0) > 0;
 
+	// the keys are listed in the shared help (`keys.ts`)
 	const shortcuts: {
 		key: string;
-		label: () => string;
 		can: (item: Item) => boolean;
 		run: (item: Item) => unknown;
 	}[] = [
-		{ key: 's', label: m.check_swap, can: canSwap, run: swap },
-		{ key: 'n', label: m.check_no_back, can: canSwap, run: noBack },
-		{ key: 'a', label: m.check_attach, can: canAttach, run: (item) => (attaching = item) },
-		{ key: 'h', label: m.check_shift, can: canShift, run: shift },
-		{ key: 'd', label: m.check_discard, can: () => true, run: (item) => (discarding = item) },
+		{ key: 's', can: canSwap, run: swap },
+		{ key: 'n', can: canSwap, run: noBack },
+		{ key: 'a', can: canAttach, run: (item) => (attaching = item) },
+		{ key: 'h', can: canShift, run: shift },
+		{ key: 'd', can: () => true, run: (item) => (discarding = item) },
 		{
 			key: 'c',
-			label: m.check_looks_right,
 			can: canConfirm,
 			run: (item) => item.session && item.load && confirm(item.session, item.load)
 		}
@@ -156,6 +158,16 @@
 
 	function confirmFile(fileId: string) {
 		return ops.run('', () => api.POST('/loads/confirm', { body: { file_id: fileId } }));
+	}
+
+	let helping = $state(false);
+
+	// `?` shows the help from anywhere on the page, but not over another dialog
+	function onWindowKey(event: KeyboardEvent) {
+		if (event.defaultPrevented || helping || pageKey(event) !== '?') return;
+		if ((event.target as Element).closest('[role="dialog"]')) return;
+		event.preventDefault();
+		helping = true;
 	}
 
 	function onKey(event: KeyboardEvent, item: Item) {
@@ -303,12 +315,19 @@
 	</div>
 {/snippet}
 
+<svelte:window onkeydown={onWindowKey} />
+
 <div class="mx-auto grid max-w-4xl gap-6 p-4">
 	<div class="grid gap-1">
-		<p class="text-sm text-muted-foreground">
-			<a href={resolve('/import')} class="underline-offset-4 hover:underline">{m.import_title()}</a>
-		</p>
-		<h1 bind:this={ops.heading} tabindex="-1" class="text-xl font-semibold">{m.check_title()}</h1>
+		<div class="flex flex-wrap items-baseline justify-between gap-2">
+			<h1 bind:this={ops.heading} tabindex="-1" class="text-xl font-semibold">
+				{m.check_title()}
+			</h1>
+			<Button variant="outline" onclick={() => (helping = true)} data-testid="show-keys">
+				<KeyboardIcon aria-hidden="true" />
+				{m.keys_show()}
+			</Button>
+		</div>
 		<p class="text-sm text-muted-foreground">{m.check_intro()}</p>
 	</div>
 
@@ -439,24 +458,6 @@
 		</section>
 	{/if}
 
-	<section class="grid gap-2" aria-labelledby="shortcuts">
-		<h2 id="shortcuts" class="text-lg font-semibold">{m.check_shortcuts()}</h2>
-		<p class="text-sm text-muted-foreground">{m.check_shortcuts_hint()}</p>
-		<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-			<dt>
-				<kbd class="rounded border px-1.5 font-mono">← →</kbd>
-				<kbd class="rounded border px-1.5 font-mono">j k</kbd>
-			</dt>
-			<dd>{m.check_key_move()}</dd>
-			<dt><kbd class="rounded border px-1.5 font-mono">x</kbd></dt>
-			<dd>{m.check_key_select()}</dd>
-			{#each shortcuts as shortcut (shortcut.key)}
-				<dt><kbd class="rounded border px-1.5 font-mono">{shortcut.key}</kbd></dt>
-				<dd>{shortcut.label()}</dd>
-			{/each}
-		</dl>
-	</section>
-
 	<SelectionBar count={selection.count} {busy} onclear={() => ops.clearSelection()}>
 		{#snippet actions(disabled)}
 			<BulkButtons
@@ -469,6 +470,8 @@
 </div>
 
 <PlanDialog {ops} />
+
+<KeyHelp bind:open={helping} scope="check" />
 
 <Dialog.Root open={discarding !== null} onOpenChange={(open) => !open && (discarding = null)}>
 	<Dialog.Content>

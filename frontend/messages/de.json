@@ -223,8 +223,6 @@
 	"import_envelope_hint": "Scanne zuerst den Umschlag oder das Deckblatt. Es wird beim Album gespeichert und ist kein Foto.",
 	"import_open_sessions": "Offene Sitzungen",
 	"import_open_none": "Keine offenen Sitzungen.",
-	"import_check_link": "Importprüfung",
-	"import_upload_link": "Hochladen",
 	"import_folder_errors": "Einige Import-Ordner können nicht verwendet werden",
 	"session_title": "Import-Sitzung",
 	"session_owner": "Gestartet von",
@@ -390,8 +388,6 @@
 	"check_title": "Importprüfung",
 	"check_intro": "Korrigiere falsch zugeordnete Fotos. Fotos werden sichtbar, sobald nichts mehr zu prüfen ist.",
 	"check_empty": "Nichts zu prüfen.",
-	"check_shortcuts": "Tastatur",
-	"check_shortcuts_hint": "Gehe mit Tab zu einem Foto und nutze dann diese Tasten. Beim Tippen in einem Feld tun sie nichts.",
 	"check_key_move": "Voriges oder nächstes Foto",
 	"check_pair": "Foto {file}",
 	"check_back_of": "Wartende Rückseite {file}",
@@ -810,7 +806,7 @@
 	"key_next": "Nächstes Foto",
 	"key_previous": "Vorheriges Foto",
 	"key_leave": "Zurück",
-	"key_help": "Diese Liste zeigen",
+	"key_help": "Diese Liste zeigen oder ausblenden",
 	"key_flip": "Zwischen Vorder- und Rückseite wechseln",
 	"key_rotate": "Im Uhrzeigersinn drehen (Umschalt: dagegen)",
 	"key_crop": "Zuschneiden",
@@ -895,5 +891,10 @@
 	"albums_search": "Alben suchen",
 	"albums_remove": "{name} entfernen",
 	"albums_recent": "Zuletzt verwendet",
-	"albums_no_match": "Kein Album passt"
+	"albums_no_match": "Kein Album passt",
+	"import_tabs": "Import-Schritte",
+	"import_tab_scan": "Scannen",
+	"import_tab_upload": "Hochladen",
+	"import_tab_check": "Prüfen",
+	"import_check_open": "{count} zu prüfen"
 }

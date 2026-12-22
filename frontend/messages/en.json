@@ -223,8 +223,6 @@
 	"import_envelope_hint": "Scan the envelope or cover first. It is stored with the album and is not a photo.",
 	"import_open_sessions": "Open sessions",
 	"import_open_none": "No open sessions.",
-	"import_check_link": "Import check",
-	"import_upload_link": "Upload",
 	"import_folder_errors": "Some import folders cannot be used",
 	"session_title": "Import session",
 	"session_owner": "Started by",
@@ -390,8 +388,6 @@
 	"check_title": "Import check",
 	"check_intro": "Fix photos that were paired wrongly. Photos become visible when nothing is left to check.",
 	"check_empty": "Nothing to check.",
-	"check_shortcuts": "Keyboard",
-	"check_shortcuts_hint": "Tab to a photo, then use these keys. They do nothing while you type in a field.",
 	"check_key_move": "Previous or next photo",
 	"check_pair": "Photo {file}",
 	"check_back_of": "Waiting back {file}",
@@ -810,7 +806,7 @@
 	"key_next": "Next photo",
 	"key_previous": "Previous photo",
 	"key_leave": "Back",
-	"key_help": "Show this list",
+	"key_help": "Show or hide this list",
 	"key_flip": "Switch between front and back",
 	"key_rotate": "Rotate clockwise (Shift: counter-clockwise)",
 	"key_crop": "Crop",
@@ -895,5 +891,10 @@
 	"albums_search": "Search albums",
 	"albums_remove": "Remove {name}",
 	"albums_recent": "Recently used",
-	"albums_no_match": "No album matches"
+	"albums_no_match": "No album matches",
+	"import_tabs": "Import steps",
+	"import_tab_scan": "Scan",
+	"import_tab_upload": "Upload",
+	"import_tab_check": "Check",
+	"import_check_open": "{count} to review"
 }
