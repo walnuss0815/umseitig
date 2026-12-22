@@ -1,4 +1,11 @@
-import { expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import {
+	expect,
+	test,
+	type BrowserContext,
+	type Locator,
+	type Page,
+	type TestInfo
+} from '@playwright/test';
 import { PHONE, adminContext, expectAccessible, messagesOf, type Messages } from './library';
 
 // Runs last, on the library the other specs leave: albums, sessions, exports, duplicates and
@@ -101,6 +108,31 @@ test('the error page of an unknown address is accessible', async ({}, testInfo) 
 		await page.goto('/this-page-does-not-exist'); // the app shell answers, its router shows the error page
 		await expect(page.getByRole('heading', { name: '404' })).toBeVisible();
 		await expectAccessible(page, testInfo, `error page ${scheme}`);
+		await page.close();
+	}
+});
+
+// the selected tab has a line under it that the others lack, inside its tab list
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('the selected tab is marked apart from the others', async ({}) => {
+	for (const path of [`/photos/${ids.photoId}`, '/admin/users']) {
+		const page = await admin.newPage();
+		await page.setViewportSize(DESKTOP);
+		await open(page, path);
+		const list = page.getByRole('tablist').first();
+		const line = (tab: Locator) =>
+			tab.evaluate((el) => {
+				const after = getComputedStyle(el, '::after');
+				return Number(after.opacity) > 0 ? parseFloat(after.height) : 0;
+			});
+		const selected = list.getByRole('tab', { selected: true });
+		await expect(selected, path).toHaveCount(1);
+		expect(await line(selected), `${path} selected`).toBeGreaterThan(0);
+		for (const tab of await list.getByRole('tab', { selected: false }).all())
+			expect(await line(tab), `${path} other`).toBe(0);
+		expect(await list.evaluate((el) => el.scrollHeight <= el.clientHeight), `${path} clipped`).toBe(
+			true
+		);
 		await page.close();
 	}
 });
