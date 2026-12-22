@@ -166,6 +166,8 @@ def test_api(
         "feature_code": "PPLA",
         "matched_name": "Breslau",
         "historic": True,
+        "source": "geonames",
+        "match": "exact",
     }
     body = client.get("/api/v1/places", params={"q": "Neustadt"}).json()
     assert body["clear"] is False

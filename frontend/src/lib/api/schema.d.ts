@@ -1730,7 +1730,7 @@ export interface components {
             /** Admin1 */
             admin1: string | null;
             /** Country */
-            country: string;
+            country: string | null;
             /** Feature Code */
             feature_code: string;
             /** Historic */
@@ -1739,14 +1739,26 @@ export interface components {
             latitude: number;
             /** Longitude */
             longitude: number;
+            /**
+             * Match
+             * @default exact
+             * @enum {string}
+             */
+            match: "exact" | "prefix" | "words" | "similar";
             /** Matched Name */
             matched_name: string;
             /** Name */
             name: string;
             /** Place Id */
-            place_id: number;
+            place_id: number | string;
             /** Population */
             population: number;
+            /**
+             * Source
+             * @default geonames
+             * @enum {string}
+             */
+            source: "custom" | "geonames";
         };
         /** ChangedOut */
         ChangedOut: {
@@ -4797,6 +4809,7 @@ export interface operations {
         parameters: {
             query: {
                 q: string;
+                prefix?: boolean;
             };
             header?: never;
             path?: never;

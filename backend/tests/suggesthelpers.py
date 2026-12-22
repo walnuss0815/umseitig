@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from umseitig.config import Settings
 from umseitig.models import (
     Album,
     AlbumPhoto,
+    CustomPlace,
     FieldOrigin,
     Photo,
     PhotoSide,
@@ -100,6 +102,19 @@ def add_reading(
     db.add(reading)
     db.commit()
     return reading
+
+
+def add_custom(
+    db: Session, name: str, aliases: Sequence[str] = (), lat: float = 51.0, lon: float = 17.0
+) -> CustomPlace:
+    place = CustomPlace(name=name, aliases=list(aliases), latitude=lat, longitude=lon)
+    db.add(place)
+    db.commit()
+    return place
+
+
+def all_places(db: Session) -> list[CustomPlace]:
+    return list(db.scalars(select(CustomPlace)))
 
 
 def run(db: Session, photo: Photo, places_db: Path = NO_PLACES) -> None:
