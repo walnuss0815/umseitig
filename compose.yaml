@@ -24,6 +24,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
+    # the app waits up to 10 s for the worker and 10 s for its AI loop (STOP_GRACE in serve.py)
+    # after SIGTERM; Compose's default of 10 s would kill it in the middle of that
+    stop_grace_period: 30s
     restart: unless-stopped
 
   # Local model server for reading backs, fronts and envelopes. Photos never leave the machine.
