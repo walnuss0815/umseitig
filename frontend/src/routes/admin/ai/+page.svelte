@@ -11,6 +11,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { errorText } from '#lib/errors.js';
+	import { startPolling } from '#lib/export/poll.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -29,22 +30,12 @@
 	// The state of the servers changes by itself (downloading, loading, going away): asked every
 	// few seconds while the page is open and visible.
 	$effect(() => {
-		let stopped = false;
 		async function poll() {
-			if (stopped || document.hidden) return;
-			try {
-				const { data: next } = await api.GET('/ai/status');
-				if (!stopped && next) status = next as unknown as AiStatus;
-			} catch {
-				// the next round tries again
-			}
+			const { data: next } = await api.GET('/ai/status');
+			if (next) status = next as unknown as AiStatus;
 		}
-		void poll();
-		const timer = setInterval(() => void poll(), 3000);
-		return () => {
-			stopped = true;
-			clearInterval(timer);
-		};
+		void poll().catch(() => undefined);
+		return startPolling(poll, 3000);
 	});
 
 	function update(next: ReaderOut) {
