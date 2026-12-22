@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
+import { expectAccessible } from './library';
 
 type Messages = Record<string, string>;
 
@@ -249,7 +250,8 @@ const warningLine = (warning: string, names: string[]) =>
 				: names.join(', ')
 		);
 
-test('keyboard only: fix a load until the session is closed', async () => {
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('keyboard only: fix a load until the session is closed', async ({}, testInfo) => {
 	await page.setViewportSize(DESKTOP);
 	await upload(page, 'Keys', m.import_mode_scan_order, threeScans());
 	await expect(page.getByTestId('session-state')).toHaveText(m.session_state_checking);
@@ -265,12 +267,14 @@ test('keyboard only: fix a load until the session is closed', async () => {
 	await expect(pairs).toHaveCount(1);
 	await expect(waiting).toHaveCount(1);
 	await expect(pairs.first()).toHaveAttribute('tabindex', '0');
+	await expectAccessible(page, testInfo, 'import check with a pair and a waiting back');
 
 	// A discard can be called off with Escape, focus comes back to the photo.
 	await pairs.first().focus();
 	await page.keyboard.press('d');
 	const discard = page.getByRole('dialog', { name: m.check_discard_title });
 	await expect(discard).toBeVisible();
+	await expectAccessible(page, testInfo, 'discard dialog');
 	await page.keyboard.press('Escape');
 	await expect(discard).toHaveCount(0);
 	await expect(pairs.first()).toBeFocused();
@@ -284,6 +288,7 @@ test('keyboard only: fix a load until the session is closed', async () => {
 	await page.keyboard.press('a');
 	const attach = page.getByRole('dialog', { name: m.check_attach_title });
 	await expect(attach.getByRole('button').first()).toBeFocused(); // scan2, the second is scan3
+	await expectAccessible(page, testInfo, 'attach dialog');
 	await page.keyboard.press('Tab');
 	await page.keyboard.press('Enter');
 	await expect(waiting).toHaveCount(1);

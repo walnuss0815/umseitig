@@ -1,7 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { HEADERS, PHONE, adminContext, messagesOf, userContext, type Messages } from './library';
+import {
+	HEADERS,
+	PHONE,
+	adminContext,
+	expectAccessible,
+	messagesOf,
+	userContext,
+	type Messages
+} from './library';
 import { serverDir } from './paths';
 
 // The backend cannot reach a model here: backend/scripts/seed_review.py inserts the readings and
@@ -90,7 +98,8 @@ test('the open suggestions filter lists the photos and starts the review', async
 	await other.close();
 });
 
-test('an album of 30 photos is reviewed with the keyboard only', async () => {
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('an album of 30 photos is reviewed with the keyboard only', async ({}, testInfo) => {
 	const page = await editor.newPage();
 	await page.setViewportSize(DESKTOP);
 	await page.goto(`/albums/${ids['Review album']}`);
@@ -105,10 +114,12 @@ test('an album of 30 photos is reviewed with the keyboard only', async () => {
 	await progress(page, 0, total);
 	await expect(page.getByTestId('review-position')).toHaveText(m.review_album_entry);
 	await expect(page.getByTestId('suggestion-value')).toHaveText('From the envelope: for Oma');
+	await expectAccessible(page, testInfo, 'review card with open suggestions');
 
 	// the help lists the keys
 	await page.keyboard.press('Shift+?');
 	await expect(page.getByTestId('key-help')).toContainText('J');
+	await expectAccessible(page, testInfo, 'review key help');
 	await page.keyboard.press('Shift+?'); // the same key closes it
 	await expect(page.getByTestId('key-help')).toHaveCount(0);
 	await page.keyboard.press('Shift+?');

@@ -71,6 +71,8 @@ async function check(testInfo: TestInfo, route: string) {
 
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await open(page, path);
+	// the theme "System" follows the browser: without the class the pass would test the light theme
+	await expect(page.locator('html'), `${path} is not in the dark theme`).toHaveClass(/\bdark\b/);
 	await expectAccessible(page, testInfo, `${path} dark`);
 
 	await page.emulateMedia({ colorScheme: 'light' });
@@ -89,6 +91,19 @@ for (const name of ROUTES) {
 		await check(testInfo, name);
 	});
 }
+
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('the error page of an unknown address is accessible', async ({}, testInfo) => {
+	for (const scheme of ['light', 'dark'] as const) {
+		const page = await admin.newPage();
+		await page.setViewportSize(DESKTOP);
+		await page.emulateMedia({ colorScheme: scheme });
+		await page.goto('/this-page-does-not-exist'); // the app shell answers, its router shows the error page
+		await expect(page.getByRole('heading', { name: '404' })).toBeVisible();
+		await expectAccessible(page, testInfo, `error page ${scheme}`);
+		await page.close();
+	}
+});
 
 // eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
 test('the keyboard help is accessible', async ({}, testInfo) => {
