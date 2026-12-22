@@ -120,11 +120,6 @@ export function nudgeInView(
 	return moveCorner(corners, index, fromView([x + dx, y + dy], rotation));
 }
 
-export function nudgeCorner(corners: Corners, index: number, dx: number, dy: number): Corners {
-	const [x, y] = corners[index];
-	return moveCorner(corners, index, [x + dx, y + dy]);
-}
-
 // A pointer position on screen as a point of the image shown in `rect`.
 export function pointAt(clientX: number, clientY: number, rect: DOMRect): Point {
 	return [(clientX - rect.left) / rect.width, (clientY - rect.top) / rect.height];

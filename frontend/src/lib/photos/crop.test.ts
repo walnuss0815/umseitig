@@ -7,7 +7,6 @@ import {
 	isValid,
 	loupeAt,
 	moveCorner,
-	nudgeCorner,
 	nudgeInView,
 	pointAt,
 	sameCorners,
@@ -71,13 +70,13 @@ describe('crop geometry', () => {
 	});
 
 	it('nudges by a step and rounds the result', () => {
-		const next = nudgeCorner(FULL, 0, 0.1, 0.01);
+		const next = nudgeInView(FULL, 0, 0.1, 0.01, 0);
 		expect(next[0]).toEqual([0.1, 0.01]);
-		expect(nudgeCorner(next, 0, 0.01, 0)[0]).toEqual([0.11, 0.01]);
+		expect(nudgeInView(next, 0, 0.01, 0, 0)[0]).toEqual([0.11, 0.01]);
 	});
 
 	it('does not nudge out of the image', () => {
-		expect(nudgeCorner(FULL, 0, -0.1, 0)[0]).toEqual([0, 0]);
+		expect(nudgeInView(FULL, 0, -0.1, 0, 0)[0]).toEqual([0, 0]);
 	});
 
 	it('turns a pointer position into image coordinates', () => {
