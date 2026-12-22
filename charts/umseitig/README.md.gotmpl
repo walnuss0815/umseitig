@@ -133,6 +133,8 @@ Set `baseUrl`, `oidc.issuer`, `oidc.clientId` and `oidc.clientSecret` to enable 
 
 All three NetworkPolicies are off by default and need a CNI that enforces them.
 
+**On a shared cluster, enable `models.networkPolicy` or set `models.apiKey`.** With both off (the default), any pod in any namespace can reach the model server, which decodes the images sent to it. In Docker Compose only the app can reach it.
+
 - `server.networkPolicy`: always allows the port `http`, from `ingressFrom` (everything if empty). The Helm test pod needs a peer in `ingressFrom` too.
 - `worker.networkPolicy`: allows no ingress, the worker has no Service.
 - `models.networkPolicy`: always allows the port `http` from the server and worker pods, plus `ingressFrom`.
