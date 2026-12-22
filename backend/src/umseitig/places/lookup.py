@@ -83,7 +83,7 @@ def lookup(
                 "SELECT p.id, p.name, p.country, p.admin1, p.latitude, p.longitude, p.population,"  # noqa: S608
                 " p.feature_code, n.name, n.historic, n.norm = :q"
                 f" FROM place_name n JOIN place p ON p.id = n.place_id WHERE {where}"
-                " ORDER BY n.norm = :q DESC, p.population DESC, p.id, n.norm" + cap,
+                " ORDER BY n.norm = :q DESC, p.population DESC, p.id, n.norm, n.name" + cap,
                 {"q": norm},
             ).fetchall()
     except sqlite3.DatabaseError as error:
