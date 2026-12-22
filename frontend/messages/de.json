@@ -289,6 +289,8 @@
 	"photopage_crop_cancel": "Abbrechen",
 	"photopage_crop_ok": "Passt so",
 	"photopage_fields": "Angaben",
+	"photopage_tabs": "Bereiche des Fotos",
+	"photopage_tab_quality": "Qualität & Export",
 	"photopage_field_date": "Aufgenommen",
 	"photopage_field_own_description": "Eigene Beschreibung",
 	"photopage_field_back_text": "Text der Rückseite",

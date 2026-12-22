@@ -483,6 +483,80 @@ test('the photo page fits the screen, the back under the front', async () => {
 	await page.setViewportSize({ width: 1280, height: 800 });
 });
 
+test('the side panel tabs load when opened and stay in the URL', async () => {
+	const tabs = page.getByRole('tablist', { name: m.photopage_tabs });
+	// number keys act only while Details is open: the year-less date offer (album period 1974,
+	// set by "a year-less date is offered …") is not taken from another tab
+	await open(page, withBack);
+	const date = field(page, m.photopage_field_date);
+	const before = await date.inputValue();
+	await date.fill('13.5.');
+	await expect(page.getByTestId('date-hint').getByRole('button')).toHaveAttribute(
+		'aria-keyshortcuts',
+		'1'
+	);
+	await tabs.getByRole('tab', { name: m.photopage_tab_quality }).click();
+	await page.locator('body').press('1');
+	await expect(date).toHaveValue('13.5.');
+	await tabs.getByRole('tab', { name: m.photopage_fields }).click();
+	await page.locator('body').press('1');
+	await expect(date).toHaveValue('1974-05-13');
+	await date.fill(before);
+
+	const asked: string[] = [];
+	page.on(
+		'request',
+		(r) => /\/(history|export-preview)$/.test(new URL(r.url()).pathname) && asked.push(r.url())
+	);
+	await open(page, nav[0], `?album_id=${navAlbumId}`);
+	await expect(tabs.getByRole('tab', { name: m.photopage_fields })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+	expect(asked).toEqual([]);
+	await tabs.getByRole('tab', { name: m.photopage_tab_quality }).click();
+	await expect(page).toHaveURL(/#quality$/);
+	await expect(page.getByTestId('quality-panel')).toBeVisible();
+	// this photo has no date, so the preview lists no date tag, but it is loaded
+	await expect(
+		page.getByTestId('export-preview').getByRole('heading', { name: m.export_preview_tags })
+	).toBeVisible();
+	await page.reload();
+	await expect(tabs.getByRole('tab', { name: m.photopage_tab_quality })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+	// the neighbours are known only when Next has its href
+	await expect(page.getByTestId('next')).toHaveAttribute(
+		'href',
+		`/photos/${nav[1]}?album_id=${navAlbumId}#quality`
+	);
+	await page.keyboard.press('j');
+	await expect(page).toHaveURL(new RegExp(`/photos/${nav[1]}\\?album_id=${navAlbumId}#quality$`));
+	await tabs.getByRole('tab', { name: m.photopage_tab_quality }).focus();
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/#history$/);
+	await expect(page.getByRole('heading', { name: m.photopage_history })).toBeVisible();
+	page.removeAllListeners('request');
+});
+
+test('a viewer with #history sees the details and fetches no history', async ({
+	browser
+}, testInfo) => {
+	const viewer = await signedIn(browser, testInfo, 'photoviewer');
+	const asked: string[] = [];
+	viewer.on(
+		'request',
+		(r) => /\/(history|export-preview)$/.test(new URL(r.url()).pathname) && asked.push(r.url())
+	);
+	await open(viewer, withBack, '#history');
+	await expect(viewer.getByRole('tablist')).toHaveCount(0);
+	await expect(field(viewer, m.photopage_field_caption)).toBeVisible();
+	expect(asked).toEqual([]);
+	await viewer.context().close();
+});
+
 test('previous and next keep their places', async () => {
 	// while the neighbours are asked for, both wait disabled
 	let release!: () => void;
@@ -936,6 +1010,8 @@ test('a second browser gets the conflict dialog and nothing is lost', async ({
 	await save(other).click();
 	await expect(saved(other)).toBeVisible();
 	await field(page, m.photopage_field_caption).fill('From A again');
+	// the Save row sticks to the bottom, where a toast under the mouse would stay and cover it
+	await page.mouse.move(0, 0);
 	await save(page).click();
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole('button', { name: m.photopage_conflict_take }).click();
@@ -947,7 +1023,7 @@ test('a second browser gets the conflict dialog and nothing is lost', async ({
 });
 
 test('undo restores a value, and a changed one cannot be undone', async () => {
-	await open(page, withBack);
+	await open(page, withBack, '#history');
 	const entries = page.getByTestId('history-entry');
 	const caption = field(page, m.photopage_field_caption);
 	await expect(caption).toHaveValue('From B again');
@@ -1089,7 +1165,7 @@ test('a photo is moved to the trash after a confirmation', async () => {
 	expect(await photosOf(navAlbumId)).toEqual(nav.slice(0, 2));
 
 	// an editor can still open it, but nothing can be changed or undone
-	await open(page, nav[2]);
+	await open(page, nav[2], '#history');
 	await expect(page.getByText(m.photopage_in_trash)).toBeVisible();
 	await expect(page.getByTestId('history-entry')).toHaveCount(1);
 	await expect(page.getByRole('button', { name: m.photopage_undo })).toHaveCount(0);
@@ -1206,25 +1282,31 @@ test('an album is found among 100 by typing and picked with the keyboard', async
 });
 
 test('the editor shows what gets exported', async () => {
-	await open(page, withBack);
+	await open(page, withBack, '#quality');
 	const panel = page.getByTestId('export-preview');
-	// closed, it says nothing
-	await expect(panel.getByRole('heading')).toHaveCount(0);
-	await panel.locator('summary').focus();
-	await page.keyboard.press('Enter');
+	const tab = (name: string) =>
+		page.getByRole('tablist', { name: m.photopage_tabs }).getByRole('tab', { name });
+	await expect(panel.getByRole('heading', { name: m.export_preview_title })).toBeVisible();
 	await expect(panel).toContainText('DateTimeOriginal');
 	await expect(panel.getByText(m.export_preview_no_targets)).toBeVisible();
 
-	// a saved caption with markup is shown as text, after the save and without reopening
+	// a saved caption with markup is shown as text, after the save
 	const caption = field(page, m.photopage_field_caption);
+	await tab(m.photopage_fields).click();
 	const before = await caption.inputValue();
 	await caption.fill('<b>Beach</b>');
 	await save(page).click();
 	await expect(saved(page)).toBeVisible();
+	await tab(m.photopage_tab_quality).click();
 	await expect(panel).toContainText('<b>Beach</b>');
 	await expect(panel.locator('b')).toHaveCount(0);
+	await tab(m.photopage_fields).click();
 	await caption.fill(before);
 	await save(page).click();
+	await expect
+		.poll(async () => (await photoJson(page.request, withBack)).caption ?? '')
+		.toBe(before);
+	await tab(m.photopage_tab_quality).click();
 	await expect(panel).not.toContainText('<b>Beach</b>');
 
 	// with a target, the file name and the note about numbers show
@@ -1235,7 +1317,6 @@ test('the editor shows what gets exported', async () => {
 	expect(created.status()).toBe(201);
 	const target = ((await created.json()) as { id: string }).id;
 	await page.reload();
-	await panel.locator('summary').click();
 	await expect(panel.getByText(m.export_preview_number_note)).toBeVisible();
 	await expect(panel).toContainText('Preview folder');
 	await expect(panel).toContainText(/\.jpg/);
@@ -1244,7 +1325,6 @@ test('the editor shows what gets exported', async () => {
 	// the open panel does not widen a phone
 	await page.setViewportSize({ width: 360, height: 740 });
 	await page.reload();
-	await panel.locator('summary').click();
 	await expect(panel).toContainText('DateTimeOriginal');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 	await page.setViewportSize({ width: 1280, height: 800 });

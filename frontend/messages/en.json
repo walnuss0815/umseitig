@@ -289,6 +289,8 @@
 	"photopage_crop_cancel": "Cancel",
 	"photopage_crop_ok": "OK as it is",
 	"photopage_fields": "Details",
+	"photopage_tabs": "Photo panels",
+	"photopage_tab_quality": "Quality & export",
 	"photopage_field_date": "Taken",
 	"photopage_field_own_description": "Own description",
 	"photopage_field_back_text": "Back text",

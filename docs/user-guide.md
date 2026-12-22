@@ -116,7 +116,7 @@ _Add a back with the phone._ On a pair that has no back, in the session screen o
 
 Open **Photos (Fotos)** for the grid. It is sorted by date; photos without a date come last, in the order they were scanned (shown as **Undated (Ohne Datum)**). Use the filters (**Filters (Filter)**) to narrow it down: **Album (Album)**, **Tag (Schlagwort)**, **Undated only (Nur ohne Datum)**, **Open suggestions (Offene Vorschläge)**, **Export (Export)**, **Needs crop check (Zuschnitt prüfen)**, **Rescan? (Neu scannen?)** and **Automatic dates (Automatische Daten)**. **Reset filters (Filter zurücksetzen)** clears them.
 
-Press a photo to open it. The photo page shows the front and, under it, the back. Press **Previous (Zurück)** or **Next (Weiter)** (or <kbd>←</kbd>, <kbd>→</kbd>) to go to the neighbours in the grid; <kbd>Esc</kbd> goes back to the grid. At the first and the last photo the matching button is greyed out.
+Press a photo to open it. The photo page shows the front and, under it, the back. Press **Previous (Zurück)** or **Next (Weiter)** (or <kbd>←</kbd>, <kbd>→</kbd>) to go to the neighbours in the grid; <kbd>Esc</kbd> goes back to the grid. At the first and the last photo the matching button is greyed out. Editors and admins see three tabs next to the photo: **Details (Angaben)** with the fields, **Quality & export (Qualität & Export)** with the scan quality and what gets exported, and **History (Verlauf)**. The tab you chose stays in the address (`#quality`, `#history`), after a reload and on Previous and Next. Viewers only have the details. The number keys accept suggestions while Details is open; on the other tabs a digit does nothing.
 
 ### The fields
 
@@ -273,7 +273,7 @@ _The Exports page._ **Exports (Exporte)** lists every export with its state (**W
 
 Changes you make after the export are not sent again. Send the photo again with **Send the ones already sent again (Schon gesendete Fotos noch einmal senden)** only if you accept a second copy.
 
-**What gets exported (Was exportiert wird)**, a panel on the photo page, shows exactly what will be written: the tags, what is sent to Immich, and the file names.
+**What gets exported (Was exportiert wird)**, on the **Quality & export** tab of the photo page, shows exactly what will be written: the tags, what is sent to Immich, and the file names.
 
 ## Send to Immich
 

@@ -5,17 +5,15 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 
-	// What an export of the photo would write, read-only. It is fetched when the panel is opened and
-	// again when the photo changes while it is open.
+	// What an export of the photo would write, read-only. It is fetched when the panel is mounted and
+	// again when the photo changes while it is shown.
 	let { photoId, version }: { photoId: string; version: number } = $props();
 
-	let open = $state(false);
 	let preview = $state<ExportPreviewOut | null>(null);
 	let failed = $state(false);
 	let attempt = $state(0);
 
 	$effect(() => {
-		if (!open) return;
 		void version;
 		void attempt;
 		const id = photoId;
@@ -39,17 +37,13 @@
 	const immich = $derived(preview?.targets.filter((target) => target.type === 'immich') ?? []);
 </script>
 
-<details
-	class="rounded-lg border p-3"
+<section
+	class="grid gap-4 rounded-lg border p-3"
+	aria-labelledby="{photoId}-preview-title"
 	data-testid="export-preview"
-	ontoggle={(event) => (open = event.currentTarget.open)}
 >
-	<summary
-		class="min-h-11 cursor-pointer rounded-md py-2 text-lg font-semibold focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-	>
-		{m.export_preview_title()}
-	</summary>
-	<div class="grid gap-4 pt-2">
+	<h2 id="{photoId}-preview-title" class="text-lg font-semibold">{m.export_preview_title()}</h2>
+	<div class="grid gap-4">
 		{#if failed}
 			<div class="flex flex-wrap items-center gap-2">
 				<p role="alert" class="text-sm text-destructive">{m.export_preview_failed()}</p>
@@ -109,4 +103,4 @@
 			</section>
 		{/if}
 	</div>
-</details>
+</section>

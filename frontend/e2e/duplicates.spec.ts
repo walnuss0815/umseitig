@@ -509,7 +509,7 @@ test('the "Rescan?" filter and the quality of a scan', async () => {
 	await page.getByLabel(m.filter_rescan).uncheck();
 	await expect(page).not.toHaveURL(/rescan/);
 
-	await page.goto(`/photos/${first[0]}`);
+	await page.goto(`/photos/${first[0]}#quality`);
 	const panel = page.getByTestId('quality-panel');
 	await expect(panel.getByRole('heading', { name: m.quality_title })).toBeVisible();
 	for (const name of [

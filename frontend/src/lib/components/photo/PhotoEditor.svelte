@@ -1,7 +1,8 @@
 <script lang="ts">
 	import PageTitle from '#lib/components/PageTitle.svelte';
-	import { beforeNavigate, goto } from '$app/navigation';
+	import { beforeNavigate, goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import DownloadIcon from '@lucide/svelte/icons/download';
@@ -28,6 +29,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { downloadJpeg } from '#lib/export/download.js';
@@ -44,6 +46,7 @@
 	import type { Neighbours } from '#lib/photos/neighbours.js';
 	import { describeDate, storedReading } from '#lib/photos/dates.js';
 	import { placeProblem } from '#lib/photos/fields.js';
+	import { tabFrom, tabHash, type Tab } from '#lib/photos/tabs.js';
 	import { DATE_OFFER, suggestionFor } from '#lib/photos/suggestionOrder.js';
 	import { sortSuggestions } from '#lib/review/format.js';
 	import { editorAction, keyInput } from '#lib/review/keys.js';
@@ -82,6 +85,8 @@
 
 	const isEditor = $derived(user.role === 'admin' || user.role === 'editor');
 	const canEdit = $derived(isEditor && photo.deleted_at === null);
+	// the side panel tab, kept in the URL hash; viewers only have the details
+	let tab = $state<Tab>(untrack(() => tabFrom(page.url.hash, isEditor)));
 
 	let saving = $state(false);
 	// the side the keys act on
@@ -303,8 +308,10 @@
 
 	// the digits 1 to 9 accept the suggestion of their type; 1 also the date the field offers
 	const sideIds = $derived(sidesOf(photo));
-	const keyOf = (s: SuggestionOut) => (canEdit ? (numberOf(s, sideIds) ?? undefined) : undefined);
-	const dateKey = $derived(canEdit && dateOffer !== null ? DATE_OFFER : undefined);
+	// only while the details are open, where the suggestions and the date offer are
+	const numbered = $derived(canEdit && tab === 'details');
+	const keyOf = (s: SuggestionOut) => (numbered ? (numberOf(s, sideIds) ?? undefined) : undefined);
+	const dateKey = $derived(numbered && dateOffer !== null ? DATE_OFFER : undefined);
 
 	// Both decisions go through the server; the photo and the suggestions are read again after.
 	async function decide(work: () => Promise<{ error?: unknown; response: Response }>) {
@@ -367,6 +374,14 @@
 
 	const keep = (path: string) => path + query;
 
+	// the URL follows a tab the person picks, never the other way round
+	const showTab = (value: Tab) =>
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the path of this page, plus the hash
+		replaceState(page.url.pathname + page.url.search + tabHash(value), page.state);
+
+	// relative: sr-only text in a scrolling column would otherwise make the page itself scroll
+	const panel = 'relative grid content-start gap-6 text-base desk:min-h-0 desk:overflow-y-auto';
+
 	// the neighbours the keys go to, known when the page has asked for them
 	let near = $state<Neighbours | null>(null);
 	$effect(() => {
@@ -390,7 +405,7 @@
 			case 'previous': {
 				const id = action.type === 'next' ? near?.next : near?.prev;
 				// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() plus the grid filters
-				if (id) void goto(keep(resolve('/photos/[id]', { id })));
+				if (id) void goto(keep(resolve('/photos/[id]', { id })) + tabHash(tab));
 				break;
 			}
 			case 'leave':
@@ -412,7 +427,7 @@
 				void (active === 'front' ? front : back)?.crop();
 				break;
 			case 'accept': {
-				if (!canEdit || deciding) break;
+				if (!numbered || deciding) break;
 				const picked = suggestionFor(action.n, {
 					suggestions,
 					sides: sideIds,
@@ -428,7 +443,12 @@
 	}
 </script>
 
-<svelte:window {onkeydown} onpagehide={() => saveTurns(true)} />
+<!-- a hash typed or followed on this very page is not a new page, so the tab follows it here -->
+<svelte:window
+	{onkeydown}
+	onpagehide={() => saveTurns(true)}
+	onhashchange={() => (tab = tabFrom(location.hash, isEditor))}
+/>
 
 {#snippet suggested(field: string, side?: string)}
 	<FieldSuggestions
@@ -439,6 +459,149 @@
 		onaccept={acceptSuggestion}
 		onignore={ignoreSuggestion}
 	/>
+{/snippet}
+
+{#snippet fields()}
+	<form
+		class="grid gap-4"
+		aria-labelledby="fields-title"
+		onsubmit={(event) => {
+			event.preventDefault();
+			void save();
+		}}
+	>
+		<h2 id="fields-title" class="text-lg font-semibold">{m.photopage_fields()}</h2>
+
+		<DateField
+			bind:value={form.date_text}
+			albumId={dateAlbum}
+			{stored}
+			readonly={!canEdit}
+			bind:rejected={dateRejected}
+			bind:offer={dateOffer}
+			offerKey={dateKey}
+		/>
+		{#if photo.origins.date === 'auto'}
+			<div class="flex flex-wrap items-center gap-2 text-sm" data-testid="auto-mark">
+				<span class="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{m.review_auto()}</span>
+				{m.review_auto_text()}
+				{#if canEdit}
+					<Button variant="outline" disabled={deciding} onclick={undoAuto} data-testid="auto-undo">
+						{m.review_auto_undo()}
+					</Button>
+				{/if}
+			</div>
+		{/if}
+		{#if canEdit}
+			{@render suggested('date')}
+		{/if}
+
+		<div class="grid gap-2">
+			<Label for="own-description">{m.photopage_field_own_description()}</Label>
+			<Textarea id="own-description" bind:value={form.own_description} readonly={!canEdit} />
+		</div>
+		<div class="grid gap-2">
+			<Label for="back-text">{m.photopage_field_back_text()}</Label>
+			<Textarea id="back-text" bind:value={form.back_text} readonly={!canEdit} />
+			{#if canEdit}{@render suggested('back_text')}{/if}
+		</div>
+		<div class="grid gap-2">
+			<Label for="back-names">{m.photopage_field_back_names()}</Label>
+			<Textarea
+				id="back-names"
+				bind:value={form.back_names}
+				readonly={!canEdit}
+				aria-describedby="back-names-hint"
+			/>
+			<p id="back-names-hint" class="text-sm text-muted-foreground">
+				{m.photopage_back_names_hint()}
+			</p>
+			{#if canEdit}{@render suggested('names')}{/if}
+		</div>
+		<div class="grid gap-2">
+			<Label for="caption">{m.photopage_field_caption()}</Label>
+			<Textarea id="caption" bind:value={form.caption} readonly={!canEdit} />
+			{#if canEdit}{@render suggested('caption')}{/if}
+		</div>
+
+		<fieldset class="grid gap-2">
+			<legend class="mb-2 text-sm font-medium">{m.photopage_field_place()}</legend>
+			<div class="grid gap-2">
+				<Label for="place-name">{m.photopage_place_name()}</Label>
+				<Input id="place-name" bind:value={form.place_name} readonly={!canEdit} />
+			</div>
+			<div class="grid grid-cols-2 gap-2">
+				<div class="grid gap-2">
+					<Label for="latitude">{m.photopage_latitude()}</Label>
+					<Input
+						id="latitude"
+						inputmode="decimal"
+						bind:value={form.latitude}
+						readonly={!canEdit}
+						aria-invalid={problem !== null}
+						aria-describedby={problem ? 'place-problem' : undefined}
+					/>
+				</div>
+				<div class="grid gap-2">
+					<Label for="longitude">{m.photopage_longitude()}</Label>
+					<Input
+						id="longitude"
+						inputmode="decimal"
+						bind:value={form.longitude}
+						readonly={!canEdit}
+						aria-invalid={problem !== null}
+						aria-describedby={problem ? 'place-problem' : undefined}
+					/>
+				</div>
+			</div>
+			{#if problem}
+				<p id="place-problem" class="text-sm text-destructive">
+					{problem === 'pair' ? m.bulk_place_pair() : m.bulk_place_range()}
+				</p>
+			{/if}
+			{#if canEdit}{@render suggested('place')}{/if}
+		</fieldset>
+
+		<TagInput
+			bind:tags={form.tags}
+			known={tags.map((tag) => tag.name)}
+			label={m.photopage_field_tags()}
+			readonly={!canEdit}
+		/>
+
+		{#if canEdit}
+			<AlbumPicker
+				albums={pickable}
+				bind:value={form.albums}
+				userId={user.id}
+				label={m.photopage_field_albums()}
+			/>
+		{:else}
+			<fieldset class="grid gap-1">
+				<legend class="mb-1 text-sm font-medium">{m.photopage_field_albums()}</legend>
+				<p class="text-sm">
+					{photo.albums.map((album) => album.name).join(', ') || m.photopage_none()}
+				</p>
+			</fieldset>
+		{/if}
+
+		{#if canEdit}
+			<div
+				class="sticky bottom-[var(--nav-h)] z-[5] flex flex-wrap items-center gap-3 bg-background py-2 md:bottom-0"
+			>
+				<Button
+					type="submit"
+					disabled={saving || changed.length === 0 || problem !== null || dateRejected}
+					data-testid="save"
+				>
+					{m.photopage_save()}
+				</Button>
+				{#if changed.length > 0}
+					<p class="text-sm text-muted-foreground" role="status">{m.photopage_unsaved()}</p>
+				{/if}
+			</div>
+		{/if}
+	</form>
 {/snippet}
 
 <div
@@ -490,7 +653,7 @@
 				<Button
 					variant="outline"
 					class="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-					href={keep(resolve('/photos/[id]', { id: near?.prev ?? photo.id }))}
+					href={keep(resolve('/photos/[id]', { id: near?.prev ?? photo.id })) + tabHash(tab)}
 					disabled={!near?.prev}
 					data-testid="previous"
 				>
@@ -500,7 +663,7 @@
 				<Button
 					variant="outline"
 					class="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-					href={keep(resolve('/photos/[id]', { id: near?.next ?? photo.id }))}
+					href={keep(resolve('/photos/[id]', { id: near?.next ?? photo.id })) + tabHash(tab)}
 					disabled={!near?.next}
 					data-testid="next"
 				>
@@ -565,179 +728,68 @@
 		{/if}
 	</div>
 
-	<!-- relative: sr-only text in a scrolling column would otherwise make the page itself scroll -->
-	<div class="relative grid content-start gap-6 desk:min-h-0 desk:overflow-y-auto">
-		<form
-			class="grid gap-4"
-			aria-labelledby="fields-title"
-			onsubmit={(event) => {
-				event.preventDefault();
-				void save();
-			}}
+	{#if isEditor}
+		<Tabs.Root
+			bind:value={tab}
+			activationMode="manual"
+			onValueChange={(value) => showTab(value as Tab)}
+			class="min-w-0 flex-col gap-4 desk:grid desk:min-h-0 desk:grid-rows-[auto_minmax(0,1fr)]"
 		>
-			<h2 id="fields-title" class="text-lg font-semibold">{m.photopage_fields()}</h2>
-
-			<DateField
-				bind:value={form.date_text}
-				albumId={dateAlbum}
-				{stored}
-				readonly={!canEdit}
-				bind:rejected={dateRejected}
-				bind:offer={dateOffer}
-				offerKey={dateKey}
-			/>
-			{#if photo.origins.date === 'auto'}
-				<div class="flex flex-wrap items-center gap-2 text-sm" data-testid="auto-mark">
-					<span class="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{m.review_auto()}</span>
-					{m.review_auto_text()}
-					{#if canEdit}
-						<Button
-							variant="outline"
-							disabled={deciding}
-							onclick={undoAuto}
-							data-testid="auto-undo"
-						>
-							{m.review_auto_undo()}
-						</Button>
-					{/if}
-				</div>
-			{/if}
-			{#if canEdit}
-				{@render suggested('date')}
-			{/if}
-
-			<div class="grid gap-2">
-				<Label for="own-description">{m.photopage_field_own_description()}</Label>
-				<Textarea id="own-description" bind:value={form.own_description} readonly={!canEdit} />
-			</div>
-			<div class="grid gap-2">
-				<Label for="back-text">{m.photopage_field_back_text()}</Label>
-				<Textarea id="back-text" bind:value={form.back_text} readonly={!canEdit} />
-				{#if canEdit}{@render suggested('back_text')}{/if}
-			</div>
-			<div class="grid gap-2">
-				<Label for="back-names">{m.photopage_field_back_names()}</Label>
-				<Textarea
-					id="back-names"
-					bind:value={form.back_names}
-					readonly={!canEdit}
-					aria-describedby="back-names-hint"
-				/>
-				<p id="back-names-hint" class="text-sm text-muted-foreground">
-					{m.photopage_back_names_hint()}
-				</p>
-				{#if canEdit}{@render suggested('names')}{/if}
-			</div>
-			<div class="grid gap-2">
-				<Label for="caption">{m.photopage_field_caption()}</Label>
-				<Textarea id="caption" bind:value={form.caption} readonly={!canEdit} />
-				{#if canEdit}{@render suggested('caption')}{/if}
-			</div>
-
-			<fieldset class="grid gap-2">
-				<legend class="mb-2 text-sm font-medium">{m.photopage_field_place()}</legend>
-				<div class="grid gap-2">
-					<Label for="place-name">{m.photopage_place_name()}</Label>
-					<Input id="place-name" bind:value={form.place_name} readonly={!canEdit} />
-				</div>
-				<div class="grid grid-cols-2 gap-2">
-					<div class="grid gap-2">
-						<Label for="latitude">{m.photopage_latitude()}</Label>
-						<Input
-							id="latitude"
-							inputmode="decimal"
-							bind:value={form.latitude}
-							readonly={!canEdit}
-							aria-invalid={problem !== null}
-							aria-describedby={problem ? 'place-problem' : undefined}
-						/>
-					</div>
-					<div class="grid gap-2">
-						<Label for="longitude">{m.photopage_longitude()}</Label>
-						<Input
-							id="longitude"
-							inputmode="decimal"
-							bind:value={form.longitude}
-							readonly={!canEdit}
-							aria-invalid={problem !== null}
-							aria-describedby={problem ? 'place-problem' : undefined}
-						/>
-					</div>
-				</div>
-				{#if problem}
-					<p id="place-problem" class="text-sm text-destructive">
-						{problem === 'pair' ? m.bulk_place_pair() : m.bulk_place_range()}
-					</p>
+			<Tabs.List
+				variant="line"
+				aria-label={m.photopage_tabs()}
+				class="h-auto w-full max-w-full justify-start overflow-x-auto border-b p-0"
+			>
+				<Tabs.Trigger value="details" class="min-h-11 flex-none px-3">
+					{m.photopage_fields()}
+				</Tabs.Trigger>
+				<Tabs.Trigger value="quality" class="min-h-11 flex-none px-3">
+					{m.photopage_tab_quality()}
+				</Tabs.Trigger>
+				<Tabs.Trigger value="history" class="min-h-11 flex-none px-3">
+					{m.photopage_history()}
+				</Tabs.Trigger>
+			</Tabs.List>
+			<!-- the details stay mounted (typed text, the date check); the others only while shown -->
+			<Tabs.Content value="details" class={panel}>
+				{@render fields()}
+			</Tabs.Content>
+			<Tabs.Content value="quality" class={panel}>
+				{#if tab === 'quality'}
+					<section class="grid gap-2" aria-labelledby="quality-title" data-testid="quality-panel">
+						<h2 id="quality-title" class="text-lg font-semibold">{m.quality_title()}</h2>
+						{#if photo.quality}
+							<div class="max-w-xs">
+								<QualityBars quality={photo.quality} />
+							</div>
+							{#if photo.quality.total < RESCAN_BELOW}
+								<p class="text-sm text-muted-foreground">{m.quality_rescan()}</p>
+							{/if}
+						{:else}
+							<p class="text-sm text-muted-foreground">{m.quality_pending()}</p>
+						{/if}
+					</section>
+					<ExportPreview photoId={photo.id} version={photo.version} />
 				{/if}
-				{#if canEdit}{@render suggested('place')}{/if}
-			</fieldset>
-
-			<TagInput
-				bind:tags={form.tags}
-				known={tags.map((tag) => tag.name)}
-				label={m.photopage_field_tags()}
-				readonly={!canEdit}
-			/>
-
-			{#if canEdit}
-				<AlbumPicker
-					albums={pickable}
-					bind:value={form.albums}
-					userId={user.id}
-					label={m.photopage_field_albums()}
-				/>
-			{:else}
-				<fieldset class="grid gap-1">
-					<legend class="mb-1 text-sm font-medium">{m.photopage_field_albums()}</legend>
-					<p class="text-sm">
-						{photo.albums.map((album) => album.name).join(', ') || m.photopage_none()}
-					</p>
-				</fieldset>
-			{/if}
-
-			{#if canEdit}
-				<div
-					class="sticky bottom-[var(--nav-h)] z-[5] flex flex-wrap items-center gap-3 bg-background py-2 md:bottom-0"
-				>
-					<Button
-						type="submit"
-						disabled={saving || changed.length === 0 || problem !== null || dateRejected}
-						data-testid="save"
-					>
-						{m.photopage_save()}
-					</Button>
-					{#if changed.length > 0}
-						<p class="text-sm text-muted-foreground" role="status">{m.photopage_unsaved()}</p>
-					{/if}
-				</div>
-			{/if}
-		</form>
-
-		{#if isEditor}
-			<section class="grid gap-2" aria-labelledby="quality-title" data-testid="quality-panel">
-				<h2 id="quality-title" class="text-lg font-semibold">{m.quality_title()}</h2>
-				{#if photo.quality}
-					<div class="max-w-xs">
-						<QualityBars quality={photo.quality} />
-					</div>
-					{#if photo.quality.total < RESCAN_BELOW}
-						<p class="text-sm text-muted-foreground">{m.quality_rescan()}</p>
-					{/if}
-				{:else}
-					<p class="text-sm text-muted-foreground">{m.quality_pending()}</p>
+			</Tabs.Content>
+			<Tabs.Content value="history" class={panel}>
+				{#if tab === 'history'}
+					<HistoryPanel
+						photoId={photo.id}
+						version={photo.version}
+						albums={albumNames}
+						canUndo={canEdit}
+						onphoto={(updated: PhotoOut) => follow(updated)}
+						onreload={reload}
+					/>
 				{/if}
-			</section>
-			<ExportPreview photoId={photo.id} version={photo.version} />
-			<HistoryPanel
-				photoId={photo.id}
-				version={photo.version}
-				albums={albumNames}
-				canUndo={canEdit}
-				onphoto={(updated: PhotoOut) => follow(updated)}
-				onreload={reload}
-			/>
-		{/if}
-	</div>
+			</Tabs.Content>
+		</Tabs.Root>
+	{:else}
+		<div class={panel}>
+			{@render fields()}
+		</div>
+	{/if}
 </div>
 
 <KeyHelp bind:open={helping} scope="editor" />
