@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from umseitig.config import Settings
+from umseitig.export.targets.folder import FolderTarget
 from umseitig.imports import importer, watcher
 from umseitig.jobs import queue
 from umseitig.jobs.registry import register
@@ -112,3 +113,42 @@ def run_watching_worker_process(
     importer.store_original = store  # type: ignore[attr-defined]
     Path.unlink = unlink  # type: ignore[method-assign]
     run_worker(config, idle_sleep=0.2, watch_folders=True)
+
+
+def run_exporting_worker_process(
+    settings: dict[str, Any], hooks_dir: str, lease_seconds: float
+) -> None:
+    """A worker whose folder export can be made to hang once, right before or after a file is
+    linked into place.
+
+    Creating `<hooks_dir>/<stage>.arm` makes the next export reaching that stage rename it to
+    `<stage>.fired` and sleep, so a test can kill the process at exactly that point.
+    """
+    queue.LEASE = timedelta(seconds=lease_seconds)
+    queue.MAX_ATTEMPTS = 10  # every kill costs the running job one attempt
+    hooks = Path(hooks_dir)
+    config = Settings(**settings)
+    # the export job reads its settings from the environment
+    os.environ.update(
+        UMSEITIG_SECRET_KEY=config.secret_key.get_secret_value(),
+        UMSEITIG_DATA_DIR=str(config.data_dir),
+        UMSEITIG_EXPORT_DIR=str(config.export_dir),
+        UMSEITIG_DATABASE_URL=config.database_url,
+    )
+
+    def hang(stage: str) -> None:
+        try:
+            (hooks / f"{stage}.arm").rename(hooks / f"{stage}.fired")
+        except FileNotFoundError:
+            return
+        time.sleep(3600)
+
+    real_link = FolderTarget._link
+
+    def link(self: FolderTarget, tmp: Path, final: Path) -> None:
+        hang("before_link")
+        real_link(self, tmp, final)
+        hang("after_link")
+
+    FolderTarget._link = link  # type: ignore[method-assign]
+    run_worker(config, idle_sleep=0.2)

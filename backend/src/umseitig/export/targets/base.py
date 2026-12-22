@@ -6,6 +6,9 @@ from pydantic import BaseModel
 from umseitig.export.build import BuiltFile
 from umseitig.models import ExportItem, Photo
 
+DEFAULT_PARALLEL_EXPORTS = 4
+MAX_PARALLEL_EXPORTS = 8
+
 
 class TargetUnreachable(Exception):
     """The target cannot be used right now (folder missing, server down); items stay untouched.

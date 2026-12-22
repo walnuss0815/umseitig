@@ -196,7 +196,25 @@ def test_one_http_client_serves_the_whole_batch(
     run_all(engine, settings, start_in_album(editor, db, target, photos))
     assert made
     assert all(c.is_closed for c in made)
-    assert len(made) <= 2  # the batch's main client plus one lane; never one per request
+    assert len(made) <= 1 + 4  # the batch's main client plus one per lane; never one per request
+
+
+def test_an_album_is_created_once_by_four_lanes(
+    immich: FakeImmich,
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    target.settings = {**target.settings, "parallel_exports": 4}
+    db.commit()
+    photos = [make.photo() for _ in range(6)]
+    run_id = start_in_album(editor, db, target, photos)
+    run_all(engine, settings, run_id)
+    assert {r.state for r in items(db, run_id)} == {"done"}
+    assert immich.count("POST", "/api/albums") == 1
 
 
 def test_second_run_with_send_anyway_finds_every_photo_there(

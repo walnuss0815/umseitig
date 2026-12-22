@@ -1,6 +1,7 @@
 import json
 import re
 import ssl
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -25,6 +26,7 @@ class FakeImmich:
         self.albums: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, str]] = []
         self.requests: list[httpx2.Request] = []
+        self._lock = threading.RLock()
 
     def count(self, method: str, path: str) -> int:
         return sum(1 for call in self.calls if call == (method, path))
@@ -39,6 +41,10 @@ class FakeImmich:
         return httpx2.Response(status, json=body)
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
+        with self._lock:  # the lanes of one batch call from several threads
+            return self._handle(request)
+
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path
         self.calls.append((request.method, path))
         self.requests.append(request)

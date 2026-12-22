@@ -23,7 +23,12 @@ from umseitig.export import secrets
 from umseitig.export.names import DEFAULT_PATTERN, check_pattern, sanitize
 from umseitig.export.secrets import SecretUnreadable
 from umseitig.export.targets import open_target
-from umseitig.export.targets.base import CheckResult, TargetUnreachable
+from umseitig.export.targets.base import (
+    DEFAULT_PARALLEL_EXPORTS,
+    MAX_PARALLEL_EXPORTS,
+    CheckResult,
+    TargetUnreachable,
+)
 from umseitig.library.photos import refuse
 from umseitig.library.schemas import Strict
 from umseitig.models import ExportRun, ExportTarget, User
@@ -38,6 +43,7 @@ TargetName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 class FolderSettings(Strict):
     subfolder: str = Field("", max_length=200)
     pattern: str = Field(DEFAULT_PATTERN, max_length=100)
+    parallel_exports: int = Field(DEFAULT_PARALLEL_EXPORTS, ge=1, le=MAX_PARALLEL_EXPORTS)
 
     @field_validator("subfolder")
     @classmethod
@@ -56,6 +62,7 @@ class FolderSettings(Strict):
 
 class ImmichSettings(Strict):
     url: str = Field(max_length=500, pattern=r"^https?://\S+$")
+    parallel_exports: int = Field(DEFAULT_PARALLEL_EXPORTS, ge=1, le=MAX_PARALLEL_EXPORTS)
 
 
 SETTINGS: dict[str, type[Strict]] = {"folder": FolderSettings, "immich": ImmichSettings}

@@ -1,6 +1,10 @@
 import logging
+import threading
 import time
 import uuid
+from collections import deque
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any, NoReturn
@@ -12,10 +16,16 @@ from umseitig.config import Settings, get_settings
 from umseitig.db import make_engine
 from umseitig.export.build import build_export_file
 from umseitig.export.errors import ExportError
+from umseitig.export.metadata import ExifTool
 from umseitig.export.runs import job_key
 from umseitig.export.secrets import SecretUnreadable
 from umseitig.export.targets import open_target
-from umseitig.export.targets.base import TargetClient, TargetUnreachable
+from umseitig.export.targets.base import (
+    DEFAULT_PARALLEL_EXPORTS,
+    MAX_PARALLEL_EXPORTS,
+    TargetClient,
+    TargetUnreachable,
+)
 from umseitig.jobs.queue import RetryLater
 from umseitig.jobs.registry import register
 from umseitig.library.photos import usable
@@ -44,6 +54,7 @@ def _process(
     item: ExportItem,
     client: TargetClient,
     albums: dict[str, Any],
+    exiftool: ExifTool,
 ) -> None:
     item.attempts += 1
     db.commit()  # before the work, so that an item that kills the worker is not tried forever
@@ -65,6 +76,7 @@ def _process(
                 language=run.content_language,
                 template=run.template,
                 extra_tags=client.extra_tags(photo, run.content_language),
+                exiftool=exiftool,
             )
             earlier = item.file_sha1  # an earlier try may have sent a file with other bytes
             item.file_sha256, item.file_sha1 = built.sha256, built.sha1
@@ -73,9 +85,9 @@ def _process(
             db.commit()  # the checksums are saved before anything is sent
         album = None
         if item.album_name is not None:
-            if item.album_name not in albums:
-                albums[item.album_name] = _prepare_album(db, run, client, item.album_name)
             album = albums[item.album_name]
+            if isinstance(album, Exception):  # its preparation failed: so does this item
+                raise album
         result = client.send(built, item, album, photo)
         item.state, item.remote_id, item.error = result.state, result.remote_id, None
         if result.file_name:
@@ -169,9 +181,70 @@ def _finish(db: Session, run: ExportRun) -> bool:
     return False
 
 
+def parallel_exports(target: ExportTarget) -> int:
+    """How many items of a batch are sent at once; rows from before the setting count 4."""
+    value = target.settings.get("parallel_exports", DEFAULT_PARALLEL_EXPORTS)
+    if not isinstance(value, int):
+        value = DEFAULT_PARALLEL_EXPORTS
+    return max(1, min(MAX_PARALLEL_EXPORTS, value))
+
+
+def _prepare_albums(
+    db: Session, run: ExportRun, client: TargetClient, names: Iterable[str]
+) -> dict[str, Any]:
+    """Each album once, before the lanes start; one that cannot be made fails its items later."""
+    albums: dict[str, Any] = {}
+    for name in names:
+        try:
+            albums[name] = _prepare_album(db, run, client, name)
+        except TargetUnreachable:
+            raise
+        except Exception as error:
+            albums[name] = error
+    return albums
+
+
+def _lane(
+    engine: Engine,
+    settings: Settings,
+    run_id: uuid.UUID,
+    todo: deque[uuid.UUID],
+    deadline: float,
+    halt: threading.Event,
+    albums: dict[str, Any],
+) -> TargetUnreachable | None:
+    """Sends items from `todo` until it is empty, the batch's time is up or another lane met an
+    unreachable target; its own session, ExifTool and target client, all closed at the end."""
+    try:
+        with Session(engine) as db, ExifTool(settings.exiftool) as exiftool:
+            run = db.get_one(ExportRun, run_id)
+            client = open_target(settings, db.get_one(ExportTarget, run.target_id))
+            try:
+                while not halt.is_set() and time.monotonic() < deadline:
+                    try:
+                        photo_id = todo.popleft()
+                    except IndexError:
+                        return None
+                    item = db.get(ExportItem, (run_id, photo_id))
+                    if item is None or item.state not in OPEN:
+                        continue
+                    _process(db, settings, run, item, client, albums, exiftool)
+                    if item.state == "sent":  # the file is there, the album step is left
+                        _process(db, settings, run, item, client, albums, exiftool)
+                return None
+            finally:
+                client.close()
+    except TargetUnreachable as error:
+        halt.set()
+        return error
+    except BaseException:
+        halt.set()  # the other lanes stop after their item; the batch fails with this error
+        raise
+
+
 def run_batch(engine: Engine, settings: Settings, run_id: uuid.UUID) -> bool:
-    """Sends up to BATCH_ITEMS items or BATCH_SECONDS worth; True when more are left."""
-    started = time.monotonic()
+    """Sends up to BATCH_ITEMS items per lane or BATCH_SECONDS worth; True when more are left."""
+    deadline = time.monotonic() + BATCH_SECONDS
     with Session(engine) as db:
         run = db.get(ExportRun, run_id)
         if run is None or run.state in ("done", "failed"):
@@ -182,27 +255,34 @@ def run_batch(engine: Engine, settings: Settings, run_id: uuid.UUID) -> bool:
             if run.state != "running":
                 run.state, run.finished_at = "running", None
         db.commit()
-        albums: dict[str, Any] = {}
+        if client is None:
+            return _finish(db, run)
         try:
-            for _ in range(BATCH_ITEMS):
-                if client is None or time.monotonic() - started >= BATCH_SECONDS:
-                    break
-                item = db.scalars(
-                    select(ExportItem)
-                    .where(ExportItem.run_id == run_id, ExportItem.state.in_(OPEN))
-                    .order_by(ExportItem.album_name, ExportItem.file_name, ExportItem.photo_id)
-                    .limit(1)
-                ).first()
-                if item is None:
-                    break
-                try:
-                    _process(db, settings, run, item, client, albums)
-                except TargetUnreachable as error:
-                    log.warning("target went away during an export: %s", error)
-                    _wait(db, run, error.code, _delay(error))
+            lanes = parallel_exports(db.get_one(ExportTarget, run.target_id))
+            rows = db.execute(
+                select(ExportItem.photo_id, ExportItem.album_name)
+                .where(ExportItem.run_id == run_id, ExportItem.state.in_(OPEN))
+                .order_by(ExportItem.album_name, ExportItem.file_name, ExportItem.photo_id)
+                .limit(BATCH_ITEMS * lanes)
+            ).all()
+            if rows:
+                names = dict.fromkeys(name for _, name in rows if name is not None)
+                albums = _prepare_albums(db, run, client, names)
+                todo, halt = deque(photo_id for photo_id, _ in rows), threading.Event()
+                with ThreadPoolExecutor(min(lanes, len(rows))) as pool:
+                    lanes_run = [
+                        pool.submit(_lane, engine, settings, run_id, todo, deadline, halt, albums)
+                        for _ in range(min(lanes, len(rows)))
+                    ]
+                    stopped = [error for lane in lanes_run if (error := lane.result())]
+                if stopped:
+                    log.warning("target went away during an export: %s", stopped[0])
+                    _wait(db, run, stopped[0].code, _delay(stopped[0]))
+        except TargetUnreachable as error:  # while the albums were prepared
+            log.warning("target went away during an export: %s", error)
+            _wait(db, run, error.code, _delay(error))
         finally:
-            if client is not None:
-                client.close()
+            client.close()
         return _finish(db, run)
 
 

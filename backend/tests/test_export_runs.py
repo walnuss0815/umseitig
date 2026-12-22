@@ -1,4 +1,6 @@
 import datetime as dt
+import hashlib
+import threading
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
@@ -15,6 +17,7 @@ from umseitig.config import Settings
 from umseitig.export import job
 from umseitig.export.build import build_export_file
 from umseitig.export.errors import ExportError
+from umseitig.export.metadata import ExifTool
 from umseitig.export.secrets import SecretUnreadable
 from umseitig.export.targets import REGISTRY
 from umseitig.export.targets.base import TargetUnreachable
@@ -349,7 +352,7 @@ def test_batches_continue_where_they_stopped(
 ) -> None:
     monkeypatch.setattr(job, "BATCH_ITEMS", 2)
     ids = [make.photo().id for _ in range(5)]
-    run = start(editor, target, ids).json()
+    run = start(editor, folder_target(db, "kids", 1), ids).json()
     rid = uuid.UUID(run["id"])
     assert job.run_batch(engine, settings, rid) is True
     db.expire_all()
@@ -391,7 +394,7 @@ def test_the_job_requeues_itself_while_items_remain(
 ) -> None:
     monkeypatch.setattr(job, "BATCH_ITEMS", 2)
     monkeypatch.setattr(job, "get_settings", lambda: settings)
-    run = start(editor, target, [make.photo().id for _ in range(3)]).json()
+    run = start(editor, folder_target(db, "kids", 1), [make.photo().id for _ in range(3)]).json()
     for expected in ("queued", "done"):
         claimed = queue.claim(engine, "w", now())
         assert claimed is not None and claimed.type == "export.run"
@@ -826,3 +829,130 @@ def test_a_reclaimed_job_of_an_ended_run_does_nothing(
     assert exported(settings) == before
     db.expire_all()
     assert db.get(ExportRun, uuid.UUID(run["id"])).state == "done"  # type: ignore[union-attr]
+
+
+# --- parallel lanes ----------------------------------------------------------------------------
+
+
+def folder_target(db: Session, subfolder: str, parallel: int) -> ExportTarget:
+    row = ExportTarget(
+        name=subfolder,
+        type="folder",
+        settings={"subfolder": subfolder, "parallel_exports": parallel},
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_state(db: Session, run_id: Any) -> tuple[str, str | None]:
+    db.expire_all()
+    run = db.get_one(ExportRun, uuid.UUID(str(run_id)))
+    return run.state, run.error
+
+
+def test_four_lanes_write_the_same_files_as_one(
+    editor: TestClient, db: Session, make: Maker, engine: Engine, settings: Settings
+) -> None:
+    photos = [make.photo(rotation=90 if i % 2 else 0) for i in range(12)]
+    for sub, lanes in (("seq", 1), ("par", 4)):
+        run = start(editor, folder_target(db, sub, lanes), [p.id for p in photos]).json()
+        run_all(engine, settings, run["id"])
+
+    def files(sub: str) -> dict[str, str]:
+        base = settings.export_dir / sub
+        return {p.relative_to(base).as_posix(): sha(p) for p in base.rglob("*") if p.is_file()}
+
+    assert files("par") == files("seq")
+    assert len(files("par")) == 12
+
+
+def test_exiftool_processes_are_closed_after_the_batch(
+    editor: TestClient,
+    db: Session,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[ExifTool] = []
+
+    class Recorded(ExifTool):
+        def __init__(self, program: str) -> None:
+            super().__init__(program)
+            made.append(self)
+
+    monkeypatch.setattr(job, "ExifTool", Recorded)
+    ids = [make.photo().id for _ in range(6)]
+    run_all(engine, settings, start(editor, folder_target(db, "k", 4), ids).json()["id"])
+    assert 1 <= len(made) <= 4
+    assert all(t.process is None for t in made)
+
+
+def test_parallel_lanes_never_overwrite_existing_files(
+    editor: TestClient, db: Session, make: Maker, engine: Engine, settings: Settings
+) -> None:
+    target = folder_target(db, "k", 4)
+    run = start(editor, target, [make.photo().id for _ in range(8)]).json()
+    planned = [i.file_name or "" for i in items(db, run["id"])]
+    folder = settings.export_dir / "k" / "Ohne Album"
+    folder.mkdir(parents=True)
+    for name in planned[:3]:
+        (folder / name).write_bytes(b"someone else's " + name.encode())
+    run_all(engine, settings, run["id"])
+    for name in planned[:3]:
+        assert (folder / name).read_bytes() == b"someone else's " + name.encode()
+    rows = items(db, run["id"])
+    assert {r.state for r in rows} == {"done"}
+    assert len({r.remote_id for r in rows}) == 8
+    for r in rows:
+        assert sha(settings.export_dir / (r.remote_id or "")) == r.file_sha256
+    assert len(exported(settings)) == 11
+
+
+def test_target_going_away_in_one_lane_waits_and_undoes_the_attempt(
+    editor: TestClient,
+    db: Session,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = start(editor, folder_target(db, "k", 4), [make.photo().id for _ in range(8)]).json()
+    real, calls, guard = FolderTarget.send, [], threading.Lock()
+
+    def flaky(self: FolderTarget, *args: Any) -> Any:
+        with guard:
+            calls.append(1)
+            third = len(calls) == 3
+        if third:
+            raise TargetUnreachable("export_dir_missing")
+        return real(self, *args)
+
+    monkeypatch.setattr(FolderTarget, "send", flaky)
+    with pytest.raises(RetryLater):
+        job.run_batch(engine, settings, uuid.UUID(run["id"]))
+    rows = items(db, run["id"])
+    assert "failed" not in {r.state for r in rows}
+    assert all(r.attempts == 0 for r in rows if r.state == "waiting")
+    assert any(r.state == "waiting" for r in rows)
+    assert run_state(db, run["id"]) == ("waiting", "export_dir_missing")
+
+
+def test_eight_lanes_on_one_database_finish_every_item(
+    editor: TestClient, db: Session, make: Maker, engine: Engine, settings: Settings
+) -> None:
+    ids = [make.photo().id for _ in range(16)]
+    run = start(editor, folder_target(db, "k", 8), ids).json()
+    run_all(engine, settings, run["id"])
+    assert {r.state for r in items(db, run["id"])} == {"done"}
+
+
+def test_a_run_without_the_setting_uses_four_lanes() -> None:
+    assert job.parallel_exports(ExportTarget(name="x", type="folder", settings={})) == 4
+    too_many = ExportTarget(name="x", type="folder", settings={"parallel_exports": 99})
+    assert job.parallel_exports(too_many) == 8

@@ -30,9 +30,35 @@ def make_folder(client: TestClient, name: str = "Disk", **settings: Any) -> dict
 
 def test_folder_target_defaults(admin: TestClient) -> None:
     target = make_folder(admin)
-    assert target["settings"] == {"subfolder": "", "pattern": "{date}_{number}.jpg"}
+    assert target["settings"] == {
+        "subfolder": "",
+        "pattern": "{date}_{number}.jpg",
+        "parallel_exports": 4,
+    }
     assert (target["enabled"], target["has_key"]) == (True, False)
     assert admin.get(f"/api/v1/targets/{target['id']}").json() == target
+
+
+def test_parallel_exports_defaults_to_four(admin: TestClient) -> None:
+    assert make_folder(admin)["settings"]["parallel_exports"] == 4
+    created = admin.post("/api/v1/targets", json={**IMMICH, "api_key": KEY})
+    assert created.json()["settings"]["parallel_exports"] == 4
+
+
+@pytest.mark.parametrize("kind", ["folder", "immich"])
+def test_parallel_exports_range(admin: TestClient, kind: str) -> None:
+    def create(number: int, value: int) -> Any:
+        body: dict[str, Any] = {"name": f"t{number}", "type": kind, "settings": {}}
+        body["settings"]["parallel_exports"] = value
+        if kind == "immich":
+            body |= {"settings": {**body["settings"], "url": "https://immich.lan"}, "api_key": KEY}
+        return admin.post("/api/v1/targets", json=body)
+
+    for number, value in enumerate((9, 0)):
+        response = create(number, value)
+        assert response.status_code == 422
+        assert response.json() == {"detail": "invalid_settings", "fields": ["parallel_exports"]}
+    assert [create(n + 2, v).status_code for n, v in enumerate((8, 1))] == [201, 201]
 
 
 def test_subfolder_is_relative_and_sanitized(admin: TestClient) -> None:
