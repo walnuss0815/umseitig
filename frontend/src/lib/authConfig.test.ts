@@ -1,5 +1,16 @@
 import { expect, test } from 'vitest';
-import { oidcStartUrl } from './authConfig.js';
+import { oidcStartUrl, safeNext } from './authConfig.js';
+
+test('a same-origin path with its query string is kept', () => {
+	expect(safeNext('/review?album=X&a=b')).toBe('/review?album=X&a=b');
+});
+
+test.each([null, '', 'https://evil.test/', '//evil.test/', '/\\evil.test', '/a\nb'])(
+	'safeNext sends %j to the start page',
+	(next) => {
+		expect(safeNext(next)).toBe('/');
+	}
+);
 
 test('the sign-in link returns to a same-origin path', () => {
 	expect(oidcStartUrl('/albums/1?x=2')).toBe(

@@ -11,7 +11,10 @@ export async function loadAuthConfig(): Promise<AuthConfig> {
 // eslint-disable-next-line no-control-regex
 const UNSAFE = /[\\\x00-\x1f\x7f]/;
 
+export function safeNext(next: string | null): string {
+	return next?.startsWith('/') && !next.startsWith('//') && !UNSAFE.test(next) ? next : '/';
+}
+
 export function oidcStartUrl(next: string | null): string {
-	const target = next?.startsWith('/') && !next.startsWith('//') && !UNSAFE.test(next) ? next : '/';
-	return `/api/v1/auth/oidc/start?return_to=${encodeURIComponent(target)}`;
+	return `/api/v1/auth/oidc/start?return_to=${encodeURIComponent(safeNext(next))}`;
 }

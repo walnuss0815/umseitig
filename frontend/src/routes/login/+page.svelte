@@ -1,9 +1,9 @@
 <script lang="ts">
 	import PageTitle from '#lib/components/PageTitle.svelte';
-	import { goto, invalidateAll } from '$app/navigation';
-	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '#lib/api/client.js';
+	import { safeNext } from '#lib/authConfig.js';
 	import OidcButton from '#lib/components/auth/OidcButton.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -32,11 +32,8 @@
 				error = errorText(err, response);
 				return;
 			}
-			// Only same-origin paths are followed, so `next` cannot redirect off-site.
-			const next = page.url.searchParams.get('next') ?? '';
-			await invalidateAll();
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
-			await goto(next.startsWith('/') && !next.startsWith('//') ? next : resolve('/'));
+			await goto(safeNext(page.url.searchParams.get('next')), { refreshAll: true });
 		} catch {
 			error = m.error_unknown();
 		} finally {

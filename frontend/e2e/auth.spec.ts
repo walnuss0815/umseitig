@@ -92,6 +92,22 @@ test('logout and login', async ({}, testInfo) => {
 	await expect(page.getByRole('heading', { name: m.photos_title })).toBeVisible();
 });
 
+test('a login returns to the page it was asked for, query string included', async ({
+	browser
+}, testInfo) => {
+	const guest = await newPage(browser, testInfo);
+	await guest.goto('/settings?next-test=1');
+	await expect(guest).toHaveURL(/\/login\?next=%2Fsettings%3Fnext-test%3D1$/);
+	await login(guest, 'admin', PASSWORD);
+	await expect(guest).toHaveURL(/\/settings\?next-test=1$/);
+
+	await guest.context().clearCookies();
+	await guest.goto('/login?next=%2F%5Cevil.test');
+	await login(guest, 'admin', PASSWORD);
+	await expect(guest).toHaveURL(/\/$/);
+	await guest.context().close();
+});
+
 test('admin creates an editor', async ({ browser }, testInfo) => {
 	await page.getByRole('link', { name: m.nav_settings }).click();
 	await page.goto('/admin/users');
