@@ -529,8 +529,8 @@ def test_a_search_asked_for_while_one_runs_is_not_lost(db: Session) -> None:
     ]
 
 
-def test_analysis_runs_after_previews_and_before_export(db: Session, engine: Engine) -> None:
-    assert Priority.PREVIEW < Priority.ANALYSIS < Priority.EXPORT
+def test_previews_then_imports_then_analysis_then_export(db: Session, engine: Engine) -> None:
+    assert Priority.PREVIEW < Priority.IMPORT < Priority.ANALYSIS < Priority.EXPORT
     now = datetime.now(UTC)
     for kind, priority in (
         ("export", Priority.EXPORT),
@@ -541,7 +541,7 @@ def test_analysis_runs_after_previews_and_before_export(db: Session, engine: Eng
         enqueue(db, kind, {}, priority=priority)
     db.commit()
     order = [claim(engine, "w", now + timedelta(minutes=1)) for _ in range(4)]
-    assert [j.type for j in order if j] == ["import", "preview", "analysis", "export"]
+    assert [j.type for j in order if j] == ["preview", "import", "analysis", "export"]
 
 
 def test_a_finished_render_queues_the_analysis_once(

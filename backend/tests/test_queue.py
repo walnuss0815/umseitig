@@ -61,7 +61,7 @@ def test_claim_order(db: Session, engine: Engine) -> None:
     preview = add(db, Priority.PREVIEW)
     add(db, Priority.IMPORT, run_after=NOW + MINUTE)
     claimed = [claim(engine, "w", NOW) for _ in range(4)]
-    assert [c.id for c in claimed if c] == [imp, preview, export]
+    assert [c.id for c in claimed if c] == [preview, imp, export]
     assert claimed[3] is None
 
 
