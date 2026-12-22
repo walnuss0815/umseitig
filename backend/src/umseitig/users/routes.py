@@ -20,6 +20,7 @@ from umseitig.auth.passwords import (
 from umseitig.auth.ratelimit import check_blocked, password_keys
 from umseitig.auth.sessions import COOKIE_NAME, end_user_sessions
 from umseitig.db import DbSession
+from umseitig.imports.watcher import ensure_user_folder
 from umseitig.models import User
 from umseitig.users.schemas import UserOut
 
@@ -110,7 +111,7 @@ def list_users(db: DbSession) -> list[UserOut]:
 
 
 @router.post("", status_code=201, dependencies=[Admin, Depends(require_local_login)])
-def create_user(body: UserIn, db: DbSession) -> UserOut:
+def create_user(body: UserIn, request: Request, db: DbSession) -> UserOut:
     taken = HTTPException(status_code=409, detail="username_taken")
     if db.scalars(select(User.id).where(User.username == body.username)).first() is not None:
         raise taken
@@ -127,6 +128,7 @@ def create_user(body: UserIn, db: DbSession) -> UserOut:
         db.flush()
     except IntegrityError:
         raise taken from None
+    ensure_user_folder(request.app.state.settings, user.username)
     return UserOut.from_user(user)
 
 

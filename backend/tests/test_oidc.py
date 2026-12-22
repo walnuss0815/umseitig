@@ -125,6 +125,13 @@ def test_sign_in_creates_the_user_and_a_session(
     assert db.scalars(select(LoginSession).where(LoginSession.user_id == user.id)).first()
 
 
+def test_the_first_sign_in_creates_the_import_folder(
+    oidc_client: TestClient, provider: FakeProvider, settings: Settings, admin: User
+) -> None:
+    assert sign_in(oidc_client, provider).status_code == 303
+    assert (settings.import_dir / "alice").is_dir()
+
+
 def test_the_state_cookie_is_used_once(
     oidc_client: TestClient, provider: FakeProvider, admin: User
 ) -> None:

@@ -45,6 +45,18 @@ DEBOUNCE_MS = 500  # events of one copy arrive in bursts, they wake one scan
 type Listing = dict[str, os.stat_result]
 
 
+def ensure_user_folder(settings: Settings, username: str) -> None:
+    """Creates `import/<username>/` as the watcher does on its next pass, so a scanner can be
+    pointed at it right after the account exists. A failure is only logged: the watcher tries
+    again and reports an unusable folder in the import status."""
+    if username == ERROR_DIR:
+        return
+    try:
+        (settings.import_dir / username).mkdir(exist_ok=True)
+    except OSError:
+        log.warning("could not create the import folder of %s", username, exc_info=True)
+
+
 def _list_folder(folder: Path, label: str, errors: dict[str, str]) -> Listing | None:
     """The files to watch in a folder, or None (with the reason in `errors`) if it is unusable."""
     try:

@@ -23,6 +23,7 @@ from umseitig.auth.sessions import (
 )
 from umseitig.auth.setup import create_first_admin, users_exist
 from umseitig.db import DbSession
+from umseitig.imports.watcher import ensure_user_folder
 from umseitig.models import User
 from umseitig.users.schemas import UserOut
 
@@ -54,6 +55,7 @@ def setup(body: SetupIn, request: Request, response: Response, db: DbSession) ->
     if user is None:
         raise HTTPException(status_code=409, detail="setup_done")
     set_cookie(response, create_session(db, user), request.app.state.settings)
+    ensure_user_folder(request.app.state.settings, user.username)
     return UserOut.from_user(user)
 
 

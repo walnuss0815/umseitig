@@ -18,6 +18,7 @@ from umseitig.auth.passwords import normalise_username, valid_username
 from umseitig.auth.sessions import end_user_sessions
 from umseitig.auth.setup import users_exist
 from umseitig.config import Settings
+from umseitig.imports.watcher import ensure_user_folder
 from umseitig.models import AppSetting, User
 
 log = logging.getLogger(__name__)
@@ -130,5 +131,6 @@ def sign_in_user(db: Session, settings: Settings, identity: Identity) -> User:
         except IntegrityError:
             # a second sign-in of the same person, or the same username, won the race
             continue
+        ensure_user_folder(settings, user.username)
         return user
     raise OidcError("conflict")

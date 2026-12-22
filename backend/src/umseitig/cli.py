@@ -70,6 +70,10 @@ def create_admin(username: str, display_name: str, language: str, force: bool = 
                 db.commit()
     finally:
         engine.dispose()
+    if user is not None:
+        from umseitig.imports.watcher import ensure_user_folder
+
+        ensure_user_folder(get_settings(), username)
     if user is None and force:
         return fail(f"The username {username} is taken.")
     if user is None:
