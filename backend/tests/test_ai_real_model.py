@@ -58,7 +58,7 @@ def test_owner_backs(edge: int) -> None:
     for file, expected in wanted.items():
         image = read.render_input(BACKS / file, "image/jpeg", 0, 10**9, 0, None, edge)
         started = time.monotonic()
-        answer = client.ask(URL, None, name, prompts.BACK, "German", image)
+        answer = client.ask(URL, None, name, prompts.BACK, prompts.BACK.prompt("German"), image)
         seconds.append(time.monotonic() - started)
         if answer.result is None:
             continue

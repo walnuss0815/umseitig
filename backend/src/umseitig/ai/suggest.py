@@ -48,13 +48,14 @@ from umseitig.models import (
     Album,
     AlbumPhoto,
     ChangeLog,
+    CustomPlace,
     Photo,
     PhotoSide,
     Reading,
     Suggestion,
     now,
 )
-from umseitig.places.lookup import Candidate, clear, exact
+from umseitig.places.lookup import Candidate, clear, exact, rank_custom
 from umseitig.places.normalise import normalise, place_key
 
 log = logging.getLogger(__name__)
@@ -315,6 +316,31 @@ def _places(
     return _pick(items, side)
 
 
+def synonym_wish(db: Session, target: Photo | Album) -> Wanted | None:
+    """The custom place the model took the saved name to mean, as a suggestion that only adds
+    its coordinates; none when there is no answer or its id is not a custom place."""
+    reading = db.scalar(
+        select(Reading)
+        .where(
+            Reading.task == "place_synonym",
+            Reading.input == place_key(target.place_name or ""),
+            Reading.result.is_not(None),
+        )
+        .order_by(Reading.created_at.desc(), Reading.id.desc())
+        .limit(1)
+    )
+    if reading is None or not isinstance(reading.result, dict) or not target.place_name:
+        return None
+    try:
+        place = db.get(CustomPlace, UUID(str(reading.result.get("place_id"))))
+    except ValueError:
+        return None
+    if place is None:
+        return None
+    value, key = place_value(target.place_name, rank_custom(place.name, [place], exact_only=True))
+    return Wanted(value, key, [reading], None, "model")
+
+
 def place_wishes(
     db: Session,
     target: Photo | Album,
@@ -327,7 +353,8 @@ def place_wishes(
     if target.place_name and target.latitude is None:
         found = exact(target.place_name, db, places_db=places_db)
         if not found:
-            return []
+            wish = synonym_wish(db, target)
+            return [wish] if wish else []
         value, key = place_value(target.place_name, found)
         # own key space: a decided reader suggestion of the same place must not block it
         return [Wanted(value, f"lookup:{key}", [], side, "lookup")]

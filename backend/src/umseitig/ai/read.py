@@ -166,7 +166,8 @@ def _read(task: prompts.Task, payload: dict[str, Any]) -> None:
                 plan.long_edge,
                 timeout=settings.decode_timeout_seconds,
             )
-            answer = client.ask(reader.url, plan.key, reader.model, task, plan.language, image)
+            prompt = task.prompt(plan.language)
+            answer = client.ask(reader.url, plan.key, reader.model, task, prompt, image)
         except client.Unreachable as error:
             raise _hold_back(engine, slot, error) from error
         version = client.version_of(next((m for m in offered if m["id"] == reader.model), None))

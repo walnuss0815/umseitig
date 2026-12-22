@@ -211,12 +211,17 @@ def _valid(task: Task, raw: str) -> dict[str, Any] | None:
         return None
 
 
-def ask(url: str, key: str | None, model: str, task: Task, language: str, image: bytes) -> Answer:
-    """Asks the model about one JPEG; an answer outside the schema is asked for once more.
+def ask(
+    url: str, key: str | None, model: str, task: Task, prompt: str, image: bytes | None
+) -> Answer:
+    """Asks the model about one JPEG, or about the text alone; an answer outside the schema is
+    asked for once more.
 
     Raises `Unreachable` when the server cannot be reached or refuses us.
     """
-    content = [_image(image, "image/jpeg"), {"type": "text", "text": task.prompt(language)}]
+    content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+    if image is not None:
+        content.insert(0, _image(image, "image/jpeg"))
     body = _request(model, content, task)
     started = time.monotonic()
 

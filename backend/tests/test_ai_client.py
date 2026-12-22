@@ -20,7 +20,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
 
 
 def ask(task: prompts.Task = prompts.BACK) -> client.Answer:
-    return client.ask(URL, None, MODEL, task, "German", JPEG)
+    return client.ask(URL, None, MODEL, task, task.prompt("German"), JPEG)
 
 
 def test_request_follows_the_protocol(fake: FakeModel) -> None:
@@ -43,7 +43,7 @@ def test_request_follows_the_protocol(fake: FakeModel) -> None:
 
 
 def test_key_is_sent_as_bearer_token(fake: FakeModel) -> None:
-    client.ask(URL, "sekret", MODEL, prompts.BACK, "German", JPEG)
+    client.ask(URL, "sekret", MODEL, prompts.BACK, prompts.BACK.prompt("German"), JPEG)
     assert fake.keys == ["Bearer sekret"]
 
 
