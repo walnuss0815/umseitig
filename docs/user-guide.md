@@ -81,15 +81,22 @@ Each card has buttons. Choose by what you see:
 | Action | When to use it | Effect |
 |---|---|---|
 | **Swap (Tauschen)** | You see the back where the front should be. | Front and back change places. |
-| **Shift from here (Ab hier verschieben)** | One image is missing or one too many in the middle of a load, so every following pair is off by one. | All following images of the load move by one position. Use it on the first wrong pair. |
+| **Shift from here (Ab hier verschieben)** | One image is missing or one too many in the middle of a load, so every following pair is off by one. | The image and all following images of the load move by one position. See the example below. Only for the pairing mode **Scan order (Scan-Reihenfolge)**. |
 | **No back (Keine Rückseite)** | The photo has no back, and the next image belongs to another photo. | The front stands alone, and the freed image can be used elsewhere. |
 | **Attach back (Rückseite zuordnen)** | An image is shown as a waiting back, and you know which photo it belongs to. | You choose the photo, and the back is attached. |
 | **Discard (Verwerfen)** | An image does not belong in the library, for example a scan of a carrier sheet by mistake. | After a question, the image goes to the trash. A photo's back, if it has one, becomes a waiting back. |
 | **Add back (Rückseite hinzufügen)** | You forgot to scan a back, or the back is on your phone. | Pick a file or take a picture with your phone ([Upload from a phone](#upload-from-a-phone)). |
 
+Example: you forgot to scan the back of one photo. From that photo on, every front is paired with the wrong back, and the cards from there on are marked **Needs a look (Bitte ansehen)**. Find the first wrong card (the back shown is another photo's front) and fix it in two steps:
+
+1. Press **No back (Keine Rückseite)** on that card. The photo now stands alone, and the image that was wrongly its back shows up as a card named "Waiting back" (**Waiting backs (Wartende Rückseiten)**).
+2. Press **Shift from here (Ab hier verschieben)** on that waiting back. It becomes the front of the next photo, and every image after it moves with it, so each front meets its own back again.
+
+If the cards are right now, the warnings disappear and the page shows **Nothing to check. (Nichts zu prüfen.)**. If the last image is left over without a partner, it stays as a waiting back: attach it with **Attach back (Rückseite zuordnen)** or discard it.
+
 When a whole load looks right although it has a warning, press **Looks right (Sieht richtig aus)** on the load. When nothing is left to check, the page says **Nothing to check. (Nichts zu prüfen.)** and the photos appear in **Photos (Fotos)**.
 
-You can select several cards (the checkbox on a card, or <kbd>X</kbd>) and act on all of them. You can also work with the keyboard: <kbd>←</kbd> and <kbd>→</kbd> move between the cards, and the keys of the table in [Keyboard shortcuts](#keyboard-shortcuts) do the actions.
+You can select several cards (the checkbox on a card, or <kbd>X</kbd>) and act on all of them. For a whole load there are buttons to select all of its cards and to discard all of them ("Select all in load 1", in German "Alle in Stapel 1 auswählen", and the same with "discard"/"verwerfen"). If you started the session with the wrong pairing mode, choose the right one under **Pairing mode (Zuordnung von Vorder- und Rückseiten)** at the top of the session's cards and press **Switch and re-pair (Wechseln und neu zuordnen)**. You can also work with the keyboard: <kbd>←</kbd> and <kbd>→</kbd> move between the cards, and the keys of the table in [Keyboard shortcuts](#keyboard-shortcuts) do the actions.
 
 A discarded image stays in the trash for 30 days. If you restore it, it goes back into its load, and the load is paired again. Manual fixes made in that load are undone ([Trash](#trash)).
 
@@ -130,7 +137,7 @@ Press **Save (Speichern)**. Until you do, the page says **Unsaved changes (Unges
 
 ### Type a date
 
-Type the date the way you would write it. Under the field Umseitig shows at once how it understood it, for example "Sommer 74 → 1 June 1974, approximate". If that is not what you meant, change the text before you save. A date that makes no sense (31.2.74, a date in the future) is refused with a reason.
+Type the date the way you would write it. Under the field Umseitig shows at once how it understood it, for example "Sommer 74 → Sommer 1974, ungefähr" ("Summer 74 → Summer 1974, approximate" in English). If that is not what you meant, change the text before you save. A date that makes no sense (31.2.74, a date in the future) is refused with a reason.
 
 The day comes before the month. Two-digit years mean 19xx; if the album period lies in another century that fits, that century is used. A date without a time is stored as 12:00.
 
@@ -151,7 +158,7 @@ The day comes before the month. Two-digit years mean 19xx; if the album period l
 
 **Approximate** means the date is a good guess, not a fact. Seasons, holidays, `ca.` and ranges are always approximate. The photo keeps the text you typed next to the calculated date, and the exported description says that the date is approximate.
 
-A day and month without a year (`13.5.`) cannot be saved as a date. If the album has a period that leaves only one possible year, Umseitig offers the full date; press the offer ("Use 1 June 1974", in German "1. Juni 1974 verwenden", with the date it found) to take it. Otherwise the text is kept and the photo stays undated.
+A day and month without a year (`13.5.`) cannot be saved as a date: the field says that the year is missing and that the text is kept. If the photo's album has a period and the day falls inside it in exactly one year, Umseitig offers the full date as a button, for example "13. Juli 1974 verwenden" ("Use 13 July 1974" in English) for `13.7.` in an album with the period "Sommer 1974". Press the button to take the date, then **Save (Speichern)**. A day outside the period gets no offer; the text stays and the photo remains undated.
 
 A part of the day (`mittags`, `abends`, …) needs a full day. `Juni 1974 abends` is refused.
 
@@ -179,8 +186,8 @@ For a bulk date without a year (`Sommer`), the year comes from each photo's albu
 **Albums (Alben)** shows every album with its cover, its period and its progress, for example "12 of 31 reviewed".
 
 - **Create album (Album anlegen)** makes an empty album. Photos you import with a session get their album automatically.
-- **Edit album (Album bearbeiten)** sets **Name (Name)**, **Description (Beschreibung)**, **Period (Zeitraum)**, **Place (Ort)** and **Notes (Notizen)**. Write what the envelope says: it helps the AI and you.
-- The **Period (Zeitraum)** is the time the photos of the album were probably taken, for example `1987`, `Sommer 1987`, `1985–87` or `Juni 1990`. A date outside the period is not saved by the AI on its own, and the period can date all undated photos at once ([Review AI suggestions](#review-ai-suggestions)).
+- **Edit album (Album bearbeiten)** opens a form on the album page. It sets **Name (Name)**, **Description (Beschreibung)**, **Period (Zeitraum)**, **Place (Ort)** and **Notes (Notizen)**. Write what the envelope says: it helps the AI and you.
+- The **Period (Zeitraum)** is the time the photos of the album were probably taken, for example `1987`, `Sommer 1987`, `1985–87` or `Juni 1990`. A date outside the period is not saved by the AI on its own, and the period can date all undated photos at once (**Date undated photos with the period (Undatierte Fotos mit dem Zeitraum datieren)** on the album page).
 - The cover is the envelope scan; without one it is the first photo. To choose another one, select a photo in the album and press **Use as cover (Als Titelbild verwenden)**.
 - **Remove from album (Aus Album entfernen)** takes selected photos out of this album; they stay in the library. **Delete album (Album löschen)** deletes the album, never its photos.
 - A photo can be in several albums. Add or remove albums on the photo page (**Albums (Alben)**), or for a selection with the bulk bar.
@@ -207,7 +214,7 @@ For each suggestion choose:
 
 On a computer use the keys in [Keyboard shortcuts](#keyboard-shortcuts). On a phone, swipe to the next or previous photo and use the buttons to accept and ignore. A swipe alone never saves anything.
 
-To give all undated photos of an album its period at once, use **Date undated photos with the period (Undatierte Fotos mit dem Zeitraum datieren)** and confirm with **Date photos (Fotos datieren)**. They get the period as an approximate date. Photos with a date or another suggestion are left alone, and you can undo it in the history of each photo.
+To give all undated photos of an album its period at once, use **Date undated photos with the period (Undatierte Fotos mit dem Zeitraum datieren)** on the album page (or in the review, when you started it for that album) and confirm with **Date photos (Fotos datieren)**. They get the period as an approximate date. Photos with a date or another suggestion are left alone, and you can undo it in the history of each photo.
 
 _Automatic dates._ If your admin turned this on, a date is saved without review only when two different models read the same date from the same photo, the text follows the date rules without guessing, the date is not in the future and lies within the album period, and no person set or confirmed the date before. Such a photo carries the mark **auto (auto)**. **Automatic dates (Automatische Daten)** in the filters lists them. **Undo (Rückgängig)** on the photo takes one back, and **Undo dates saved without review (Ohne Prüfung gespeicherte Daten zurücknehmen)** on the album takes back all of that album.
 
@@ -217,7 +224,7 @@ Photos can be read again later (for example with a better model). Values you con
 
 **Duplicates (Duplikate)** lists scans that look like the same photo: the same file imported twice, scans that look alike, or one turned. The number next to the entry shows how many pairs are open.
 
-For each pair, Umseitig shows the two photos side by side, with their backs, and proposes the better scan (**Suggested: the better scan (Vorschlag: der bessere Scan)**).
+A pair appears some seconds to a minute after the import, when the scans have been compared. For each pair, Umseitig shows the two photos side by side, with their backs, and proposes the better scan (**Suggested: the better scan (Vorschlag: der bessere Scan)**).
 
 - **Merge, keep left (Zusammenführen, links behalten)** and **Merge, keep right (Zusammenführen, rechts behalten)** keep the chosen photo. It takes over the back, date, tags and texts that it lacks; if both have a value you are asked which one stays. The other photo goes to the trash for 30 days; restoring it there undoes the merge. Copies that were already exported stay at their target.
 - **Not a duplicate (Kein Duplikat)** removes the pair, and it is not suggested again. The message afterwards offers **Undo (Rückgängig)**.
@@ -254,7 +261,7 @@ _Send an album to a folder or to Immich._
 
 1. Open the album (or select photos in **Photos (Fotos)**). In an album tick the checkbox "Select all loaded photos (n)", in German "Alle geladenen Fotos auswählen (n)".
 2. In the bar **Selected photos (Ausgewählte Fotos)** press **Export… (Exportieren…)**.
-3. Under **Target (Ziel)** choose the target your admin set up. The dialog shows how many photos are sent, how many have no date, and how many were already sent to this target.
+3. Under **Target (Ziel)** choose the target your admin set up (the first one in the list is already chosen: check that it is the one you want). The dialog shows how many photos are sent, how many have no date, and how many were already sent to this target.
 4. If you want to send the ones already sent again, tick **Send the ones already sent again (Schon gesendete Fotos noch einmal senden)**. For a folder this writes new files with a new number, never over old ones; for Immich a second copy may appear.
 5. Press **Start export (Export starten)**. The export runs on the server, also if you leave the page. **Show progress (Fortschritt anzeigen)** opens the run.
 
