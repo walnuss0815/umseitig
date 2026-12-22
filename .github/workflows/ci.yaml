@@ -28,8 +28,14 @@ env:
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   # renovate: datasource=github-releases depName=helm-unittest/helm-unittest
   HELM_UNITTEST_VERSION: v1.3.0
+  # sha256 of helm-unittest-linux-amd64-<version>.tgz for HELM_UNITTEST_VERSION, from the release assets.
+  # Renovate bumps the version only: update this line by hand in the same PR (the install step fails on a mismatch).
+  HELM_UNITTEST_SHA256: 086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
   # renovate: datasource=github-releases depName=losisin/helm-values-schema-json
   HELM_SCHEMA_VERSION: v2.6.1
+  # sha256 of helm-values-schema-json_<version>_linux_amd64.tgz for HELM_SCHEMA_VERSION, from the release assets.
+  # Renovate bumps the version only: update this line by hand in the same PR (the install step fails on a mismatch).
+  HELM_SCHEMA_SHA256: 939f49d56af083bf7b70cbfbcbebd18b115caedb480c9a5780bf00e1e8cf622e
   # renovate: datasource=github-releases depName=norwoodj/helm-docs
   HELM_DOCS_VERSION: v1.16.1
   # sha256 of helm-docs_<version>_Linux_x86_64.tar.gz for HELM_DOCS_VERSION, from its checksums file.
@@ -59,7 +65,7 @@ jobs:
         db: [sqlite, postgres]
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
           POSTGRES_USER: umseitig
           POSTGRES_PASSWORD: umseitig
@@ -246,8 +252,17 @@ jobs:
           echo "${HELM_DOCS_SHA256}  $RUNNER_TEMP/helm-docs.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/helm-docs.tgz" -C "$RUNNER_TEMP" helm-docs
           sudo install "$RUNNER_TEMP/helm-docs" /usr/local/bin/helm-docs
-          helm plugin install https://github.com/helm-unittest/helm-unittest --version "$HELM_UNITTEST_VERSION" --verify=false
-          helm plugin install https://github.com/losisin/helm-values-schema-json --version "$HELM_SCHEMA_VERSION" --verify=false
+          plugins=$(helm env HELM_PLUGINS)
+          curl -sSLf -o "$RUNNER_TEMP/unittest.tgz" \
+            "https://github.com/helm-unittest/helm-unittest/releases/download/${HELM_UNITTEST_VERSION}/helm-unittest-linux-amd64-${HELM_UNITTEST_VERSION#v}.tgz"
+          echo "${HELM_UNITTEST_SHA256}  $RUNNER_TEMP/unittest.tgz" | sha256sum -c -
+          mkdir -p "$plugins/helm-unittest"
+          tar -xzf "$RUNNER_TEMP/unittest.tgz" -C "$plugins/helm-unittest"
+          curl -sSLf -o "$RUNNER_TEMP/schema.tgz" \
+            "https://github.com/losisin/helm-values-schema-json/releases/download/${HELM_SCHEMA_VERSION}/helm-values-schema-json_${HELM_SCHEMA_VERSION#v}_linux_amd64.tgz"
+          echo "${HELM_SCHEMA_SHA256}  $RUNNER_TEMP/schema.tgz" | sha256sum -c -
+          mkdir -p "$plugins/helm-values-schema-json"
+          tar -xzf "$RUNNER_TEMP/schema.tgz" -C "$plugins/helm-values-schema-json"
       - run: scripts/check-chart.sh
 
   kind:
