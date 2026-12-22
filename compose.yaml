@@ -53,6 +53,8 @@ services:
       # the volume is mounted on /tmp, which every user may write to, so any UID works
       HOME: /tmp
       LLAMA_CACHE: /tmp/cache
+      # optional: the server then requires this key; the app sends UMSEITIG_MODEL_API_KEY from .env
+      LLAMA_API_KEY: "${UMSEITIG_MODEL_API_KEY:-}"
     user: "${UMSEITIG_UID:-1000}:${UMSEITIG_GID:-1000}"
     volumes:
       - models:/tmp

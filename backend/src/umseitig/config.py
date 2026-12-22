@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     # the bundled model server: both together make the default reader_1, see ai/readers_config.py
     model_url: str | None = None
     model_name: str | None = None
+    # sent as a bearer token to UMSEITIG_MODEL_URL
+    model_api_key: SecretStr | None = None
     # the image has it; without the file no rotation is suggested
     orientation_model: Path = Path("/app/models/orientation.onnx")
     places_db: Path = Path("/app/data/places.sqlite")  # absent: place lookup finds nothing

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
@@ -74,6 +75,24 @@ def test_save_lists_models_and_stores_the_reader(
     assert secrets.decrypt(Settings(secret_key="t" * 32), kept.secret) == "sekret"
     admin.put(f"{BASE}/reader_1", json={"api_key": ""})
     assert row(db).secret is None  # type: ignore[union-attr]
+
+
+def test_the_configured_reader_sends_the_configured_key(
+    admin: TestClient, fake: FakeModel, settings: Settings
+) -> None:
+    config = {"model_url": URL, "model_name": MODEL, "model_api_key": SecretStr("sekret")}
+    admin.app.state.settings = settings.model_copy(update=config)  # type: ignore[attr-defined]
+    out = admin.get(f"{BASE}/reader_1").json()
+    assert out["from_config"] is True
+    assert out["has_key"] is True
+    assert fake.keys[-1] == "Bearer sekret"
+    # saved in the app, the reader keeps the key without the variable
+    admin.put(f"{BASE}/reader_1", json={"enabled": False})
+    admin.app.state.settings = settings.model_copy(  # type: ignore[attr-defined]
+        update={"model_url": URL, "model_name": MODEL}
+    )
+    admin.get(f"{BASE}/reader_1")
+    assert fake.keys[-1] == "Bearer sekret"
 
 
 def test_model_id_must_be_offered_exactly(admin: TestClient, db: Session, fake: FakeModel) -> None:

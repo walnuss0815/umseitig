@@ -91,7 +91,11 @@ def cloud_models(entries: Iterable[dict[str, Any]]) -> list[str]:
 
 
 def api_key(settings: Settings, reader: AiReader) -> str | None:
-    """The reader's key, or None if it has none or cannot be decrypted."""
+    """The reader's key, or None if it has none or cannot be decrypted. The reader from the
+    configuration has the configured key, never a stored one."""
+    if reader.from_config:
+        configured = settings.model_api_key
+        return (configured.get_secret_value() or None) if configured else None
     if reader.secret is None:
         return None
     try:

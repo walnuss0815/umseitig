@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 from PIL import Image
+from pydantic import SecretStr
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -462,6 +463,25 @@ def test_configured_reader_is_stored_and_kept_in_step(db: Session, settings: Set
     assert row is not None and row.model == "b"
     readers_config.sync_config_reader(db, settings)  # configuration gone
     assert stored_reader(db) is None
+
+
+def test_configured_reader_uses_the_configured_key(db: Session, settings: Settings) -> None:
+    config = settings.model_copy(
+        update={
+            "model_url": "http://models:8080/v1",
+            "model_name": "a",
+            "model_api_key": SecretStr("k"),
+        }
+    )
+    readers_config.sync_config_reader(db, config)
+    row = stored_reader(db)
+    assert row is not None and row.secret is None
+    assert readers_config.api_key(config, row) == "k"
+    assert (
+        readers_config.api_key(config.model_copy(update={"model_api_key": SecretStr("")}), row)
+        is None
+    )
+    assert readers_config.api_key(settings, row) is None
 
 
 def test_a_reader_saved_in_the_app_is_not_touched(db: Session, settings: Settings) -> None:

@@ -89,7 +89,8 @@ def _out(slot: Slot, reader: AiReader | None, settings: Settings, *, ask: bool) 
         configured=True,
         url=reader.url,
         model=reader.model,
-        has_key=reader.secret is not None,
+        has_key=reader.secret is not None
+        or (reader.from_config and readers_config.api_key(settings, reader) is not None),
         enabled=reader.enabled,
         external=readers_config.is_external(reader.url),
         external_confirmed=reader.external_confirmed,
