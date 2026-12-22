@@ -1,0 +1,347 @@
+suite: chart
+release:
+  name: test
+set:
+  secretKey.value: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  postgres.host: db
+  postgres.password.value: pw
+templates:
+  - server-deployment.yaml
+  - worker-deployment.yaml
+  - server-service.yaml
+  - pvc.yaml
+  - secret.yaml
+tests:
+  - it: no Helm hook in the workloads
+    template: server-deployment.yaml
+    asserts:
+      - notExists:
+          path: metadata.annotations["helm.sh/hook"]
+
+  - it: no Helm hook in the worker
+    template: worker-deployment.yaml
+    asserts:
+      - notExists:
+          path: metadata.annotations["helm.sh/hook"]
+
+  - it: pod spec defaults
+    template: server-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.enableServiceLinks
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [umseitig, serve, --no-worker]
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.cpu
+          value: "2"
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          value: [ALL]
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.seccompProfile.type
+          value: RuntimeDefault
+
+  - it: the server gets 10 minutes to migrate
+    template: server-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.periodSeconds
+          value: 5
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 120
+      - notExists:
+          path: spec.strategy
+
+  - it: the worker is one Recreate pod
+    template: worker-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 120
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [umseitig, worker]
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.exec.command
+          value: [umseitig, worker, --check-heartbeat]
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe
+      - notExists:
+          path: spec.template.spec.containers[0].startupProbe
+      - notExists:
+          path: spec.template.spec.containers[0].ports
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 1280Mi
+
+  - it: null disables a probe, an empty object does not
+    template: server-deployment.yaml
+    set:
+      server.livenessProbe: null
+      server.readinessProbe: {}
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /health/ready
+
+  - it: the image defaults to the chart appVersion and edge is always pulled
+    template: server-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/walnuss0815/umseitig:edge
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: Always
+
+  - it: a digest pins the image and a pinned tag is pulled if not present
+    template: worker-deployment.yaml
+    set:
+      image.digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/walnuss0815/umseitig@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: IfNotPresent
+
+  - it: the data PVC is kept on uninstall
+    template: pvc.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: test-umseitig-data
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+      - equal:
+          path: spec.accessModes
+          value: [ReadWriteMany]
+      - equal:
+          path: spec.resources.requests.storage
+          value: 20Gi
+
+  - it: pvc labels
+    template: pvc.yaml
+    set:
+      persistence.data.labels: {backup: daily}
+    asserts:
+      - equal:
+          path: metadata.labels.backup
+          value: daily
+
+  - it: import and export fall back to a limited emptyDir
+    template: server-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: import
+            emptyDir:
+              sizeLimit: 1Gi
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: export
+            emptyDir:
+              sizeLimit: 1Gi
+
+  - it: enabled import and export render a PVC
+    template: pvc.yaml
+    set:
+      persistence.import.enabled: true
+      persistence.export.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 3
+
+  - it: existingClaim is used and rendered with tpl
+    set:
+      persistence.data.existingClaim: "{{ .Release.Name }}-photos"
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: data
+            persistentVolumeClaim:
+              claimName: test-photos
+        template: server-deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: pvc.yaml
+
+  - it: storageClass renders an empty class
+    template: pvc.yaml
+    set:
+      persistence.data.storageClass: "-"
+    asserts:
+      - equal:
+          path: spec.storageClassName
+          value: ""
+
+  - it: storageClass sets the class
+    template: pvc.yaml
+    set:
+      persistence.data.storageClass: nfs
+    asserts:
+      - equal:
+          path: spec.storageClassName
+          value: nfs
+
+  - it: ReadWriteOnce data keeps the worker next to the server
+    template: worker-deployment.yaml
+    set:
+      persistence.data.accessModes: [ReadWriteOnce]
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels["app.kubernetes.io/component"]
+          value: server
+
+  - it: a worker affinity replaces the pod affinity
+    template: worker-deployment.yaml
+    set:
+      persistence.data.accessModes: [ReadWriteOnce]
+      worker.affinity:
+        nodeAffinity: {}
+    asserts:
+      - exists:
+          path: spec.template.spec.affinity.nodeAffinity
+      - notExists:
+          path: spec.template.spec.affinity.podAffinity
+
+  - it: ReadWriteMany data renders no worker affinity
+    template: worker-deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: env entries replace the chart's variable
+    template: server-deployment.yaml
+    set:
+      server.env:
+        TZ: Europe/Berlin
+        UMSEITIG_POLL_SECONDS: 10
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == 'TZ')]
+          value:
+            name: TZ
+            value: Europe/Berlin
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_POLL_SECONDS')]
+          value:
+            name: UMSEITIG_POLL_SECONDS
+            value: "10"
+
+  - it: server and worker share the application env
+    set:
+      baseUrl: https://umseitig.example.test
+      trustedProxies: 10.0.0.0/8
+    template: server-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ORT_DISABLE_TELEMETRY
+            value: "1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TZ
+            value: UTC
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_BASE_URL
+            value: https://umseitig.example.test
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_TRUSTED_PROXIES
+            value: 10.0.0.0/8
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_SECRET_KEY')]
+
+  - it: the worker has the same application env
+    set:
+      baseUrl: https://umseitig.example.test
+      trustedProxies: 10.0.0.0/8
+    template: worker-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ORT_DISABLE_TELEMETRY
+            value: "1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TZ
+            value: UTC
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_BASE_URL
+            value: https://umseitig.example.test
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UMSEITIG_TRUSTED_PROXIES
+            value: 10.0.0.0/8
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_SECRET_KEY')]
+
+  - it: initContainers rendered with tpl
+    set:
+      server.initContainers:
+        - name: x
+          image: "{{ .Release.Name }}"
+    template: server-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: test
+
+  - it: service annotations
+    set:
+      server.service.annotations: {a: b}
+    template: server-service.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations.a
+          value: b
+      - equal:
+          path: metadata.name
+          value: test-umseitig
+
+  - it: pod annotations carry the secret checksum
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+        template: server-deployment.yaml
+      - exists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+        template: worker-deployment.yaml

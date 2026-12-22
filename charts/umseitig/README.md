@@ -1,79 +1,200 @@
-# Umseitig Helm chart
+# umseitig
 
-Installs Umseitig with the app and the worker as separate Deployments, a migration job for upgrades and, optionally, a bundled llama.cpp model server.
+![Version: 0.1.0](https://img.shields.io/badge/Version-0.1.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: edge](https://img.shields.io/badge/AppVersion-edge-informational?style=flat-square)
 
-| Part | Kind | Command |
-|---|---|---|
-| `app` | Deployment, `Recreate`, one replica (more only with `ReadWriteMany`) | `umseitig serve --no-worker`, startup and liveness probe `/health/live` (the startup probe allows 10 minutes for a migration lock wait), readiness probe `/health/ready` |
-| `worker` | Deployment, 1 replica, `Recreate` | `umseitig worker`, exec liveness probe `umseitig worker --check-heartbeat` (every 30 s, 10 s timeout), `worker.terminationGracePeriodSeconds` 120 |
-| `migrate` | Job, `pre-upgrade` hook | `umseitig migrate` |
-| `models` | Deployment, Service, PVC (optional, on by default) | llama.cpp server with the model cache on a volume |
+Self-hosted app for scanned paper photos, with a separate worker and an optional bundled model server
 
-On the first install the app migrates the empty database when it starts. On every upgrade the hook job migrates the database before the new pods start.
+**Homepage:** <https://github.com/walnuss0815/umseitig>
 
-- `helm upgrade --wait` also waits for the hook job. Pass a `--timeout` longer than the slowest migration (the job itself stops after 15 minutes); the default of 5 minutes is enough for small libraries.
-- **Rolling back after a migration is not supported.** `helm rollback` restores the old pods, but not the old database schema. Back up the database before an upgrade, and restore it to go back.
-- The job takes `migrate.resources`, `migrate.nodeSelector` and `migrate.tolerations`.
-- The `pre-upgrade` hook runs before the chart's own resources are updated, so the job reads the **old** Secret. When a release changes `secret.databaseUrl` (or the key of an `existingSecret`), do that in a separate upgrade first and change the image afterwards.
-- The default image is `ghcr.io/walnuss0815/umseitig:edge`, a moving tag, so `image.pullPolicy` defaults to `Always` for it and to `IfNotPresent` for any other tag. `image.digest` (`sha256:...`) pins the image and renders `repository@digest`; the tag is then ignored.
+## Source Code
 
-## Install
+* <https://github.com/walnuss0815/umseitig>
+* <https://github.com/walnuss0815/umseitig/tree/main/charts/umseitig>
 
-The chart needs an external PostgreSQL. SQLite does not work with a separate worker, and `values.schema.json` rejects anything but a PostgreSQL URL. [CloudNativePG](https://cloudnative-pg.io/) is the usual choice; the Bitnami PostgreSQL chart also works. With CloudNativePG, the cluster's `<cluster>-app` Secret holds the credentials; build the URL as `postgresql+psycopg://<user>:<password>@<cluster>-rw:5432/<database>`.
+## Requirements
 
-```sh
-helm install umseitig charts/umseitig \
-  --set baseUrl=https://umseitig.example.com \
-  --set secret.secretKey="$(openssl rand -base64 32)" \
-  --set secret.databaseUrl='postgresql+psycopg://umseitig:<password>@umseitig-db-rw:5432/umseitig'
-```
+Kubernetes: `>=1.28.0-0`
 
-Keep the secret key: it encrypts the stored Immich keys, and a new one makes them unreadable. Prefer `secret.existingSecret` over values on the command line. The Secret needs the keys `secret-key` and `database-url`, and optionally `oidc-client-secret` and `metrics-token`.
+Umseitig is a self-hosted app for scanned paper photos. The chart runs the server and the worker as separate Deployments and needs an external PostgreSQL.
 
-Open the service (or the ingress) and create the first admin on the setup screen, or run `umseitig create-admin` in the app pod.
+## Prerequisites
 
-### Recovery
+### Required with the default values
 
-Run the admin commands in the app pod. The Deployment is `<release>-umseitig-app`, or `<release>-app` if the release name already contains `umseitig`:
+| Operator | Needed for | Avoid it with |
+|----------|------------|---------------|
+| none | | |
 
-```sh
-# turn local login back on, e.g. after OIDC was set up wrongly and locks everybody out
-kubectl exec -it deploy/<release>-umseitig-app -- umseitig admin enable-local-login
-kubectl exec -it deploy/<release>-umseitig-app -- umseitig admin reset-password <username>
-# an admin account without the setup screen; --force when users already exist
-kubectl exec -it deploy/<release>-umseitig-app -- umseitig admin create-admin --username <name> --display-name <name> --force
-```
+### Optional
 
-The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
+| Operator or CRDs | Needed for |
+|------------------|------------|
+| [Prometheus Operator](https://prometheus-operator.dev/) CRDs | `serviceMonitor.enabled` |
 
-## Storage
+The chart needs an external PostgreSQL (`postgres.host`) and a storage class with `ReadWriteMany` for the default `persistence.data`. Set `persistence.data.accessModes` to `ReadWriteOnce` otherwise.
 
-- `/data` (originals, previews, temporary uploads) is a PVC shared by the app and the worker. With `ReadWriteMany` the pods can run on any node. With the default `ReadWriteOnce` the worker has a pod affinity to the app pod, so both run on the same node; set `app.nodeSelector` instead of `worker.nodeSelector` to pin them. The PVC carries `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the photos in place.
-- `/import` (watched folders) and `/export` (folder targets) use `import.existingClaim` or `import.hostPath`, and `export.existingClaim` or `export.hostPath`. Without one of them the folder is an `emptyDir`, which is private to each pod and lost on restart; uploads through the web interface do not need it. The pods run as UID/GID 1000 and `fsGroup` 1000, which does not apply to `hostPath`: the host folder must be writable for that user.
-- The root file system is read-only. `/tmp` is an `emptyDir`; uploads are spooled to `/data/tmp`.
+## Value shapes
 
-## Model server
+### Secret settings
 
-On by default: the chart starts the server (`models.enabled=false` runs without it) and sets `UMSEITIG_MODEL_URL` (`http://<release>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.alias`) on the app, the worker and the migrate job. The app uses it as its default AI reader (`reader_1`), so an upgrade turns reading on at once and queues the whole library for reading once. The model (about 5.6 GB, both files pinned to a commit of the model repository through `models.model.url` and `models.model.mmprojUrl`) downloads on the first start into `models.persistence`; the model pod stays unready until then, the app works meanwhile. llama.cpp cannot check a hash itself; the files in the cache volume should have these sha256: `gemma-4-E4B-it-Q4_K_M.gguf` `85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87`, `mmproj-F16.gguf` `ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51`. Plan for up to 12 GiB of memory (`models.resources`). On a CPU, expect reading to be slow.
+A secret setting has the keys `value` and `secretKeyRef` (`name` and `key`). The first one that is set wins:
 
-| Variant | `models.variant` | Image tag | GPU |
-|---|---|---|---|
-| CPU | `cpu` | `server-<release>` | none |
-| Vulkan (Intel, AMD) | `vulkan` | `server-vulkan-<release>` | request the device plugin's resource under `models.resources.limits` |
-| CUDA (NVIDIA) | `cuda` | `server-cuda-<release>` | `nvidia.com/gpu: 1` under `models.resources.limits`, usually `models.runtimeClassName: nvidia` |
+1. `secretKeyRef.name`: the chart reads the key `secretKeyRef.key` of your Secret. `key` is required, `name` and `key` are rendered with `tpl`.
+2. `value`: plain text, stored in a Secret the chart manages and referenced through `secretKeyRef`. It is never written into the pod spec.
 
-`models.nodeSelector`, `models.tolerations` and `models.extraArgs` (e.g. `--n-gpu-layers 99`) place the pod on a GPU node. The container runs as UID 1000 with a read-only root file system. The default request is 2 CPUs and 8 GiB of memory (`models.resources`). The server has no authentication: anything that can reach its Service can use it. `models.networkPolicy.enabled=true` adds a NetworkPolicy that lets only the app and worker pods in; it needs a CNI that enforces NetworkPolicy.
+A required setting that has neither fails rendering and names the key and the options. Prefer `secretKeyRef`: a `value` is stored in the Helm release.
 
-## Authentication and metrics
+### Probes
 
-Set `baseUrl`, `oidc.issuer` and `oidc.clientId`, and `secret.oidcClientSecret` (the client secret is only accepted through the Secret, `oidc.*` rejects it), to enable OIDC; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. `/metrics` is served only with a bearer token: set `secret.metricsToken` (for example `openssl rand -base64 32`), or put the key `metrics-token` into `secret.existingSecret`. The chart does not generate one: while none is set, `/metrics` answers 404. `metrics.serviceMonitor.enabled=true` adds a Prometheus Operator ServiceMonitor that reads the token from the Secret; rendering fails if neither a token nor an `existingSecret` is given.
+`livenessProbe`, `readinessProbe` and `startupProbe` take a Kubernetes probe object and are documented once as a whole. `null` disables a probe; an empty object (`{}`) does not, because Helm merges it into the default. Helm merges maps, so a probe type in your values is added to the default one: set the default type to `null` to replace it.
 
-**Behind an ingress, set `trustedProxies` to the proxy's address range** (e.g. the ingress controller's pod CIDR). Without it the app sees the proxy's IP for every request, so all users share one rate limit and the logs show only the proxy. With `ingress.className: nginx` the chart sets `nginx.ingress.kubernetes.io/proxy-body-size` to `ingress.proxyBodySize` (default `1g`); for other controllers raise the upload limit through `ingress.annotations`.
+### Resources
+
+`resources` takes the Kubernetes `resources` object. The defaults set requests and a memory limit, plus a CPU limit of whole cores (at least `1`). Set a key to `null` to remove it.
+
+### Security contexts
+
+`podSecurityContext` and `securityContext` take the Kubernetes security context objects. The defaults run as a non-root user with all capabilities dropped and the `RuntimeDefault` seccomp profile. Helm merges maps: set a key to `null` to remove it, or the whole value to `null`.
 
 ## Values
 
-See [`values.yaml`](values.yaml); every value is commented. Environment variables without a value of their own go into `extraEnv`.
+### General
 
-## Tests
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| image.repository | string | `"ghcr.io/walnuss0815/umseitig"` | Container image repository of the server and the worker |
+| image.tag | string | `""` | Image tag. Defaults to the chart's `appVersion` if not set |
+| image.digest | string | `""` | Image digest (`sha256:…`) that pins the image: the image is `repository@digest` and the tag is ignored |
+| image.pullPolicy | string | `""` | Image pull policy. Empty uses `Always` for the moving `edge` tag and `IfNotPresent` otherwise |
+| imagePullSecrets | list | `[]` | Secrets for pulling images from a private registry |
+| nameOverride | string | `""` | Override the chart name |
+| fullnameOverride | string | `""` | Override the full resource name |
+| serviceAccount.create | bool | `true` | Specifies whether a service account should be created |
+| serviceAccount.automount | bool | `false` | Automatically mount the service account's API credentials. Umseitig does not need the Kubernetes API |
+| serviceAccount.annotations | object | `{}` | Annotations to add to the service account |
+| serviceAccount.name | string | `""` | Name of the service account to use. If not set and `create` is `true`, a name is generated using the fullname template |
 
-CI runs `helm lint`, `helm template | kubeconform` and a kind job: it installs PostgreSQL from `ci/postgres.yaml`, installs the chart with the image of the previous commit (the current one if the previous commit has no chart), uploads a generated JPEG with `ci/smoke.sh`, upgrades to the current image and checks that the photo and its file are still there. The model server is off in the kind job, and the chart job also renders the full values (model server and NetworkPolicy on) through kubeconform.
+### Storage
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| persistence.data.enabled | bool | `true` | Create a PersistentVolumeClaim for the data volume, mounted at `/data` by the server and the worker. It holds the originals, previews and temporary uploads. It is shared by both workloads, so `enabled: false` requires `existingClaim` |
+| persistence.data.existingClaim | string | `""` | Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl` |
+| persistence.data.annotations | object | `{"helm.sh/resource-policy":"keep"}` | Annotations to add to the PersistentVolumeClaim. The default keeps the volume when the release is uninstalled |
+| persistence.data.labels | object | `{}` | Labels to add to the PersistentVolumeClaim |
+| persistence.data.storageClass | string | `""` | Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: ""` |
+| persistence.data.accessModes | list | `["ReadWriteMany"]` | Access modes of the PersistentVolumeClaim. `ReadWriteMany` lets the server and the worker run on different nodes. Without it the worker is placed on the node of a server pod |
+| persistence.data.size | string | `"20Gi"` | Size of the PersistentVolumeClaim |
+| persistence.import.enabled | bool | `false` | Create a PersistentVolumeClaim for the watched import folders, mounted at `/import`. If `false` and `existingClaim` is not set, an `emptyDir` is used that is lost with the pod |
+| persistence.import.existingClaim | string | `""` | Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl` |
+| persistence.import.annotations | object | `{}` | Annotations to add to the PersistentVolumeClaim, e.g. `helm.sh/resource-policy: keep` to keep it when the release is uninstalled |
+| persistence.import.labels | object | `{}` | Labels to add to the PersistentVolumeClaim |
+| persistence.import.storageClass | string | `""` | Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: ""` |
+| persistence.import.accessModes | list | `["ReadWriteMany"]` | Access modes of the PersistentVolumeClaim |
+| persistence.import.size | string | `"10Gi"` | Size of the PersistentVolumeClaim |
+| persistence.import.sizeLimit | string | `"1Gi"` | Size limit of the `emptyDir` used if `enabled` is `false` and `existingClaim` is not set |
+| persistence.export.enabled | bool | `false` | Create a PersistentVolumeClaim for the folder export target, mounted at `/export`. If `false` and `existingClaim` is not set, an `emptyDir` is used that is lost with the pod |
+| persistence.export.existingClaim | string | `""` | Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl` |
+| persistence.export.annotations | object | `{}` | Annotations to add to the PersistentVolumeClaim, e.g. `helm.sh/resource-policy: keep` to keep it when the release is uninstalled |
+| persistence.export.labels | object | `{}` | Labels to add to the PersistentVolumeClaim |
+| persistence.export.storageClass | string | `""` | Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: ""` |
+| persistence.export.accessModes | list | `["ReadWriteMany"]` | Access modes of the PersistentVolumeClaim |
+| persistence.export.size | string | `"10Gi"` | Size of the PersistentVolumeClaim |
+| persistence.export.sizeLimit | string | `"1Gi"` | Size limit of the `emptyDir` used if `enabled` is `false` and `existingClaim` is not set |
+
+### Database
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| postgres.host | string | not set | Host of the external PostgreSQL. Required, e.g. `umseitig-db-rw` for the read-write Service of a CloudNativePG cluster |
+| postgres.port | int | `5432` | Port of the database |
+| postgres.username | object | `umseitig` | Database user, exposed to the pods as `DB_USERNAME` and used in `UMSEITIG_DATABASE_URL`. See [Value shapes](#value-shapes) |
+| postgres.database | string | `"umseitig"` | Name of the database |
+| postgres.password | object | not set | Database password, exposed to the pods as `DB_PASSWORD` and used in `UMSEITIG_DATABASE_URL`. Required. It must be URL-safe: avoid `@`, `:`, `/`, `?`, `#`, `%`, `[`, `]` and spaces. See [Value shapes](#value-shapes) |
+| postgres.sslMode | string | `""` | TLS mode of the database connection (libpq `sslmode`), one of `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`. Empty uses `require`. Set `disable` for a database without TLS |
+| postgres.caSecretKeyRef | object | `{"key":"","name":""}` | Secret with the CA certificate (PEM) of the database server, as `name` and `key` (default `ca.crt`). Required for `verify-ca`; `verify-full` without it needs a publicly trusted certificate |
+
+### Extras
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| extraManifests | list | `[]` | Extra Kubernetes manifests to deploy alongside the chart. Each entry is a string or a map and is rendered with `tpl` |
+
+### Application
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| secretKey | object | not set | Key that encrypts the stored secrets such as Immich keys (`UMSEITIG_SECRET_KEY`). Required, at least 32 characters, e.g. the output of `openssl rand -base64 48`. Changing it makes the stored keys unreadable. See [Value shapes](#value-shapes) |
+| baseUrl | string | `""` | Public address as opened in the browser (`UMSEITIG_BASE_URL`). Required for SSO and for secure cookies, use `https` behind an ingress |
+| trustedProxies | string | `""` | Comma-separated IPs or CIDRs of the reverse proxies whose `X-Forwarded-*` headers are trusted (`UMSEITIG_TRUSTED_PROXIES`). Set it behind an ingress, otherwise every user shares the proxy's IP for rate limits and logs |
+| timezone | string | `"UTC"` | Time zone of the pods (`TZ`), see the [tz database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) |
+| metricsToken | object | not set | Bearer token for `/metrics` (`UMSEITIG_METRICS_TOKEN`), e.g. the output of `openssl rand -base64 32`. `/metrics` answers 404 while it is not set. See [Value shapes](#value-shapes) |
+
+### SSO
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| oidc.issuer | string | `""` | Issuer URL of the OpenID Connect provider (`UMSEITIG_OIDC_ISSUER`). Empty does not set the variable |
+| oidc.clientId | object | not set | Client ID (`UMSEITIG_OIDC_CLIENT_ID`). See [Value shapes](#value-shapes) |
+| oidc.clientSecret | object | not set | Client secret (`UMSEITIG_OIDC_CLIENT_SECRET`). See [Value shapes](#value-shapes) |
+| oidc.scopes | string | `""` | Scopes the app asks for (`UMSEITIG_OIDC_SCOPES`). Empty uses the app's default |
+| oidc.groupsClaim | string | `""` | Claim with the user's groups (`UMSEITIG_OIDC_GROUPS_CLAIM`). Empty uses the app's default |
+| oidc.adminGroups | string | `""` | Comma-separated groups whose members become admins (`UMSEITIG_OIDC_ADMIN_GROUPS`) |
+| oidc.editorGroups | string | `""` | Comma-separated groups whose members become editors (`UMSEITIG_OIDC_EDITOR_GROUPS`) |
+| oidc.viewerGroups | string | `""` | Comma-separated groups whose members become viewers (`UMSEITIG_OIDC_VIEWER_GROUPS`) |
+| oidc.buttonLabel | string | `""` | Text of the sign-in button (`UMSEITIG_OIDC_BUTTON_LABEL`) |
+
+### Server
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| server.replicaCount | int | `1` | Number of server pod replicas. More than 1 needs `ReadWriteMany` `persistence.data` or an `existingClaim` |
+| server.strategy | object | `{}` | Deployment update strategy. Empty uses `RollingUpdate` |
+| server.podAnnotations | object | `{}` | Annotations to add to the server pods |
+| server.podLabels | object | `{}` | Labels to add to the server pods |
+| server.podSecurityContext | object | `{"fsGroup":1000,"fsGroupChangePolicy":"OnRootMismatch"}` | Pod-level security context. Runs as UID and GID `1000` like the image; `fsGroup` makes the data volume writable for that user. See [Value shapes](#value-shapes) |
+| server.securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":1000,"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}}` | Container-level security context. The root filesystem is read-only: the server writes to the mounted volumes and `/tmp` only. See [Value shapes](#value-shapes) |
+| server.service.type | string | `"ClusterIP"` | Kubernetes Service type |
+| server.service.port | int | `8080` | Service port. The server listens on `8080` |
+| server.service.annotations | object | `{}` | Annotations to add to the Service |
+| server.resources | object | `{"limits":{"cpu":"2","memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}` | CPU and memory requests and limits of the container. Not measured: the requests are the idle usage seen in the compose setup, the limits leave room for uploads and exports. See [Value shapes](#value-shapes) |
+| server.startupProbe | object | `{"failureThreshold":120,"httpGet":{"path":"/health/live","port":"http"},"periodSeconds":5,"timeoutSeconds":5}` | Startup probe configuration. `null` disables the probe. The server migrates the database before it listens, so the probe allows 10 minutes. See [Value shapes](#value-shapes) |
+| server.livenessProbe | object | `{"httpGet":{"path":"/health/live","port":"http"},"periodSeconds":10,"timeoutSeconds":5}` | Liveness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes) |
+| server.readinessProbe | object | `{"httpGet":{"path":"/health/ready","port":"http"},"periodSeconds":10,"timeoutSeconds":5}` | Readiness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes) |
+| server.env | object | `{}` | Additional environment variables as a map of variable name to a value, or to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name: my-secret, key: my-key}}`. An entry replaces the chart's variable of the same name. Use it for every `UMSEITIG_*` setting without its own key, e.g. `UMSEITIG_MAX_FILE_MB` |
+| server.envFrom | list | `[]` | Additional environment variables from ConfigMaps or Secrets, using the Kubernetes `envFrom` list syntax |
+| server.volumes | list | `[]` | Additional volumes, using the Kubernetes `volumes` syntax |
+| server.volumeMounts | list | `[]` | Additional volume mounts, using the Kubernetes `volumeMounts` syntax |
+| server.tmpSizeLimit | string | `"1Gi"` | Size limit of the `emptyDir` mounted at `/tmp`. Not measured. Empty for no limit |
+| server.nodeSelector | object | `{}` | Node labels for pod assignment |
+| server.tolerations | list | `[]` | Tolerations for pod assignment |
+| server.affinity | object | `{}` | Affinity rules for pod assignment |
+| server.topologySpreadConstraints | list | `[]` | Topology spread constraints for pod assignment |
+| server.priorityClassName | string | `""` | Priority class name of the pod |
+| server.terminationGracePeriodSeconds | int | `30` | Seconds the pod gets to shut down before it is killed |
+| server.initContainers | list | `[]` | Additional init containers, using the Kubernetes `initContainers` syntax. The list is rendered with `tpl` |
+
+### Worker
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| worker.podAnnotations | object | `{}` | Annotations to add to the worker pod |
+| worker.podLabels | object | `{}` | Labels to add to the worker pod |
+| worker.podSecurityContext | object | `{"fsGroup":1000,"fsGroupChangePolicy":"OnRootMismatch"}` | Pod-level security context. Runs as UID and GID `1000` like the image; `fsGroup` makes the data volume writable for that user. See [Value shapes](#value-shapes) |
+| worker.securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":1000,"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}}` | Container-level security context. The root filesystem is read-only: the worker writes to the mounted volumes and `/tmp` only. See [Value shapes](#value-shapes) |
+| worker.resources | object | `{"limits":{"cpu":"2","memory":"3Gi"},"requests":{"cpu":"250m","memory":"1280Mi"}}` | CPU and memory requests and limits of the container. The worker decodes large scans, so it asks for more memory: the request is the steady state, the limit leaves room for the peaks of large exports. The CPU limit is not measured. See [Value shapes](#value-shapes) |
+| worker.startupProbe | string | `nil` | Startup probe configuration. `null` disables the probe. The default is `null`: the worker has no Service and the liveness probe tolerates the wait for migrations. See [Value shapes](#value-shapes) |
+| worker.livenessProbe | object | `{"exec":{"command":["umseitig","worker","--check-heartbeat"]},"failureThreshold":3,"initialDelaySeconds":60,"periodSeconds":30,"timeoutSeconds":10}` | Liveness probe configuration. `null` disables the probe. It runs `umseitig worker --check-heartbeat`, which fails if the worker has not beaten for a while. See [Value shapes](#value-shapes) |
+| worker.readinessProbe | string | `nil` | Readiness probe configuration. `null` disables the probe. The default is `null`: the worker has no Service. See [Value shapes](#value-shapes) |
+| worker.env | object | `{}` | Additional environment variables as a map of variable name to a value, or to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name: my-secret, key: my-key}}`. An entry replaces the chart's variable of the same name, e.g. `UMSEITIG_IMPORT_POLLING: "true"` for import folders on NFS or SMB |
+| worker.envFrom | list | `[]` | Additional environment variables from ConfigMaps or Secrets, using the Kubernetes `envFrom` list syntax |
+| worker.volumes | list | `[]` | Additional volumes, using the Kubernetes `volumes` syntax |
+| worker.volumeMounts | list | `[]` | Additional volume mounts, using the Kubernetes `volumeMounts` syntax |
+| worker.tmpSizeLimit | string | `"2Gi"` | Size limit of the `emptyDir` mounted at `/tmp`, where the worker decodes large scans. Not measured. Empty for no limit |
+| worker.nodeSelector | object | `{}` | Node labels for pod assignment |
+| worker.tolerations | list | `[]` | Tolerations for pod assignment |
+| worker.affinity | object | `{}` | Affinity rules for pod assignment. Empty with a `ReadWriteOnce` data volume places the worker on the node of a server pod |
+| worker.topologySpreadConstraints | list | `[]` | Topology spread constraints for pod assignment |
+| worker.priorityClassName | string | `""` | Priority class name of the pod |
+| worker.terminationGracePeriodSeconds | int | `120` | Seconds the pod gets to finish the current job after `SIGTERM` before it is killed |
+| worker.initContainers | list | `[]` | Additional init containers, using the Kubernetes `initContainers` syntax. The list is rendered with `tpl` |

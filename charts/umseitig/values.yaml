@@ -1,178 +1,543 @@
-image:
-  repository: ghcr.io/walnuss0815/umseitig
-  # defaults to the chart's appVersion
-  tag: ""
-  # pins the image: renders repository@digest and ignores the tag
-  digest: ""
-  # empty: Always for the moving edge tag, otherwise IfNotPresent
-  pullPolicy: ""
+# Default values for umseitig.
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
 
-imagePullSecrets: []
+## @section General
+
+image:
+  # -- Container image repository of the server and the worker
+  # @section -- General
+  repository: ghcr.io/walnuss0815/umseitig
+  # -- Image tag. Defaults to the chart's `appVersion` if not set
+  # @section -- General
+  tag: ""
+  # -- Image digest (`sha256:…`) that pins the image: the image is
+  # `repository@digest` and the tag is ignored
+  # @section -- General
+  digest: ""  # @schema pattern:^(sha256:[a-f0-9]{64})?$
+  # -- Image pull policy. Empty uses `Always` for the moving `edge` tag and
+  # `IfNotPresent` otherwise
+  # @section -- General
+  pullPolicy: ""  # @schema enum:["",Always,IfNotPresent,Never]
+
+# -- Secrets for pulling images from a private registry
+# @section -- General
+imagePullSecrets: []  # @schema itemAdditionalProperties: true
+
+# -- Override the chart name
+# @section -- General
+nameOverride: ""
+
+# -- Override the full resource name
+# @section -- General
 fullnameOverride: ""
 
-# public address as opened in the browser (UMSEITIG_BASE_URL); required for OIDC, use https behind an ingress
+serviceAccount:
+  # -- Specifies whether a service account should be created
+  # @section -- General
+  create: true
+  # -- Automatically mount the service account's API credentials. Umseitig
+  # does not need the Kubernetes API
+  # @section -- General
+  automount: false
+  # -- Annotations to add to the service account
+  # @section -- General
+  annotations: {}  # @schema additionalProperties: true; skipProperties
+  # -- Name of the service account to use. If not set and `create` is `true`,
+  # a name is generated using the fullname template
+  # @section -- General
+  name: ""
+
+## @section Storage
+
+persistence:
+  data:
+    # -- Create a PersistentVolumeClaim for the data volume, mounted at `/data`
+    # by the server and the worker. It holds the originals, previews and
+    # temporary uploads. It is shared by both workloads, so `enabled: false`
+    # requires `existingClaim`
+    # @section -- Storage
+    enabled: true
+    # -- Name of an existing PersistentVolumeClaim to use instead of creating
+    # one. Rendered with `tpl`
+    # @section -- Storage
+    existingClaim: ""
+    # -- Annotations to add to the PersistentVolumeClaim. The default keeps the
+    # volume when the release is uninstalled
+    # @section -- Storage
+    annotations:  # @schema additionalProperties: true; skipProperties
+      helm.sh/resource-policy: keep
+    # -- Labels to add to the PersistentVolumeClaim
+    # @section -- Storage
+    labels: {}  # @schema additionalProperties: true; skipProperties
+    # -- Storage class of the PersistentVolumeClaim. Empty omits the field,
+    # `-` sets `storageClassName: ""`
+    # @section -- Storage
+    storageClass: ""
+    # -- Access modes of the PersistentVolumeClaim. `ReadWriteMany` lets the
+    # server and the worker run on different nodes. Without it the worker is
+    # placed on the node of a server pod
+    # @section -- Storage
+    accessModes:
+      - ReadWriteMany
+    # -- Size of the PersistentVolumeClaim
+    # @section -- Storage
+    size: 20Gi
+  import:
+    # -- Create a PersistentVolumeClaim for the watched import folders, mounted
+    # at `/import`. If `false` and `existingClaim` is not set, an `emptyDir`
+    # is used that is lost with the pod
+    # @section -- Storage
+    enabled: false
+    # -- Name of an existing PersistentVolumeClaim to use instead of creating
+    # one. Rendered with `tpl`
+    # @section -- Storage
+    existingClaim: ""
+    # -- Annotations to add to the PersistentVolumeClaim, e.g.
+    # `helm.sh/resource-policy: keep` to keep it when the release is
+    # uninstalled
+    # @section -- Storage
+    annotations: {}  # @schema additionalProperties: true; skipProperties
+    # -- Labels to add to the PersistentVolumeClaim
+    # @section -- Storage
+    labels: {}  # @schema additionalProperties: true; skipProperties
+    # -- Storage class of the PersistentVolumeClaim. Empty omits the field,
+    # `-` sets `storageClassName: ""`
+    # @section -- Storage
+    storageClass: ""
+    # -- Access modes of the PersistentVolumeClaim
+    # @section -- Storage
+    accessModes:
+      - ReadWriteMany
+    # -- Size of the PersistentVolumeClaim
+    # @section -- Storage
+    size: 10Gi
+    # -- Size limit of the `emptyDir` used if `enabled` is `false` and
+    # `existingClaim` is not set
+    # @section -- Storage
+    sizeLimit: 1Gi
+  export:
+    # -- Create a PersistentVolumeClaim for the folder export target, mounted
+    # at `/export`. If `false` and `existingClaim` is not set, an `emptyDir`
+    # is used that is lost with the pod
+    # @section -- Storage
+    enabled: false
+    # -- Name of an existing PersistentVolumeClaim to use instead of creating
+    # one. Rendered with `tpl`
+    # @section -- Storage
+    existingClaim: ""
+    # -- Annotations to add to the PersistentVolumeClaim, e.g.
+    # `helm.sh/resource-policy: keep` to keep it when the release is
+    # uninstalled
+    # @section -- Storage
+    annotations: {}  # @schema additionalProperties: true; skipProperties
+    # -- Labels to add to the PersistentVolumeClaim
+    # @section -- Storage
+    labels: {}  # @schema additionalProperties: true; skipProperties
+    # -- Storage class of the PersistentVolumeClaim. Empty omits the field,
+    # `-` sets `storageClassName: ""`
+    # @section -- Storage
+    storageClass: ""
+    # -- Access modes of the PersistentVolumeClaim
+    # @section -- Storage
+    accessModes:
+      - ReadWriteMany
+    # -- Size of the PersistentVolumeClaim
+    # @section -- Storage
+    size: 10Gi
+    # -- Size limit of the `emptyDir` used if `enabled` is `false` and
+    # `existingClaim` is not set
+    # @section -- Storage
+    sizeLimit: 1Gi
+
+## @section Database
+
+# Umseitig needs an external PostgreSQL. SQLite is not supported with the
+# separate server and worker pods.
+postgres:
+  # -- Host of the external PostgreSQL. Required, e.g. `umseitig-db-rw` for the
+  # read-write Service of a CloudNativePG cluster
+  # @default -- not set
+  # @section -- Database
+  host: ""
+  # -- Port of the database
+  # @section -- Database
+  port: 5432
+  # -- Database user, exposed to the pods as `DB_USERNAME` and used in
+  # `UMSEITIG_DATABASE_URL`. See [Value shapes](#value-shapes)
+  # @default -- `umseitig`
+  # @section -- Database
+  username:
+    value: umseitig
+    secretKeyRef:
+      name: ""
+      key: ""
+  # -- Name of the database
+  # @section -- Database
+  database: umseitig
+  # -- Database password, exposed to the pods as `DB_PASSWORD` and used in
+  # `UMSEITIG_DATABASE_URL`. Required. It must be URL-safe: avoid `@`, `:`,
+  # `/`, `?`, `#`, `%`, `[`, `]` and spaces. See [Value shapes](#value-shapes)
+  # @default -- not set
+  # @section -- Database
+  password:
+    value: ""
+    secretKeyRef:
+      name: ""
+      key: ""
+  # -- TLS mode of the database connection (libpq `sslmode`), one of
+  # `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`.
+  # Empty uses `require`. Set `disable` for a database without TLS
+  # @section -- Database
+  sslMode: ""  # @schema enum:["",disable,allow,prefer,require,verify-ca,verify-full]
+  # -- Secret with the CA certificate (PEM) of the database server, as `name`
+  # and `key` (default `ca.crt`). Required for `verify-ca`; `verify-full`
+  # without it needs a publicly trusted certificate
+  # @section -- Database
+  caSecretKeyRef:
+    name: ""
+    key: ""
+
+## @section Extras
+
+# -- Extra Kubernetes manifests to deploy alongside the chart. Each entry is a
+# string or a map and is rendered with `tpl`
+# @section -- Extras
+extraManifests: []
+
+## @section Application
+
+# -- Key that encrypts the stored secrets such as Immich keys
+# (`UMSEITIG_SECRET_KEY`). Required, at least 32 characters, e.g. the output of
+# `openssl rand -base64 48`. Changing it makes the stored keys unreadable. See
+# [Value shapes](#value-shapes)
+# @default -- not set
+# @section -- Application
+secretKey:
+  value: ""
+  secretKeyRef:
+    name: ""
+    key: ""
+
+# -- Public address as opened in the browser (`UMSEITIG_BASE_URL`). Required
+# for SSO and for secure cookies, use `https` behind an ingress
+# @section -- Application
 baseUrl: ""
-# comma-separated IPs or CIDRs of the reverse proxies whose X-Forwarded-* headers are trusted (UMSEITIG_TRUSTED_PROXIES);
-# set it behind an ingress, otherwise every user shares the proxy's IP for rate limits and logs
+
+# -- Comma-separated IPs or CIDRs of the reverse proxies whose `X-Forwarded-*`
+# headers are trusted (`UMSEITIG_TRUSTED_PROXIES`). Set it behind an ingress,
+# otherwise every user shares the proxy's IP for rate limits and logs
+# @section -- Application
 trustedProxies: ""
+
+# -- Time zone of the pods (`TZ`), see the
+# [tz database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)
+# @section -- Application
 timezone: UTC
 
-# values are required unless existingSecret is set
-secret:
-  # a Secret with the keys secret-key, database-url and optionally oidc-client-secret and metrics-token
-  existingSecret: ""
-  # at least 32 characters, create with: openssl rand -base64 32
-  # Changing it later makes stored Immich keys unreadable.
-  secretKey: ""
-  # external PostgreSQL, e.g. postgresql+psycopg://user:password@host:5432/dbname
-  databaseUrl: ""
-  oidcClientSecret: ""
-  # bearer token for /metrics, e.g. from openssl rand -base64 32; /metrics answers 404 while it is empty
-  metricsToken: ""
+# -- Bearer token for `/metrics` (`UMSEITIG_METRICS_TOKEN`), e.g. the output of
+# `openssl rand -base64 32`. `/metrics` answers 404 while it is not set. See
+# [Value shapes](#value-shapes)
+# @default -- not set
+# @section -- Application
+metricsToken:
+  value: ""
+  secretKeyRef:
+    name: ""
+    key: ""
 
-# OIDC provider (UMSEITIG_OIDC_<NAME>); empty values are not set. Group lists are comma-separated.
+## @section SSO
+
 oidc:
+  # -- Issuer URL of the OpenID Connect provider (`UMSEITIG_OIDC_ISSUER`).
+  # Empty does not set the variable
+  # @section -- SSO
   issuer: ""
-  clientId: ""
+  # -- Client ID (`UMSEITIG_OIDC_CLIENT_ID`). See [Value shapes](#value-shapes)
+  # @default -- not set
+  # @section -- SSO
+  clientId:
+    value: ""
+    secretKeyRef:
+      name: ""
+      key: ""
+  # -- Client secret (`UMSEITIG_OIDC_CLIENT_SECRET`). See
+  # [Value shapes](#value-shapes)
+  # @default -- not set
+  # @section -- SSO
+  clientSecret:
+    value: ""
+    secretKeyRef:
+      name: ""
+      key: ""
+  # -- Scopes the app asks for (`UMSEITIG_OIDC_SCOPES`). Empty uses the app's
+  # default
+  # @section -- SSO
   scopes: ""
+  # -- Claim with the user's groups (`UMSEITIG_OIDC_GROUPS_CLAIM`). Empty uses
+  # the app's default
+  # @section -- SSO
   groupsClaim: ""
+  # -- Comma-separated groups whose members become admins
+  # (`UMSEITIG_OIDC_ADMIN_GROUPS`)
+  # @section -- SSO
   adminGroups: ""
+  # -- Comma-separated groups whose members become editors
+  # (`UMSEITIG_OIDC_EDITOR_GROUPS`)
+  # @section -- SSO
   editorGroups: ""
+  # -- Comma-separated groups whose members become viewers
+  # (`UMSEITIG_OIDC_VIEWER_GROUPS`)
+  # @section -- SSO
   viewerGroups: ""
+  # -- Text of the sign-in button (`UMSEITIG_OIDC_BUTTON_LABEL`)
+  # @section -- SSO
   buttonLabel: ""
 
-# additional container environment, e.g. UMSEITIG_POLL_SECONDS or UMSEITIG_MAX_FILE_MB;
-# UMSEITIG_IMPORT_POLLING=true for volumes where inotify sees nothing (NFS, SMB)
-extraEnv: []
+## @section Server
 
-podAnnotations: {}
-
-# the image runs as UID/GID 1000
-podSecurityContext:
-  runAsNonRoot: true
-  runAsUser: 1000
-  runAsGroup: 1000
-  fsGroup: 1000
-  fsGroupChangePolicy: OnRootMismatch
-  seccompProfile:
-    type: RuntimeDefault
-securityContext:
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: true
-  capabilities:
-    drop: [ALL]
-
-app:
-  # more than one needs persistence.accessModes with ReadWriteMany
-  replicas: 1
-  resources:
+# The `server` workload serves the web UI and the API and migrates the
+# database when it starts. It runs `umseitig serve --no-worker`.
+server:
+  # -- Number of server pod replicas. More than 1 needs `ReadWriteMany`
+  # `persistence.data` or an `existingClaim`
+  # @section -- Server
+  replicaCount: 1  # @schema minimum:1
+  # -- Deployment update strategy. Empty uses `RollingUpdate`
+  # @section -- Server
+  strategy: {}  # @schema additionalProperties: true; skipProperties
+  # -- Annotations to add to the server pods
+  # @section -- Server
+  podAnnotations: {}  # @schema additionalProperties: true; skipProperties
+  # -- Labels to add to the server pods
+  # @section -- Server
+  podLabels: {}  # @schema additionalProperties: true; skipProperties
+  # -- Pod-level security context. Runs as UID and GID `1000` like the image;
+  # `fsGroup` makes the data volume writable for that user. See
+  # [Value shapes](#value-shapes)
+  # @section -- Server
+  podSecurityContext:  # @schema additionalProperties: true; skipProperties
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+  # -- Container-level security context. The root filesystem is read-only: the
+  # server writes to the mounted volumes and `/tmp` only. See
+  # [Value shapes](#value-shapes)
+  # @section -- Server
+  securityContext:  # @schema additionalProperties: true; skipProperties
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+  service:
+    # -- Kubernetes Service type
+    # @section -- Server
+    type: ClusterIP
+    # -- Service port. The server listens on `8080`
+    # @section -- Server
+    port: 8080
+    # -- Annotations to add to the Service
+    # @section -- Server
+    annotations: {}  # @schema additionalProperties: true; skipProperties
+  # -- CPU and memory requests and limits of the container. Not measured: the
+  # requests are the idle usage seen in the compose setup, the limits leave
+  # room for uploads and exports. See [Value shapes](#value-shapes)
+  # @section -- Server
+  resources:  # @schema additionalProperties: true; skipProperties
     requests:
       cpu: 100m
       memory: 256Mi
-  nodeSelector: {}
-  tolerations: []
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  # -- Startup probe configuration. `null` disables the probe. The server
+  # migrates the database before it listens, so the probe allows 10 minutes.
+  # See [Value shapes](#value-shapes)
+  # @section -- Server
+  startupProbe:  # @schema additionalProperties: true; skipProperties
+    httpGet:
+      path: /health/live
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 120
+  # -- Liveness probe configuration. `null` disables the probe. See
+  # [Value shapes](#value-shapes)
+  # @section -- Server
+  livenessProbe:  # @schema additionalProperties: true; skipProperties
+    httpGet:
+      path: /health/live
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+  # -- Readiness probe configuration. `null` disables the probe. See
+  # [Value shapes](#value-shapes)
+  # @section -- Server
+  readinessProbe:  # @schema additionalProperties: true; skipProperties
+    httpGet:
+      path: /health/ready
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+  # -- Additional environment variables as a map of variable name to a value, or
+  # to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name:
+  # my-secret, key: my-key}}`. An entry replaces the chart's variable of the
+  # same name. Use it for every `UMSEITIG_*` setting without its own key, e.g.
+  # `UMSEITIG_MAX_FILE_MB`
+  # @section -- Server
+  env: {}  # @schema additionalProperties: true; skipProperties
+  # -- Additional environment variables from ConfigMaps or Secrets, using the
+  # Kubernetes `envFrom` list syntax
+  # @section -- Server
+  envFrom: []  # @schema itemAdditionalProperties: true
+  # -- Additional volumes, using the Kubernetes `volumes` syntax
+  # @section -- Server
+  volumes: []  # @schema itemAdditionalProperties: true
+  # -- Additional volume mounts, using the Kubernetes `volumeMounts` syntax
+  # @section -- Server
+  volumeMounts: []  # @schema itemAdditionalProperties: true
+  # -- Size limit of the `emptyDir` mounted at `/tmp`. Not measured. Empty for
+  # no limit
+  # @section -- Server
+  tmpSizeLimit: 1Gi
+  # -- Node labels for pod assignment
+  # @section -- Server
+  nodeSelector: {}  # @schema additionalProperties: true; skipProperties
+  # -- Tolerations for pod assignment
+  # @section -- Server
+  tolerations: []  # @schema itemAdditionalProperties: true
+  # -- Affinity rules for pod assignment
+  # @section -- Server
+  affinity: {}  # @schema additionalProperties: true; skipProperties
+  # -- Topology spread constraints for pod assignment
+  # @section -- Server
+  topologySpreadConstraints: []  # @schema itemAdditionalProperties: true
+  # -- Priority class name of the pod
+  # @section -- Server
+  priorityClassName: ""
+  # -- Seconds the pod gets to shut down before it is killed
+  # @section -- Server
+  terminationGracePeriodSeconds: 30
+  # -- Additional init containers, using the Kubernetes `initContainers`
+  # syntax. The list is rendered with `tpl`
+  # @section -- Server
+  initContainers: []  # @schema itemAdditionalProperties: true
 
+## @section Worker
+
+# The `worker` workload runs the background jobs (`umseitig worker`): imports,
+# previews, AI reading and exports. It is always one pod and has no Service.
 worker:
-  # the worker is always a single replica; it decodes large scans, so it asks for more memory
-  resources:
+  # -- Annotations to add to the worker pod
+  # @section -- Worker
+  podAnnotations: {}  # @schema additionalProperties: true; skipProperties
+  # -- Labels to add to the worker pod
+  # @section -- Worker
+  podLabels: {}  # @schema additionalProperties: true; skipProperties
+  # -- Pod-level security context. Runs as UID and GID `1000` like the image;
+  # `fsGroup` makes the data volume writable for that user. See
+  # [Value shapes](#value-shapes)
+  # @section -- Worker
+  podSecurityContext:  # @schema additionalProperties: true; skipProperties
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+  # -- Container-level security context. The root filesystem is read-only: the
+  # worker writes to the mounted volumes and `/tmp` only. See
+  # [Value shapes](#value-shapes)
+  # @section -- Worker
+  securityContext:  # @schema additionalProperties: true; skipProperties
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+  # -- CPU and memory requests and limits of the container. The worker decodes
+  # large scans, so it asks for more memory: the request is the steady state,
+  # the limit leaves room for the peaks of large exports. The CPU limit is not
+  # measured. See [Value shapes](#value-shapes)
+  # @section -- Worker
+  resources:  # @schema additionalProperties: true; skipProperties
     requests:
       cpu: 250m
       memory: 1280Mi
-  nodeSelector: {}
-  tolerations: []
-  # exec probe `umseitig worker --check-heartbeat`; switch off for images without it
-  livenessProbe:
-    enabled: true
-  # time to finish the current job after SIGTERM before the pod is killed
-  terminationGracePeriodSeconds: 120
-
-# Prometheus Operator ServiceMonitor for /metrics; needs secret.metricsToken or an existingSecret with metrics-token
-metrics:
-  serviceMonitor:
-    enabled: false
-    interval: 30s
-    # extra labels, e.g. the release label your Prometheus selects on
-    labels: {}
-
-# the migration job that runs before each upgrade
-migrate:
-  resources:
-    requests:
-      cpu: 50m
-      memory: 128Mi
-  nodeSelector: {}
-  tolerations: []
-
-service:
-  type: ClusterIP
-  port: 8080
-
-ingress:
-  enabled: false
-  className: ""
-  annotations: {}
-  host: umseitig.example.com
-  # name of a TLS Secret; empty serves plain HTTP
-  tlsSecretName: ""
-  # with className nginx the annotation nginx.ingress.kubernetes.io/proxy-body-size is set to this
-  # (uploads are larger than the controller's 1m default) unless annotations already set it
-  proxyBodySize: 1g
-
-# /data: originals, previews and temporary uploads
-persistence:
-  size: 20Gi
-  storageClass: ""
-  # app and worker share the volume: use ReadWriteMany, or keep ReadWriteOnce and the
-  # worker is placed on the node of the app pod
-  accessModes: [ReadWriteOnce]
-  # use a claim that already exists instead of creating one
-  existingClaim: ""
-
-# watched import folders (/import) and the folder export target (/export):
-# an existing claim or a host path; without either the folder is an emptyDir that is lost with the pod
-import:
-  existingClaim: ""
-  hostPath: ""
-export:
-  existingClaim: ""
-  hostPath: ""
-
-# bundled model server (llama.cpp): starts the server and sets UMSEITIG_MODEL_URL and
-# UMSEITIG_MODEL_NAME, which make it the default reader of the app; the first start downloads about
-# 5.6 GB into the volume. Set enabled to false to run without AI reading.
-models:
-  enabled: true
-  # cpu, vulkan (Intel and AMD GPUs) or cuda (NVIDIA)
-  variant: cpu
-  image:
-    repository: ghcr.io/ggml-org/llama.cpp
-    # renovate: datasource=github-releases depName=ggml-org/llama.cpp
-    release: v1.2.0
-  model:
-    # both files pinned to one commit of the model repository; llama.cpp cannot check a hash, the
-    # sha256 of the files are in the README of the chart
-    url: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf
-    mmprojUrl: https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/mmproj-F16.gguf
-  # model name the app sends in its requests (UMSEITIG_MODEL_NAME)
-  alias: gemma-4-e4b
-  contextSize: 16384
-  extraArgs: []
-  # allow only the app and worker pods to reach the server (the server itself has no authentication);
-  # needs a CNI that enforces NetworkPolicy
-  networkPolicy:
-    enabled: false
-  service:
-    port: 8080
-  persistence:
-    size: 20Gi
-    storageClass: ""
-    existingClaim: ""
-  resources:
-    requests:
+    limits:
       cpu: "2"
-      memory: 8Gi
-  # for a GPU: request it under resources.limits (e.g. nvidia.com/gpu: 1 or gpu.intel.com/i915: 1),
-  # and set a runtimeClassName such as nvidia if the cluster needs one
-  runtimeClassName: ""
-  nodeSelector: {}
-  tolerations: []
+      memory: 3Gi
+  # -- Startup probe configuration. `null` disables the probe. The default is
+  # `null`: the worker has no Service and the liveness probe tolerates the
+  # wait for migrations. See [Value shapes](#value-shapes)
+  # @section -- Worker
+  startupProbe: null  # @schema type:[object,null]; additionalProperties: true; skipProperties
+  # -- Liveness probe configuration. `null` disables the probe. It runs
+  # `umseitig worker --check-heartbeat`, which fails if the worker has not
+  # beaten for a while. See [Value shapes](#value-shapes)
+  # @section -- Worker
+  livenessProbe:  # @schema additionalProperties: true; skipProperties
+    exec:
+      command:
+        - umseitig
+        - worker
+        - --check-heartbeat
+    initialDelaySeconds: 60
+    periodSeconds: 30
+    timeoutSeconds: 10
+    failureThreshold: 3
+  # -- Readiness probe configuration. `null` disables the probe. The default
+  # is `null`: the worker has no Service. See [Value shapes](#value-shapes)
+  # @section -- Worker
+  readinessProbe: null  # @schema type:[object,null]; additionalProperties: true; skipProperties
+  # -- Additional environment variables as a map of variable name to a value, or
+  # to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name:
+  # my-secret, key: my-key}}`. An entry replaces the chart's variable of the
+  # same name, e.g. `UMSEITIG_IMPORT_POLLING: "true"` for import folders on NFS
+  # or SMB
+  # @section -- Worker
+  env: {}  # @schema additionalProperties: true; skipProperties
+  # -- Additional environment variables from ConfigMaps or Secrets, using the
+  # Kubernetes `envFrom` list syntax
+  # @section -- Worker
+  envFrom: []  # @schema itemAdditionalProperties: true
+  # -- Additional volumes, using the Kubernetes `volumes` syntax
+  # @section -- Worker
+  volumes: []  # @schema itemAdditionalProperties: true
+  # -- Additional volume mounts, using the Kubernetes `volumeMounts` syntax
+  # @section -- Worker
+  volumeMounts: []  # @schema itemAdditionalProperties: true
+  # -- Size limit of the `emptyDir` mounted at `/tmp`, where the worker decodes
+  # large scans. Not measured. Empty for no limit
+  # @section -- Worker
+  tmpSizeLimit: 2Gi
+  # -- Node labels for pod assignment
+  # @section -- Worker
+  nodeSelector: {}  # @schema additionalProperties: true; skipProperties
+  # -- Tolerations for pod assignment
+  # @section -- Worker
+  tolerations: []  # @schema itemAdditionalProperties: true
+  # -- Affinity rules for pod assignment. Empty with a `ReadWriteOnce` data
+  # volume places the worker on the node of a server pod
+  # @section -- Worker
+  affinity: {}  # @schema additionalProperties: true; skipProperties
+  # -- Topology spread constraints for pod assignment
+  # @section -- Worker
+  topologySpreadConstraints: []  # @schema itemAdditionalProperties: true
+  # -- Priority class name of the pod
+  # @section -- Worker
+  priorityClassName: ""
+  # -- Seconds the pod gets to finish the current job after `SIGTERM` before it
+  # is killed
+  # @section -- Worker
+  terminationGracePeriodSeconds: 120
+  # -- Additional init containers, using the Kubernetes `initContainers`
+  # syntax. The list is rendered with `tpl`
+  # @section -- Worker
+  initContainers: []  # @schema itemAdditionalProperties: true

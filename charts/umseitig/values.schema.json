@@ -1,460 +1,704 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "definitions": {
-    "folder": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "existingClaim": {
-          "type": "string"
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "baseUrl": {
+            "description": "Public address as opened in the browser (`UMSEITIG_BASE_URL`). Required for SSO and for secure cookies, use `https` behind an ingress",
+            "type": "string"
         },
-        "hostPath": {
-          "type": "string"
-        }
-      }
-    }
-  },
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "image": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "repository"
-      ],
-      "properties": {
-        "repository": {
-          "type": "string",
-          "minLength": 1
+        "extraManifests": {
+            "description": "Extra Kubernetes manifests to deploy alongside the chart. Each entry is a string or a map and is rendered with `tpl`",
+            "type": "array"
         },
-        "tag": {
-          "type": "string"
+        "fullnameOverride": {
+            "description": "Override the full resource name",
+            "type": "string"
         },
-        "digest": {
-          "type": "string",
-          "pattern": "^(sha256:[a-f0-9]{64})?$"
-        },
-        "pullPolicy": {
-          "enum": [
-            "",
-            "Always",
-            "IfNotPresent",
-            "Never"
-          ]
-        }
-      }
-    },
-    "imagePullSecrets": {
-      "type": "array"
-    },
-    "fullnameOverride": {
-      "type": "string"
-    },
-    "baseUrl": {
-      "type": "string"
-    },
-    "trustedProxies": {
-      "type": "string"
-    },
-    "timezone": {
-      "type": "string",
-      "minLength": 1
-    },
-    "secret": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "existingSecret": {
-          "type": "string"
-        },
-        "secretKey": {
-          "type": "string"
-        },
-        "databaseUrl": {
-          "type": "string"
-        },
-        "oidcClientSecret": {
-          "type": "string"
-        },
-        "metricsToken": {
-          "type": "string"
-        }
-      },
-      "anyOf": [
-        {
-          "required": [
-            "existingSecret"
-          ],
-          "properties": {
-            "existingSecret": {
-              "minLength": 1
-            }
-          }
-        },
-        {
-          "required": [
-            "secretKey",
-            "databaseUrl"
-          ],
-          "properties": {
-            "secretKey": {
-              "minLength": 32
-            },
-            "databaseUrl": {
-              "pattern": "^postgres(ql)?(\\+[a-z0-9]+)?://"
-            }
-          }
-        }
-      ]
-    },
-    "oidc": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "issuer": {
-          "type": "string"
-        },
-        "clientId": {
-          "type": "string"
-        },
-        "scopes": {
-          "type": "string"
-        },
-        "groupsClaim": {
-          "type": "string"
-        },
-        "adminGroups": {
-          "type": "string"
-        },
-        "editorGroups": {
-          "type": "string"
-        },
-        "viewerGroups": {
-          "type": "string"
-        },
-        "buttonLabel": {
-          "type": "string"
-        }
-      }
-    },
-    "extraEnv": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "name"
-        ]
-      }
-    },
-    "podAnnotations": {
-      "type": "object"
-    },
-    "podSecurityContext": {
-      "type": "object"
-    },
-    "securityContext": {
-      "type": "object"
-    },
-    "app": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "replicas": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "resources": {
-          "type": "object"
-        },
-        "nodeSelector": {
-          "type": "object"
-        },
-        "tolerations": {
-          "type": "array"
-        }
-      }
-    },
-    "worker": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "resources": {
-          "type": "object"
-        },
-        "nodeSelector": {
-          "type": "object"
-        },
-        "tolerations": {
-          "type": "array"
-        },
-        "livenessProbe": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            }
-          }
-        },
-        "terminationGracePeriodSeconds": {
-          "type": "integer",
-          "minimum": 0
-        }
-      }
-    },
-    "metrics": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "serviceMonitor": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "interval": {
-              "type": "string",
-              "minLength": 1
-            },
-            "labels": {
-              "type": "object"
-            }
-          }
-        }
-      }
-    },
-    "migrate": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "resources": {
-          "type": "object"
-        },
-        "nodeSelector": {
-          "type": "object"
-        },
-        "tolerations": {
-          "type": "array"
-        }
-      }
-    },
-    "service": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "type": {
-          "enum": [
-            "ClusterIP",
-            "NodePort",
-            "LoadBalancer"
-          ]
-        },
-        "port": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 65535
-        }
-      }
-    },
-    "ingress": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "className": {
-          "type": "string"
-        },
-        "annotations": {
-          "type": "object"
-        },
-        "host": {
-          "type": "string",
-          "minLength": 1
-        },
-        "tlsSecretName": {
-          "type": "string"
-        },
-        "proxyBodySize": {
-          "type": "string"
-        }
-      }
-    },
-    "persistence": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "size": {
-          "type": "string",
-          "minLength": 1
-        },
-        "storageClass": {
-          "type": "string"
-        },
-        "existingClaim": {
-          "type": "string"
-        },
-        "accessModes": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "enum": [
-              "ReadWriteOnce",
-              "ReadWriteMany"
+        "global": {
+            "description": "Global values shared between all subcharts",
+            "$comment": "Added automatically by 'helm schema' to allow this chart to be used as a Helm dependency, as this schema would otherwise not allow Helm's special 'global' values key.",
+            "type": [
+                "object",
+                "null"
             ]
-          }
-        }
-      }
-    },
-    "import": {
-      "$ref": "#/definitions/folder"
-    },
-    "export": {
-      "$ref": "#/definitions/folder"
-    },
-    "models": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "variant": {
-          "enum": [
-            "cpu",
-            "vulkan",
-            "cuda"
-          ]
         },
         "image": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "repository": {
-              "type": "string",
-              "minLength": 1
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "description": "Image digest (`sha256:…`) that pins the image: the image is `repository@digest` and the tag is ignored",
+                    "type": "string",
+                    "pattern": "^(sha256:[a-f0-9]{64})?$"
+                },
+                "pullPolicy": {
+                    "description": "Image pull policy. Empty uses `Always` for the moving `edge` tag and `IfNotPresent` otherwise",
+                    "type": "string",
+                    "enum": [
+                        "",
+                        "Always",
+                        "IfNotPresent",
+                        "Never"
+                    ]
+                },
+                "repository": {
+                    "description": "Container image repository of the server and the worker",
+                    "type": "string"
+                },
+                "tag": {
+                    "description": "Image tag. Defaults to the chart's `appVersion` if not set",
+                    "type": "string"
+                }
             },
-            "release": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
+            "additionalProperties": false
         },
-        "model": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "url": {
-              "type": "string",
-              "minLength": 1
+        "imagePullSecrets": {
+            "description": "Secrets for pulling images from a private registry",
+            "type": "array",
+            "items": {
+                "additionalProperties": true
+            }
+        },
+        "metricsToken": {
+            "description": "Bearer token for `/metrics` (`UMSEITIG_METRICS_TOKEN`), e.g. the output of `openssl rand -base64 32`. `/metrics` answers 404 while it is not set. See [Value shapes](#value-shapes)",
+            "type": "object",
+            "properties": {
+                "secretKeyRef": {
+                    "type": "object",
+                    "properties": {
+                        "key": {
+                            "type": "string"
+                        },
+                        "name": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "value": {
+                    "type": "string"
+                }
             },
-            "mmprojUrl": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
+            "additionalProperties": false
         },
-        "alias": {
-          "type": "string",
-          "minLength": 1
-        },
-        "contextSize": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "extraArgs": {
-          "type": "array",
-          "items": {
+        "nameOverride": {
+            "description": "Override the chart name",
             "type": "string"
-          }
         },
-        "networkPolicy": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            }
-          }
-        },
-        "service": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535
-            }
-          }
+        "oidc": {
+            "type": "object",
+            "properties": {
+                "adminGroups": {
+                    "description": "Comma-separated groups whose members become admins (`UMSEITIG_OIDC_ADMIN_GROUPS`)",
+                    "type": "string"
+                },
+                "buttonLabel": {
+                    "description": "Text of the sign-in button (`UMSEITIG_OIDC_BUTTON_LABEL`)",
+                    "type": "string"
+                },
+                "clientId": {
+                    "description": "Client ID (`UMSEITIG_OIDC_CLIENT_ID`). See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "properties": {
+                        "secretKeyRef": {
+                            "type": "object",
+                            "properties": {
+                                "key": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "value": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "clientSecret": {
+                    "description": "Client secret (`UMSEITIG_OIDC_CLIENT_SECRET`). See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "properties": {
+                        "secretKeyRef": {
+                            "type": "object",
+                            "properties": {
+                                "key": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "value": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "editorGroups": {
+                    "description": "Comma-separated groups whose members become editors (`UMSEITIG_OIDC_EDITOR_GROUPS`)",
+                    "type": "string"
+                },
+                "groupsClaim": {
+                    "description": "Claim with the user's groups (`UMSEITIG_OIDC_GROUPS_CLAIM`). Empty uses the app's default",
+                    "type": "string"
+                },
+                "issuer": {
+                    "description": "Issuer URL of the OpenID Connect provider (`UMSEITIG_OIDC_ISSUER`). Empty does not set the variable",
+                    "type": "string"
+                },
+                "scopes": {
+                    "description": "Scopes the app asks for (`UMSEITIG_OIDC_SCOPES`). Empty uses the app's default",
+                    "type": "string"
+                },
+                "viewerGroups": {
+                    "description": "Comma-separated groups whose members become viewers (`UMSEITIG_OIDC_VIEWER_GROUPS`)",
+                    "type": "string"
+                }
+            },
+            "additionalProperties": false
         },
         "persistence": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "size": {
-              "type": "string",
-              "minLength": 1
-            },
-            "storageClass": {
-              "type": "string"
-            },
-            "existingClaim": {
-              "type": "string"
-            }
-          }
-        },
-        "resources": {
-          "type": "object"
-        },
-        "runtimeClassName": {
-          "type": "string"
-        },
-        "nodeSelector": {
-          "type": "object"
-        },
-        "tolerations": {
-          "type": "array"
-        }
-      }
-    }
-  },
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "persistence": {
+            "type": "object",
             "properties": {
-              "accessModes": {
-                "contains": {
-                  "const": "ReadWriteMany"
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "accessModes": {
+                            "description": "Access modes of the PersistentVolumeClaim. `ReadWriteMany` lets the server and the worker run on different nodes. Without it the worker is placed on the node of a server pod",
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "annotations": {
+                            "description": "Annotations to add to the PersistentVolumeClaim. The default keeps the volume when the release is uninstalled",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "enabled": {
+                            "description": "Create a PersistentVolumeClaim for the data volume, mounted at `/data` by the server and the worker. It holds the originals, previews and temporary uploads. It is shared by both workloads, so `enabled: false` requires `existingClaim`",
+                            "type": "boolean"
+                        },
+                        "existingClaim": {
+                            "description": "Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl`",
+                            "type": "string"
+                        },
+                        "labels": {
+                            "description": "Labels to add to the PersistentVolumeClaim",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "size": {
+                            "description": "Size of the PersistentVolumeClaim",
+                            "type": "string"
+                        },
+                        "storageClass": {
+                            "description": "Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: \"\"`",
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "export": {
+                    "type": "object",
+                    "properties": {
+                        "accessModes": {
+                            "description": "Access modes of the PersistentVolumeClaim",
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "annotations": {
+                            "description": "Annotations to add to the PersistentVolumeClaim, e.g. `helm.sh/resource-policy: keep` to keep it when the release is uninstalled",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "enabled": {
+                            "description": "Create a PersistentVolumeClaim for the folder export target, mounted at `/export`. If `false` and `existingClaim` is not set, an `emptyDir` is used that is lost with the pod",
+                            "type": "boolean"
+                        },
+                        "existingClaim": {
+                            "description": "Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl`",
+                            "type": "string"
+                        },
+                        "labels": {
+                            "description": "Labels to add to the PersistentVolumeClaim",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "size": {
+                            "description": "Size of the PersistentVolumeClaim",
+                            "type": "string"
+                        },
+                        "sizeLimit": {
+                            "description": "Size limit of the `emptyDir` used if `enabled` is `false` and `existingClaim` is not set",
+                            "type": "string"
+                        },
+                        "storageClass": {
+                            "description": "Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: \"\"`",
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "import": {
+                    "type": "object",
+                    "properties": {
+                        "accessModes": {
+                            "description": "Access modes of the PersistentVolumeClaim",
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "annotations": {
+                            "description": "Annotations to add to the PersistentVolumeClaim, e.g. `helm.sh/resource-policy: keep` to keep it when the release is uninstalled",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "enabled": {
+                            "description": "Create a PersistentVolumeClaim for the watched import folders, mounted at `/import`. If `false` and `existingClaim` is not set, an `emptyDir` is used that is lost with the pod",
+                            "type": "boolean"
+                        },
+                        "existingClaim": {
+                            "description": "Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl`",
+                            "type": "string"
+                        },
+                        "labels": {
+                            "description": "Labels to add to the PersistentVolumeClaim",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "size": {
+                            "description": "Size of the PersistentVolumeClaim",
+                            "type": "string"
+                        },
+                        "sizeLimit": {
+                            "description": "Size limit of the `emptyDir` used if `enabled` is `false` and `existingClaim` is not set",
+                            "type": "string"
+                        },
+                        "storageClass": {
+                            "description": "Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: \"\"`",
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
                 }
-              }
             },
-            "required": [
-              "accessModes"
-            ]
-          }
+            "additionalProperties": false
         },
-        "required": [
-          "persistence"
-        ]
-      },
-      "else": {
-        "properties": {
-          "app": {
+        "postgres": {
+            "type": "object",
             "properties": {
-              "replicas": {
-                "maximum": 1
-              }
-            }
-          }
+                "caSecretKeyRef": {
+                    "description": "Secret with the CA certificate (PEM) of the database server, as `name` and `key` (default `ca.crt`). Required for `verify-ca`; `verify-full` without it needs a publicly trusted certificate",
+                    "type": "object",
+                    "properties": {
+                        "key": {
+                            "type": "string"
+                        },
+                        "name": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "database": {
+                    "description": "Name of the database",
+                    "type": "string"
+                },
+                "host": {
+                    "description": "Host of the external PostgreSQL. Required, e.g. `umseitig-db-rw` for the read-write Service of a CloudNativePG cluster",
+                    "type": "string"
+                },
+                "password": {
+                    "description": "Database password, exposed to the pods as `DB_PASSWORD` and used in `UMSEITIG_DATABASE_URL`. Required. It must be URL-safe: avoid `@`, `:`, `/`, `?`, `#`, `%`, `[`, `]` and spaces. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "properties": {
+                        "secretKeyRef": {
+                            "type": "object",
+                            "properties": {
+                                "key": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "value": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "port": {
+                    "description": "Port of the database",
+                    "type": "integer"
+                },
+                "sslMode": {
+                    "description": "TLS mode of the database connection (libpq `sslmode`), one of `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`. Empty uses `require`. Set `disable` for a database without TLS",
+                    "type": "string",
+                    "enum": [
+                        "",
+                        "disable",
+                        "allow",
+                        "prefer",
+                        "require",
+                        "verify-ca",
+                        "verify-full"
+                    ]
+                },
+                "username": {
+                    "description": "Database user, exposed to the pods as `DB_USERNAME` and used in `UMSEITIG_DATABASE_URL`. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "properties": {
+                        "secretKeyRef": {
+                            "type": "object",
+                            "properties": {
+                                "key": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "value": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false
+        },
+        "secretKey": {
+            "description": "Key that encrypts the stored secrets such as Immich keys (`UMSEITIG_SECRET_KEY`). Required, at least 32 characters, e.g. the output of `openssl rand -base64 48`. Changing it makes the stored keys unreadable. See [Value shapes](#value-shapes)",
+            "type": "object",
+            "properties": {
+                "secretKeyRef": {
+                    "type": "object",
+                    "properties": {
+                        "key": {
+                            "type": "string"
+                        },
+                        "name": {
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "value": {
+                    "type": "string"
+                }
+            },
+            "additionalProperties": false
+        },
+        "server": {
+            "type": "object",
+            "properties": {
+                "affinity": {
+                    "description": "Affinity rules for pod assignment",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "env": {
+                    "description": "Additional environment variables as a map of variable name to a value, or to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name: my-secret, key: my-key}}`. An entry replaces the chart's variable of the same name. Use it for every `UMSEITIG_*` setting without its own key, e.g. `UMSEITIG_MAX_FILE_MB`",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "envFrom": {
+                    "description": "Additional environment variables from ConfigMaps or Secrets, using the Kubernetes `envFrom` list syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "initContainers": {
+                    "description": "Additional init containers, using the Kubernetes `initContainers` syntax. The list is rendered with `tpl`",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "livenessProbe": {
+                    "description": "Liveness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "nodeSelector": {
+                    "description": "Node labels for pod assignment",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podAnnotations": {
+                    "description": "Annotations to add to the server pods",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podLabels": {
+                    "description": "Labels to add to the server pods",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podSecurityContext": {
+                    "description": "Pod-level security context. Runs as UID and GID `1000` like the image; `fsGroup` makes the data volume writable for that user. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "priorityClassName": {
+                    "description": "Priority class name of the pod",
+                    "type": "string"
+                },
+                "readinessProbe": {
+                    "description": "Readiness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "replicaCount": {
+                    "description": "Number of server pod replicas. More than 1 needs `ReadWriteMany` `persistence.data` or an `existingClaim`",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "resources": {
+                    "description": "CPU and memory requests and limits of the container. Not measured: the requests are the idle usage seen in the compose setup, the limits leave room for uploads and exports. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "securityContext": {
+                    "description": "Container-level security context. The root filesystem is read-only: the server writes to the mounted volumes and `/tmp` only. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "service": {
+                    "type": "object",
+                    "properties": {
+                        "annotations": {
+                            "description": "Annotations to add to the Service",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "port": {
+                            "description": "Service port. The server listens on `8080`",
+                            "type": "integer"
+                        },
+                        "type": {
+                            "description": "Kubernetes Service type",
+                            "type": "string"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "startupProbe": {
+                    "description": "Startup probe configuration. `null` disables the probe. The server migrates the database before it listens, so the probe allows 10 minutes. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "strategy": {
+                    "description": "Deployment update strategy. Empty uses `RollingUpdate`",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "terminationGracePeriodSeconds": {
+                    "description": "Seconds the pod gets to shut down before it is killed",
+                    "type": "integer"
+                },
+                "tmpSizeLimit": {
+                    "description": "Size limit of the `emptyDir` mounted at `/tmp`. Not measured. Empty for no limit",
+                    "type": "string"
+                },
+                "tolerations": {
+                    "description": "Tolerations for pod assignment",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "topologySpreadConstraints": {
+                    "description": "Topology spread constraints for pod assignment",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "volumeMounts": {
+                    "description": "Additional volume mounts, using the Kubernetes `volumeMounts` syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "volumes": {
+                    "description": "Additional volumes, using the Kubernetes `volumes` syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                }
+            },
+            "additionalProperties": false
+        },
+        "serviceAccount": {
+            "type": "object",
+            "properties": {
+                "annotations": {
+                    "description": "Annotations to add to the service account",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "automount": {
+                    "description": "Automatically mount the service account's API credentials. Umseitig does not need the Kubernetes API",
+                    "type": "boolean"
+                },
+                "create": {
+                    "description": "Specifies whether a service account should be created",
+                    "type": "boolean"
+                },
+                "name": {
+                    "description": "Name of the service account to use. If not set and `create` is `true`, a name is generated using the fullname template",
+                    "type": "string"
+                }
+            },
+            "additionalProperties": false
+        },
+        "timezone": {
+            "description": "Time zone of the pods (`TZ`), see the [tz database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)",
+            "type": "string"
+        },
+        "trustedProxies": {
+            "description": "Comma-separated IPs or CIDRs of the reverse proxies whose `X-Forwarded-*` headers are trusted (`UMSEITIG_TRUSTED_PROXIES`). Set it behind an ingress, otherwise every user shares the proxy's IP for rate limits and logs",
+            "type": "string"
+        },
+        "worker": {
+            "type": "object",
+            "properties": {
+                "affinity": {
+                    "description": "Affinity rules for pod assignment. Empty with a `ReadWriteOnce` data volume places the worker on the node of a server pod",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "env": {
+                    "description": "Additional environment variables as a map of variable name to a value, or to a Kubernetes `valueFrom` object, e.g. `MY_SECRET: {secretKeyRef: {name: my-secret, key: my-key}}`. An entry replaces the chart's variable of the same name, e.g. `UMSEITIG_IMPORT_POLLING: \"true\"` for import folders on NFS or SMB",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "envFrom": {
+                    "description": "Additional environment variables from ConfigMaps or Secrets, using the Kubernetes `envFrom` list syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "initContainers": {
+                    "description": "Additional init containers, using the Kubernetes `initContainers` syntax. The list is rendered with `tpl`",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "livenessProbe": {
+                    "description": "Liveness probe configuration. `null` disables the probe. It runs `umseitig worker --check-heartbeat`, which fails if the worker has not beaten for a while. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "nodeSelector": {
+                    "description": "Node labels for pod assignment",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podAnnotations": {
+                    "description": "Annotations to add to the worker pod",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podLabels": {
+                    "description": "Labels to add to the worker pod",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "podSecurityContext": {
+                    "description": "Pod-level security context. Runs as UID and GID `1000` like the image; `fsGroup` makes the data volume writable for that user. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "priorityClassName": {
+                    "description": "Priority class name of the pod",
+                    "type": "string"
+                },
+                "readinessProbe": {
+                    "description": "Readiness probe configuration. `null` disables the probe. The default is `null`: the worker has no Service. See [Value shapes](#value-shapes)",
+                    "type": [
+                        "object",
+                        "null"
+                    ],
+                    "additionalProperties": true
+                },
+                "resources": {
+                    "description": "CPU and memory requests and limits of the container. The worker decodes large scans, so it asks for more memory: the request is the steady state, the limit leaves room for the peaks of large exports. The CPU limit is not measured. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "securityContext": {
+                    "description": "Container-level security context. The root filesystem is read-only: the worker writes to the mounted volumes and `/tmp` only. See [Value shapes](#value-shapes)",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "startupProbe": {
+                    "description": "Startup probe configuration. `null` disables the probe. The default is `null`: the worker has no Service and the liveness probe tolerates the wait for migrations. See [Value shapes](#value-shapes)",
+                    "type": [
+                        "object",
+                        "null"
+                    ],
+                    "additionalProperties": true
+                },
+                "terminationGracePeriodSeconds": {
+                    "description": "Seconds the pod gets to finish the current job after `SIGTERM` before it is killed",
+                    "type": "integer"
+                },
+                "tmpSizeLimit": {
+                    "description": "Size limit of the `emptyDir` mounted at `/tmp`, where the worker decodes large scans. Not measured. Empty for no limit",
+                    "type": "string"
+                },
+                "tolerations": {
+                    "description": "Tolerations for pod assignment",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "topologySpreadConstraints": {
+                    "description": "Topology spread constraints for pod assignment",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "volumeMounts": {
+                    "description": "Additional volume mounts, using the Kubernetes `volumeMounts` syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                },
+                "volumes": {
+                    "description": "Additional volumes, using the Kubernetes `volumes` syntax",
+                    "type": "array",
+                    "items": {
+                        "additionalProperties": true
+                    }
+                }
+            },
+            "additionalProperties": false
         }
-      }
-    }
-  ]
+    },
+    "additionalProperties": false
 }

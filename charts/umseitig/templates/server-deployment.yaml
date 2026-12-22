@@ -1,0 +1,199 @@
+{{- include "umseitig.validateValues" . }}
+{{- $c := .Values.server }}
+{{- $env := $c.env | default dict }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "umseitig.fullname" . }}-server
+  labels:
+    {{- include "umseitig.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ $c.replicaCount }}
+  {{- with $c.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "umseitig.componentSelectorLabels" (dict "root" $ "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with $c.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "umseitig.componentSelectorLabels" (dict "root" $ "component" "server") | nindent 8 }}
+        {{- with $c.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "umseitig.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      {{- with $c.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds }}
+      {{- with $c.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      {{- with $c.initContainers }}
+      initContainers:
+        {{- tpl (toYaml .) $ | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          {{- with $c.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          image: {{ include "umseitig.image" . | quote }}
+          imagePullPolicy: {{ include "umseitig.pullPolicy" . }}
+          command:
+            - umseitig
+            - serve
+            - --no-worker
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          {{- with $c.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- if not (hasKey $env "UMSEITIG_SECRET_KEY") }}
+            - name: UMSEITIG_SECRET_KEY
+              valueFrom:
+                {{- include "umseitig.secretKeyRef" (dict "root" $ "secret" .Values.secretKey "path" "secretKey" "key" "secret-key" "managedName" (include "umseitig.appSecretName" $)) | nindent 16 }}
+            {{- end }}
+            {{- if not (hasKey $env "DB_USERNAME") }}
+            - name: DB_USERNAME
+              {{- include "umseitig.databaseUsernameEnv" . | nindent 14 }}
+            {{- end }}
+            {{- if not (hasKey $env "DB_PASSWORD") }}
+            - name: DB_PASSWORD
+              {{- include "umseitig.databasePasswordEnv" . | nindent 14 }}
+            {{- end }}
+            {{- if not (hasKey $env "UMSEITIG_DATABASE_URL") }}
+            - name: UMSEITIG_DATABASE_URL
+              value: {{ include "umseitig.databaseUrl" . | quote }}
+            {{- end }}
+            {{- if and (include "umseitig.secretConfigured" .Values.metricsToken) (not (hasKey $env "UMSEITIG_METRICS_TOKEN")) }}
+            - name: UMSEITIG_METRICS_TOKEN
+              valueFrom:
+                {{- include "umseitig.secretKeyRef" (dict "root" $ "secret" .Values.metricsToken "path" "metricsToken" "key" "metrics-token" "managedName" (include "umseitig.appSecretName" $)) | nindent 16 }}
+            {{- end }}
+            {{- if and (include "umseitig.secretConfigured" .Values.oidc.clientId) (not (hasKey $env "UMSEITIG_OIDC_CLIENT_ID")) }}
+            - name: UMSEITIG_OIDC_CLIENT_ID
+              valueFrom:
+                {{- include "umseitig.secretKeyRef" (dict "root" $ "secret" .Values.oidc.clientId "path" "oidc.clientId" "key" "client-id" "managedName" (include "umseitig.oidcSecretName" $)) | nindent 16 }}
+            {{- end }}
+            {{- if and (include "umseitig.secretConfigured" .Values.oidc.clientSecret) (not (hasKey $env "UMSEITIG_OIDC_CLIENT_SECRET")) }}
+            - name: UMSEITIG_OIDC_CLIENT_SECRET
+              valueFrom:
+                {{- include "umseitig.secretKeyRef" (dict "root" $ "secret" .Values.oidc.clientSecret "path" "oidc.clientSecret" "key" "client-secret" "managedName" (include "umseitig.oidcSecretName" $)) | nindent 16 }}
+            {{- end }}
+            {{- range $key, $var := dict "issuer" "ISSUER" "scopes" "SCOPES" "groupsClaim" "GROUPS_CLAIM" "adminGroups" "ADMIN_GROUPS" "editorGroups" "EDITOR_GROUPS" "viewerGroups" "VIEWER_GROUPS" "buttonLabel" "BUTTON_LABEL" }}
+            {{- $value := index $.Values.oidc $key }}
+            {{- if and $value (not (hasKey $env (printf "UMSEITIG_OIDC_%s" $var))) }}
+            - name: UMSEITIG_OIDC_{{ $var }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if not (hasKey $env "TZ") }}
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
+            {{- end }}
+            {{- if not (hasKey $env "ORT_DISABLE_TELEMETRY") }}
+            - name: ORT_DISABLE_TELEMETRY
+              value: "1"
+            {{- end }}
+            {{- if and .Values.baseUrl (not (hasKey $env "UMSEITIG_BASE_URL")) }}
+            - name: UMSEITIG_BASE_URL
+              value: {{ .Values.baseUrl | quote }}
+            {{- end }}
+            {{- if and .Values.trustedProxies (not (hasKey $env "UMSEITIG_TRUSTED_PROXIES")) }}
+            - name: UMSEITIG_TRUSTED_PROXIES
+              value: {{ .Values.trustedProxies | quote }}
+            {{- end }}
+            {{- with $env }}
+            {{- include "umseitig.env" (dict "env" . "root" $) | nindent 12 }}
+            {{- end }}
+          {{- with $c.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: import
+              mountPath: /import
+            - name: export
+              mountPath: /export
+            - name: tmp
+              mountPath: /tmp
+            {{- if include "umseitig.databaseCaMounted" . }}
+            - name: db-ca
+              mountPath: /etc/umseitig/db-ca
+              readOnly: true
+            {{- end }}
+            {{- with $c.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: data
+          {{- include "umseitig.volumeSource" (dict "root" $ "name" "data" "shared" true) | nindent 10 }}
+        - name: import
+          {{- include "umseitig.volumeSource" (dict "root" $ "name" "import" "shared" false) | nindent 10 }}
+        - name: export
+          {{- include "umseitig.volumeSource" (dict "root" $ "name" "export" "shared" false) | nindent 10 }}
+        - name: tmp
+          {{- include "umseitig.emptyDir" $c.tmpSizeLimit | nindent 10 }}
+        {{- if include "umseitig.databaseCaMounted" . }}
+        - name: db-ca
+          secret:
+            secretName: {{ include "umseitig.databaseCaSecretName" . }}
+            items:
+              - key: {{ include "umseitig.databaseCaSecretKey" . }}
+                path: ca.crt
+        {{- end }}
+        {{- with $c.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

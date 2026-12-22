@@ -1,0 +1,57 @@
+{{ template "chart.header" . }}
+{{ template "chart.deprecationWarning" . }}
+
+{{ template "chart.badgesSection" . }}
+
+{{ template "chart.description" . }}
+
+{{ template "chart.homepageLine" . }}
+
+{{ template "chart.maintainersSection" . }}
+
+{{ template "chart.sourcesSection" . }}
+
+{{ template "chart.requirementsSection" . }}
+
+Umseitig is a self-hosted app for scanned paper photos. The chart runs the server and the worker as separate Deployments and needs an external PostgreSQL.
+
+## Prerequisites
+
+### Required with the default values
+
+| Operator | Needed for | Avoid it with |
+|----------|------------|---------------|
+| none | | |
+
+### Optional
+
+| Operator or CRDs | Needed for |
+|------------------|------------|
+| [Prometheus Operator](https://prometheus-operator.dev/) CRDs | `serviceMonitor.enabled` |
+
+The chart needs an external PostgreSQL (`postgres.host`) and a storage class with `ReadWriteMany` for the default `persistence.data`. Set `persistence.data.accessModes` to `ReadWriteOnce` otherwise.
+
+## Value shapes
+
+### Secret settings
+
+A secret setting has the keys `value` and `secretKeyRef` (`name` and `key`). The first one that is set wins:
+
+1. `secretKeyRef.name`: the chart reads the key `secretKeyRef.key` of your Secret. `key` is required, `name` and `key` are rendered with `tpl`.
+2. `value`: plain text, stored in a Secret the chart manages and referenced through `secretKeyRef`. It is never written into the pod spec.
+
+A required setting that has neither fails rendering and names the key and the options. Prefer `secretKeyRef`: a `value` is stored in the Helm release.
+
+### Probes
+
+`livenessProbe`, `readinessProbe` and `startupProbe` take a Kubernetes probe object and are documented once as a whole. `null` disables a probe; an empty object (`{}`) does not, because Helm merges it into the default. Helm merges maps, so a probe type in your values is added to the default one: set the default type to `null` to replace it.
+
+### Resources
+
+`resources` takes the Kubernetes `resources` object. The defaults set requests and a memory limit, plus a CPU limit of whole cores (at least `1`). Set a key to `null` to remove it.
+
+### Security contexts
+
+`podSecurityContext` and `securityContext` take the Kubernetes security context objects. The defaults run as a non-root user with all capabilities dropped and the `RuntimeDefault` seccomp profile. Helm merges maps: set a key to `null` to remove it, or the whole value to `null`.
+
+{{ template "chart.valuesSectionMd" . }}

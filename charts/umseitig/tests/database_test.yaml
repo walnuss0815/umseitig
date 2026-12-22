@@ -1,0 +1,225 @@
+suite: database
+release:
+  name: test
+set:
+  secretKey.value: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  postgres.host: db
+  postgres.password.value: pw
+templates:
+  - server-deployment.yaml
+  - worker-deployment.yaml
+  - secret.yaml
+tests:
+  - it: default requires TLS
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[1]
+          value:
+            name: DB_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: test-umseitig-postgresql-credentials
+                key: username
+        template: server-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env[2]
+          value:
+            name: DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: test-umseitig-postgresql-credentials
+                key: password
+        template: server-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env[3]
+          value:
+            name: UMSEITIG_DATABASE_URL
+            value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=require"
+        template: server-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env[3]
+          value:
+            name: UMSEITIG_DATABASE_URL
+            value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=require"
+        template: worker-deployment.yaml
+      - equal:
+          path: data.username
+          value: dW1zZWl0aWc=
+        template: secret.yaml
+        documentSelector:
+          path: metadata.name
+          value: test-umseitig-postgresql-credentials
+      - equal:
+          path: data.password
+          value: cHc=
+        template: secret.yaml
+        documentSelector:
+          path: metadata.name
+          value: test-umseitig-postgresql-credentials
+
+  - it: sslMode disable
+    set:
+      postgres.sslMode: disable
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[3].value
+          value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=disable"
+        template: server-deployment.yaml
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: db-ca
+            secret:
+              secretName: db-ca
+              items:
+                - key: ca.crt
+                  path: ca.crt
+        template: server-deployment.yaml
+
+  - it: verify-full without a CA trusts the system store
+    set:
+      postgres.sslMode: verify-full
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[3].value
+          value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=verify-full&sslrootcert=system"
+        template: server-deployment.yaml
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == 'db-ca')]
+        template: server-deployment.yaml
+
+  - it: verify-ca with a CA mounts it
+    set:
+      postgres.sslMode: verify-ca
+      postgres.caSecretKeyRef: {name: db-ca}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[3].value
+          value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=verify-ca&sslrootcert=/etc/umseitig/db-ca/ca.crt"
+        template: server-deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: db-ca
+            secret:
+              secretName: db-ca
+              items:
+                - key: ca.crt
+                  path: ca.crt
+        template: server-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: db-ca
+            mountPath: /etc/umseitig/db-ca
+            readOnly: true
+        template: server-deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: db-ca
+            secret:
+              secretName: db-ca
+              items:
+                - key: ca.crt
+                  path: ca.crt
+        template: worker-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: db-ca
+            mountPath: /etc/umseitig/db-ca
+            readOnly: true
+        template: worker-deployment.yaml
+
+  - it: the CA key can be set
+    set:
+      postgres.sslMode: verify-full
+      postgres.caSecretKeyRef: {name: db-ca, key: root.pem}
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: db-ca
+            secret:
+              secretName: db-ca
+              items:
+                - key: root.pem
+                  path: ca.crt
+        template: server-deployment.yaml
+
+  - it: port and database
+    set:
+      postgres.port: 6432
+      postgres.database: photos
+      postgres.sslMode: disable
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[3].value
+          value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:6432/photos?sslmode=disable"
+        template: server-deployment.yaml
+
+  - it: username from a Secret
+    set:
+      postgres.username:
+        value: ""
+        secretKeyRef: {name: u, key: n}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[1]
+          value:
+            name: DB_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: u
+                key: n
+        template: server-deployment.yaml
+      - notExists:
+          path: data.username
+        template: secret.yaml
+        documentSelector:
+          path: metadata.name
+          value: test-umseitig-postgresql-credentials
+      - equal:
+          path: data.password
+          value: cHc=
+        template: secret.yaml
+        documentSelector:
+          path: metadata.name
+          value: test-umseitig-postgresql-credentials
+
+  - it: password from a Secret
+    set:
+      postgres.password:
+        value: ""
+        secretKeyRef: {name: p, key: w}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[2]
+          value:
+            name: DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: p
+                key: w
+        template: worker-deployment.yaml
+
+  - it: env replaces the URL
+    set:
+      server.env:
+        UMSEITIG_DATABASE_URL:
+          secretKeyRef: {name: url, key: url}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_DATABASE_URL')]
+          value:
+            name: UMSEITIG_DATABASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: url
+                key: url
+        template: server-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_DATABASE_URL')].value
+          value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=require"
+        template: worker-deployment.yaml

@@ -8,3 +8,4 @@ kubeVersion: ">=1.28.0-0"
 home: https://github.com/walnuss0815/umseitig
 sources:
   - https://github.com/walnuss0815/umseitig
+  - https://github.com/walnuss0815/umseitig/tree/main/charts/umseitig

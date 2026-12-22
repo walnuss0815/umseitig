@@ -25,6 +25,16 @@ env:
   # sha256 of kubeconform-linux-amd64.tar.gz for KUBECONFORM_VERSION, from its CHECKSUMS file.
   # Renovate bumps the version only: update this line by hand in the same PR (the install step fails on a mismatch).
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  # renovate: datasource=github-releases depName=helm-unittest/helm-unittest
+  HELM_UNITTEST_VERSION: v1.3.0
+  # renovate: datasource=github-releases depName=losisin/helm-values-schema-json
+  HELM_SCHEMA_VERSION: v2.6.1
+  # renovate: datasource=github-releases depName=norwoodj/helm-docs
+  HELM_DOCS_VERSION: v1.16.1
+  # sha256 of helm-docs_<version>_Linux_x86_64.tar.gz for HELM_DOCS_VERSION, from its checksums file.
+  # Renovate bumps the version only: update this line by hand in the same PR (the install step fails on a mismatch).
+  HELM_DOCS_SHA256: cb5c16ef31b591c4cfe9c11ff164ec4df9edb9f62c479bfac32749a6af496f8a
+  KUBERNETES_VERSIONS: 1.35.0 1.36.0 1.37.0
   # renovate: datasource=github-releases depName=aquasecurity/trivy
   TRIVY_VERSION: v0.77.0
 
@@ -215,7 +225,7 @@ jobs:
 
   chart:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
@@ -228,39 +238,16 @@ jobs:
           echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/kubeconform.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/kubeconform.tgz" -C "$RUNNER_TEMP" kubeconform
           sudo install "$RUNNER_TEMP/kubeconform" /usr/local/bin/kubeconform
-      - run: helm lint charts/umseitig -f charts/umseitig/ci/values.yaml
-      - run: helm lint charts/umseitig -f charts/umseitig/ci/full-values.yaml
-      - name: Render and validate
+      - name: Install helm-docs and the Helm plugins
         run: |
-          # the ServiceMonitor CRD has no schema in kubeconform's default catalog
-          for values in values full-values; do
-            helm template umseitig charts/umseitig -f "charts/umseitig/ci/$values.yaml" \
-              | kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.35.0
-          done
-      - name: The schema rejects a missing or SQLite database
-        run: |
-          expect_schema_error() {
-            if out=$(helm template umseitig charts/umseitig "$@" 2>&1); then
-              echo "helm template accepted: $*" >&2
-              exit 1
-            fi
-            grep -q "values don't meet the specifications of the schema" <<<"$out" || { echo "$out" >&2; exit 1; }
-          }
-          expect_schema_error
-          expect_schema_error --set secret.secretKey=0123456789abcdef0123456789abcdef \
-            --set secret.databaseUrl=sqlite:////data/umseitig.db
-          expect_schema_error --set secret.existingSecret=mine --set oidc.clientSecret=plain
-          expect_schema_error --set secret.existingSecret=mine --set app.replicas=2
-          expect_schema_error --set secret.existingSecret=mine --set app.replicas=0
-          expect_schema_error --set secret.existingSecret=mine --set image.digest=latest
-      - name: The ServiceMonitor needs a metrics token
-        run: |
-          if out=$(helm template umseitig charts/umseitig -f charts/umseitig/ci/values.yaml \
-            --set secret.metricsToken= --set metrics.serviceMonitor.enabled=true 2>&1); then
-            echo "helm template accepted a ServiceMonitor without a token" >&2
-            exit 1
-          fi
-          grep -q "needs secret.metricsToken" <<<"$out" || { echo "$out" >&2; exit 1; }
+          curl -sSLf -o "$RUNNER_TEMP/helm-docs.tgz" \
+            "https://github.com/norwoodj/helm-docs/releases/download/${HELM_DOCS_VERSION}/helm-docs_${HELM_DOCS_VERSION#v}_Linux_x86_64.tar.gz"
+          echo "${HELM_DOCS_SHA256}  $RUNNER_TEMP/helm-docs.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm-docs.tgz" -C "$RUNNER_TEMP" helm-docs
+          sudo install "$RUNNER_TEMP/helm-docs" /usr/local/bin/helm-docs
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version "$HELM_UNITTEST_VERSION" --verify=false
+          helm plugin install https://github.com/losisin/helm-values-schema-json --version "$HELM_SCHEMA_VERSION" --verify=false
+      - run: scripts/check-chart.sh
 
   kind:
     needs: [chart]
@@ -282,7 +269,7 @@ jobs:
         run: |
           # first parent: the target branch of a pull request, the previous commit on main
           base=$(git rev-parse -q --verify HEAD^1 || true)
-          if [ -n "$base" ] && git cat-file -e "$base:charts/umseitig/Chart.yaml" 2>/dev/null; then
+          if [ -n "$base" ] && git cat-file -e "$base:charts/umseitig/ci/base-values.yaml" 2>/dev/null; then
             mkdir "$RUNNER_TEMP/base"
             git archive "$base" | tar -x -C "$RUNNER_TEMP/base"
             echo "chart=true" >> "$GITHUB_OUTPUT"
@@ -316,10 +303,6 @@ jobs:
             docker save "umseitig-ci:$tag" -o "$RUNNER_TEMP/$tag.tar"
             kind load image-archive "$RUNNER_TEMP/$tag.tar" --name umseitig
           done
-      - name: Install PostgreSQL
-        run: |
-          kubectl apply -f charts/umseitig/ci/postgres.yaml
-          kubectl rollout status deployment/postgres --timeout=180s
       - name: Install the previous build
         run: |
           # without a chart on the base, the current chart and image are installed first
@@ -330,25 +313,29 @@ jobs:
             chart=charts/umseitig
             tag="head"
           fi
-          helm install umseitig "$chart" -f "$chart/ci/values.yaml" --set "image.tag=$tag" --wait --timeout 5m
+          helm install umseitig "$chart" -f "$chart/ci/base-values.yaml" \
+            --set image.repository=umseitig-ci --set "image.tag=$tag" --set image.pullPolicy=Never --wait --timeout 10m
       - name: Seed a photo
         env:
           IMAGE: umseitig-ci:head
           STATE_DIR: ${{ runner.temp }}/smoke
         run: bash charts/umseitig/ci/smoke.sh seed
       - name: Upgrade to this build
-        run: helm upgrade umseitig charts/umseitig -f charts/umseitig/ci/values.yaml --set image.tag=head --wait --timeout 5m
+        run: |
+          helm upgrade umseitig charts/umseitig -f charts/umseitig/ci/base-values.yaml \
+            --set image.repository=umseitig-ci --set image.tag=head --set image.pullPolicy=Never --wait --timeout 10m
       - name: The photo is still there
         env:
           STATE_DIR: ${{ runner.temp }}/smoke
         run: bash charts/umseitig/ci/smoke.sh verify
+      - run: helm test umseitig --logs --timeout 3m
       - name: Show the cluster state
         if: failure()
         run: |
           kubectl get all,pvc
           kubectl get events --sort-by=.lastTimestamp
           kubectl describe pods
-          kubectl logs deployment/postgres --tail=100 || true
+          kubectl logs deployment/umseitig-ci-db --tail=100 || true
           kubectl logs --all-containers --prefix --tail=100 -l app.kubernetes.io/name=umseitig || true
           kubectl logs --previous --all-containers --prefix --tail=100 -l app.kubernetes.io/name=umseitig || true
 
@@ -389,8 +376,6 @@ jobs:
           scan-type: config
           scan-ref: .
           skip-dirs: backend/tests
-          # CI-only PostgreSQL fixture, not shipped
-          skip-files: charts/umseitig/ci/postgres.yaml
           format: sarif
           output: ${{ runner.temp }}/trivy-config.sarif
           trivy-config: trivy.yaml

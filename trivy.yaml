@@ -8,4 +8,4 @@ vulnerability:
 misconfiguration:
   helm:
     values:
-      - charts/umseitig/ci/full-values.yaml
+      - charts/umseitig/ci/secret-values-values.yaml

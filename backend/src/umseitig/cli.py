@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
-        # nothing touches the database before it is at head (a migration Job may still run)
+        # nothing touches the database before it is at head (the server may still be migrating)
         from umseitig.db import wait_for_head
         from umseitig.jobs.worker import run_worker
 

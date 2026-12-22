@@ -12,12 +12,8 @@
     "github-actions",
     "dockerfile",
     "docker-compose",
-    "kubernetes",
     "custom.regex"
   ],
-  "kubernetes": {
-    "managerFilePatterns": ["/^charts/umseitig/ci/postgres\\.yaml$/"]
-  },
   "customManagers": [
     {
       "customType": "regex",
@@ -28,6 +24,12 @@
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/ci\\.yaml$/"],
       "matchStrings": ["DEX_IMAGE: (?<depName>ghcr\\.io/dexidp/dex):(?<currentValue>\\S+)@(?<currentDigest>sha256:[0-9a-f]+)"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^charts/umseitig/ci/[^/]+-values\\.yaml$/"],
+      "matchStrings": ["image: (?<depName>postgres):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]+)"],
       "datasourceTemplate": "docker"
     },
     {

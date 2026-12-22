@@ -1,29 +1,18 @@
-Umseitig {{ .Values.image.tag | default .Chart.AppVersion }} is installed as release {{ .Release.Name }}.
+Umseitig {{ .Values.image.tag | default .Chart.AppVersion }} is served at:
+  http://{{ include "umseitig.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.server.service.port }} (inside the cluster)
 
-{{- if .Values.ingress.enabled }}
+Open it and create the first admin on the setup screen. From your machine:
 
-Open {{ if .Values.ingress.tlsSecretName }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }} and create the first admin on the setup screen.
-{{- else }}
-
-Reach the app from your machine with:
-
-  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "umseitig.fullname" . }} 8080:{{ .Values.service.port }}
-
-and open http://localhost:8080 to create the first admin on the setup screen.
-{{- end }}
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "umseitig.fullname" . }} 8080:{{ .Values.server.service.port }}
 {{- if not .Values.baseUrl }}
 
-baseUrl is empty: set it to the public address, it is required for OIDC and for Secure cookies.
+baseUrl is empty: set it to the public address, it is required for SSO and for secure cookies.
 {{- end }}
-{{- if not (has "ReadWriteMany" .Values.persistence.accessModes) }}
+{{- if not (has "ReadWriteMany" .Values.persistence.data.accessModes) }}
 
-/data is ReadWriteOnce: the worker is scheduled on the node of the app pod.
+/data is ReadWriteOnce: the worker is scheduled on the node of a server pod.
 {{- end }}
-{{- if not (or .Values.secret.metricsToken .Values.secret.existingSecret) }}
+{{- if not (include "umseitig.secretConfigured" .Values.metricsToken) }}
 
-/metrics answers 404 until secret.metricsToken (or the key metrics-token in secret.existingSecret) is set.
-{{- end }}
-{{- if .Values.models.enabled }}
-
-The model server downloads {{ .Values.models.model.url }} on its first start and stays unready until then. It requests {{ dig "requests" "memory" "no" .Values.models.resources }} memory and {{ dig "requests" "cpu" "no" .Values.models.resources }} CPU, and is slow on a CPU.
+/metrics answers 404 until metricsToken is set.
 {{- end }}
