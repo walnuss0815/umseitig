@@ -1,5 +1,4 @@
 import errno
-import hashlib
 import os
 import re
 import secrets
@@ -13,6 +12,7 @@ from umseitig.export.errors import ExportError
 from umseitig.export.names import DEFAULT_PATTERN, renumbered, sanitize
 from umseitig.export.targets.base import CheckResult, SendResult, TargetError, TargetUnreachable
 from umseitig.models import ExportItem, ExportTarget, Photo
+from umseitig.storage.originals import sha256_file
 
 STALE_AFTER = 3600  # seconds a dot-tmp file may be old before the next run removes it
 # what `send` names its temporary files: .<file name>.<12 hex>.tmp
@@ -28,14 +28,6 @@ ERROR_CODES = {
     errno.EROFS: "permission_denied",
     errno.ENAMETOOLONG: "name_too_long",
 }
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as file:
-        while chunk := file.read(1 << 20):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _sync_folder(folder: Path) -> None:
@@ -159,7 +151,7 @@ class FolderTarget:
     def _same_bytes(path: Path, built: BuiltFile) -> bool:
         try:
             # a file of another size cannot be the same bytes, so most are not read at all
-            return path.stat().st_size == built.size and _sha256(path) == built.sha256
+            return path.stat().st_size == built.size and sha256_file(path) == built.sha256
         except OSError:
             return False  # a dangling link or unreadable file: the name is simply taken
 

@@ -16,6 +16,7 @@ from umseitig.export.targets import open_target
 from umseitig.export.targets.base import TargetError, TargetUnreachable
 from umseitig.export.targets.folder import FolderTarget
 from umseitig.models import ExportItem, ExportTarget, Photo
+from umseitig.storage import originals
 
 NAME = "1974-06-14_001.jpg"
 PHOTO = Photo()
@@ -337,13 +338,13 @@ def test_a_file_of_another_size_is_not_hashed(
     (folder / NAME).write_bytes(b"different size")
     (folder / "1974-06-14_002.jpg").write_bytes(b"same size!")  # as long as b"jpeg bytes"
     hashed: list[Path] = []
-    real = folder_module._sha256
+    real = originals.sha256_file
 
     def spy(path: Path) -> str:
         hashed.append(path)
         return real(path)
 
-    monkeypatch.setattr(folder_module, "_sha256", spy)
+    monkeypatch.setattr(folder_module, "sha256_file", spy)
     result = target.send(built(tmp_path), item(), folder, PHOTO)
     assert result.file_name == "1974-06-14_003.jpg"
     assert hashed == [folder / "1974-06-14_002.jpg"]
