@@ -733,7 +733,7 @@
 			bind:value={tab}
 			activationMode="manual"
 			onValueChange={(value) => showTab(value as Tab)}
-			class="min-w-0 flex-col gap-4 desk:grid desk:min-h-0 desk:grid-rows-[auto_minmax(0,1fr)]"
+			class="min-w-0 gap-4 desk:grid desk:min-h-0 desk:grid-rows-[auto_minmax(0,1fr)]"
 		>
 			<Tabs.List
 				variant="line"

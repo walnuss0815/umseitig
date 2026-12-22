@@ -10,6 +10,7 @@ import {
 	type Route,
 	type TestInfo
 } from '@playwright/test';
+import { PHONE } from './library';
 
 type Messages = Record<string, string>;
 
@@ -533,6 +534,10 @@ test('the side panel tabs load when opened and stay in the URL', async () => {
 	);
 	await page.keyboard.press('j');
 	await expect(page).toHaveURL(new RegExp(`/photos/${nav[1]}\\?album_id=${navAlbumId}#quality$`));
+	await expect(tabs.getByRole('tab', { name: m.photopage_tab_quality })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
 	await tabs.getByRole('tab', { name: m.photopage_tab_quality }).focus();
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('Enter');
@@ -555,6 +560,37 @@ test('a viewer with #history sees the details and fetches no history', async ({
 	await expect(field(viewer, m.photopage_field_caption)).toBeVisible();
 	expect(asked).toEqual([]);
 	await viewer.context().close();
+});
+
+test('a toast does not cover the Save button', async () => {
+	const url = new RegExp(`/api/v1/photos/${withBack}$`);
+	await page.route(url, (route) =>
+		route.request().method() === 'PATCH'
+			? route.fulfill({ status: 500, json: {} })
+			: route.continue()
+	);
+	for (const size of [{ width: 1280, height: 800 }, PHONE]) {
+		await page.setViewportSize(size);
+		await open(page, withBack);
+		const caption = field(page, m.photopage_field_caption);
+		const before = await caption.inputValue();
+		await caption.fill(`${before} x`);
+		await save(page).scrollIntoViewIfNeeded();
+		await save(page).click();
+		const toast = page.locator('[data-sonner-toast]');
+		await expect(toast).toBeVisible();
+		const [t, s] = [(await toast.boundingBox())!, (await save(page).boundingBox())!];
+		const apart =
+			t.x + t.width <= s.x ||
+			s.x + s.width <= t.x ||
+			t.y + t.height <= s.y ||
+			s.y + s.height <= t.y;
+		expect(apart, `${size.width}×${size.height}`).toBe(true);
+		await caption.fill(before);
+		await expect(toast).toHaveCount(0, { timeout: 15_000 });
+	}
+	await page.unroute(url);
+	await page.setViewportSize({ width: 1280, height: 800 });
 });
 
 test('previous and next keep their places', async () => {
@@ -1010,8 +1046,6 @@ test('a second browser gets the conflict dialog and nothing is lost', async ({
 	await save(other).click();
 	await expect(saved(other)).toBeVisible();
 	await field(page, m.photopage_field_caption).fill('From A again');
-	// the Save row sticks to the bottom, where a toast under the mouse would stay and cover it
-	await page.mouse.move(0, 0);
 	await save(page).click();
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole('button', { name: m.photopage_conflict_take }).click();

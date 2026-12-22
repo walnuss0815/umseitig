@@ -23,7 +23,7 @@
 
 <svelte:window ondragover={guardDrop} ondrop={guardDrop} />
 <ModeWatcher />
-<Toaster />
+<Toaster position="top-center" offset={{ top: '4rem' }} mobileOffset={{ top: '4rem' }} />
 {#key $locale}
 	{#if data.user}
 		<AppShell user={data.user}>
