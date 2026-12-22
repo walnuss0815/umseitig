@@ -180,6 +180,28 @@ test('an admin reaches every admin tab from the user menu, keyboard only', async
 		'aria-selected',
 		'true'
 	);
+	// the focus stays on the tabs, on the active one
+	await expect(tabs.getByRole('tab', { name: m.targets_title })).toBeFocused();
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/admin\/export$/);
+	await expect(tabs.getByRole('tab', { name: m.export_settings_title })).toBeFocused();
+});
+
+test('the old settings addresses lead to the new pages', async () => {
+	for (const [old, now] of [
+		['users', '/admin/users'],
+		['targets', '/admin/targets'],
+		['export', '/admin/export'],
+		['ai', '/admin/ai'],
+		['signin', '/admin/signin'],
+		['tags', '/tags']
+	]) {
+		await page.goto(`/settings/${old}`);
+		await expect(page, old).toHaveURL(new RegExp(`${now}$`));
+	}
+	await page.goto('/settings/nothing');
+	await expect(page.getByRole('heading', { name: '404' })).toBeVisible();
 });
 
 test('the theme is chosen in the settings and kept after a reload', async () => {
