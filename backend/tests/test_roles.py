@@ -1,3 +1,4 @@
+import re
 import uuid
 from collections.abc import Callable
 from datetime import date
@@ -14,7 +15,7 @@ from tests.exporthelpers import MAX, make_image
 from tests.modelhelpers import VISION_ANSWER, FakeModel
 from umseitig.ai import client
 from umseitig.app import create_app
-from umseitig.auth.deps import public
+from umseitig.auth.deps import Role, public
 from umseitig.config import Settings
 from umseitig.models import (
     AiReader,
@@ -166,6 +167,25 @@ def test_every_route_declares_access(settings: Settings) -> None:
     assert offending == []
     # guards against the walk finding no routes and passing vacuously
     assert len(checked) >= ROUTE_COUNT
+
+
+def test_every_admin_route_is_in_the_matrix(settings: Settings) -> None:
+    """An admin-only route without a matrix row would never be tried with a viewer or editor."""
+    rows = [(method, path.split("?")[0]) for method, path, _, role in ROUTES if role == "admin"]
+    missing = []
+    for ctx in iter_route_contexts(create_app(settings).routes):
+        route = ctx.original_route
+        if not isinstance(route, APIRoute):
+            continue
+        if not any(
+            getattr(c, "__umseitig_role__", None) == Role.admin for c in _calls(route.dependant)
+        ):
+            continue
+        shape = re.compile(re.sub(r"\{[^}]+\}", "[^/]+", route.path))
+        for method in route.methods or ():
+            if not any(m == method and shape.fullmatch(path) for m, path in rows):
+                missing.append(f"{method} {route.path}")
+    assert missing == []
 
 
 def test_public_routes(client: TestClient) -> None:
