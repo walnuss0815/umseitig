@@ -661,6 +661,67 @@ def test_the_library_job_skips_open_and_failed_keys(
     assert sorted(j.state for j in ai_jobs(db)) == ["failed", "queued", "queued", "queued"]
 
 
+def test_a_reader_turned_off_and_on_again_queues_the_library_again(
+    db: Session,
+    settings: Settings,
+    library_job: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(schedule, "CHUNK", 2)
+    for _ in range(3):
+        add_photo(db, settings)
+    reader = add_reader(db)
+    schedule.schedule_all(db, reader)
+    schedule.schedule_all(db, reader)  # nothing changed
+    db.commit()
+    assert len(library_jobs(db)) == 1
+    real = schedule.enqueue_readings
+    pages: list[int] = []
+
+    def one_page(*args: Any, **kwargs: Any) -> int:
+        if pages:
+            raise RuntimeError("the worker stops")
+        pages.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(schedule, "enqueue_readings", one_page)
+    with pytest.raises(RuntimeError):
+        library_job()
+    monkeypatch.setattr(schedule, "enqueue_readings", real)
+    assert len(ai_jobs(db)) == 2  # the first page only
+    reader.enabled = False
+    db.flush()
+    reader.enabled = True
+    db.flush()
+    schedule.schedule_all(db, reader)
+    db.commit()
+    assert len(library_jobs(db)) == 2  # the first job is still open, this is another one
+    library_job()
+    assert len(ai_jobs(db)) == 6
+
+
+def test_the_library_job_does_nothing_for_a_reader_that_is_off(
+    db: Session,
+    settings: Settings,
+    library_job: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_photo(db, settings)
+    add_reader(db, enabled=False)
+    monkeypatch.setattr(schedule, "enqueue_readings", lambda *a, **k: pytest.fail("paged"))
+    library_job()
+
+
+def test_only_one_reader_is_queued_when_asked(db: Session, settings: Settings) -> None:
+    _, _, back = add_photo(db, settings)
+    add_reader(db, "reader_1")
+    add_reader(db, "reader_2")
+    assert schedule.enqueue_readings(db, [back.id], only="reader_2") == 1
+    db.commit()
+    (job,) = ai_jobs(db)
+    assert job.payload["reader"] == "reader_2"
+
+
 def test_enqueue_readings_inserts_one_statement_per_chunk(
     db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

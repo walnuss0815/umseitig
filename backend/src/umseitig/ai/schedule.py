@@ -160,15 +160,17 @@ def enqueue_photo_readings(db: Session, photo_ids: Collection[UUID]) -> int:
     return enqueue_readings(db, ids)
 
 
-def schedule_all(db: Session, slot: str, model: str) -> None:
+def schedule_all(db: Session, reader: AiReader) -> None:
     """After a reader starts reading or changes its model: queues the job that queues the readings
-    of the library, so the request does no work per side. A new model is a new job."""
+    of the library, so the request does no work per side. Call it after the flush that changed the
+    reader: every change has its own job, as `updated_at` is part of the key, so turning a reader
+    off and on again during a run is not mistaken for that run."""
     enqueue(
         db,
         "readings.enqueue_all",
-        {"slot": slot},
+        {"slot": reader.slot},
         priority=Priority.MAINTENANCE,
-        dedupe_key=f"readings.enqueue_all:{slot}:{model}",
+        dedupe_key=f"readings.enqueue_all:{reader.slot}:{reader.model}:{reader.updated_at.isoformat()}",
     )
 
 
@@ -179,6 +181,13 @@ def enqueue_all_job(payload: dict[str, Any]) -> None:
     engine = make_engine(get_settings().database_url)
     last: UUID | None = None
     try:
+        with Session(engine) as db:
+            if not db.scalar(
+                select(AiReader.id).where(
+                    AiReader.slot == payload["slot"], AiReader.enabled.is_(True)
+                )
+            ):
+                return
         while True:
             with Session(engine) as db, db.begin():
                 page = select(PhotoSide.id).where(PhotoSide.kind.in_(("front", "back", "envelope")))
