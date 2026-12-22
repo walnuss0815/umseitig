@@ -378,6 +378,75 @@ server:
     # -- Annotations to add to the Service
     # @section -- Server
     annotations: {}  # @schema additionalProperties: true; skipProperties
+  ingress:
+    # -- Specifies whether an Ingress should be created. Behind ingress-nginx
+    # set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `annotations`,
+    # because uploads are larger than the controller's default
+    # @section -- Server
+    enabled: false
+    # -- Ingress class name
+    # @section -- Server
+    className: ""
+    # -- Annotations to add to the Ingress
+    # @section -- Server
+    annotations: {}  # @schema additionalProperties: true; skipProperties
+    # -- Ingress hosts and their paths
+    # @section -- Server
+    hosts:  # @schema itemAdditionalProperties: true
+      - host: chart-example.local
+        paths:
+          - path: /
+            pathType: ImplementationSpecific
+    # -- Ingress TLS configuration
+    # @section -- Server
+    tls: []  # @schema itemAdditionalProperties: true
+    #  - secretName: chart-example-tls
+    #    hosts:
+    #      - chart-example.local
+  httpRoute:
+    # -- Specifies whether a Gateway API HTTPRoute should be created
+    # @section -- Server
+    enabled: false
+    # -- Annotations to add to the HTTPRoute
+    # @section -- Server
+    annotations: {}  # @schema additionalProperties: true; skipProperties
+    # -- Gateways the HTTPRoute attaches to
+    # @section -- Server
+    parentRefs:  # @schema itemAdditionalProperties: true
+      - name: gateway
+        sectionName: http
+        # namespace: default
+    # -- Hostnames the HTTPRoute matches. Each entry is rendered with `tpl`
+    # @section -- Server
+    hostnames:
+      - chart-example.local
+    # -- HTTPRoute rules, e.g. path matches and filters
+    # @section -- Server
+    rules:  # @schema itemAdditionalProperties: true
+      - matches:  # @schema hidden
+          - path:
+              type: PathPrefix
+              value: /
+  networkPolicy:
+    # -- Create a NetworkPolicy for the server pods. It always allows the
+    # port `http`; ingress to the other ports is denied
+    # @section -- Server
+    enabled: false
+    # -- Peers allowed to reach the port `http`, in the NetworkPolicy `from`
+    # format, e.g. the namespace of the Ingress controller. Rendered with
+    # `tpl`. Empty allows all sources. The Helm test pod needs a peer here too
+    # @section -- Server
+    ingressFrom: []  # @schema itemAdditionalProperties: true
+    egress:
+      # -- Restrict egress traffic. Allows DNS, the model server on port 8080
+      # (with `models.enabled`) and `extraEgress`
+      # @section -- Server
+      enabled: false
+      # -- Additional egress rules, in the NetworkPolicy `egress` format, e.g.
+      # for the external PostgreSQL, the SSO provider, Immich and external AI
+      # readers. Rendered with `tpl`
+      # @section -- Server
+      extraEgress: []  # @schema itemAdditionalProperties: true
   # -- CPU and memory requests and limits of the container. Not measured: the
   # requests are the idle usage seen in the compose setup, the limits leave
   # room for uploads and exports. See [Value shapes](#value-shapes)
@@ -495,6 +564,21 @@ worker:
         - ALL
     seccompProfile:
       type: RuntimeDefault
+  networkPolicy:
+    # -- Create a NetworkPolicy for the worker pod. The worker has no Service:
+    # it allows no ingress at all
+    # @section -- Worker
+    enabled: false
+    egress:
+      # -- Restrict egress traffic. Allows DNS, the model server on port 8080
+      # (with `models.enabled`) and `extraEgress`
+      # @section -- Worker
+      enabled: false
+      # -- Additional egress rules, in the NetworkPolicy `egress` format, e.g.
+      # for the external PostgreSQL, Immich and external AI readers. Rendered
+      # with `tpl`
+      # @section -- Worker
+      extraEgress: []  # @schema itemAdditionalProperties: true
   # -- CPU and memory requests and limits of the container. The worker decodes
   # large scans, so it asks for more memory: the request is the steady state,
   # the limit leaves room for the peaks of large exports. The CPU limit is not
@@ -673,6 +757,24 @@ models:
     # -- Annotations to add to the Service
     # @section -- Models
     annotations: {}  # @schema additionalProperties: true; skipProperties
+  networkPolicy:
+    # -- Create a NetworkPolicy for the model pods. It always allows the port
+    # `http` from the server and the worker pods
+    # @section -- Models
+    enabled: false
+    # -- Further peers allowed to reach the port `http`, in the NetworkPolicy
+    # `from` format. Rendered with `tpl`
+    # @section -- Models
+    ingressFrom: []  # @schema itemAdditionalProperties: true
+    egress:
+      # -- Restrict egress traffic. Allows DNS and `extraEgress`
+      # @section -- Models
+      enabled: false
+      # -- Additional egress rules, in the NetworkPolicy `egress` format, e.g.
+      # for Hugging Face, where the model downloads on the first start.
+      # Rendered with `tpl`
+      # @section -- Models
+      extraEgress: []  # @schema itemAdditionalProperties: true
   # -- CPU and memory requests and limits of the container. Not measured in
   # Kubernetes: the memory limit is the 12 GB of the compose setup, the model
   # and its image encoder take about 6 GB. The thread count of llama.cpp comes

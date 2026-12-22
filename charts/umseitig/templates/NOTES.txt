@@ -1,7 +1,19 @@
 Umseitig {{ .Values.image.tag | default .Chart.AppVersion }} is served at:
+{{- if .Values.server.httpRoute.enabled }}
+{{- range .Values.server.httpRoute.hostnames }}
+  http://{{ tpl . $ }}
+{{- end }}
+{{- else if .Values.server.ingress.enabled }}
+{{- range $host := .Values.server.ingress.hosts }}
+  {{- range .paths }}
+  http{{ if $.Values.server.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}
+  {{- end }}
+{{- end }}
+{{- else }}
   http://{{ include "umseitig.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.server.service.port }} (inside the cluster)
+{{- end }}
 
-Open it and create the first admin on the setup screen. From your machine:
+Create the first admin on the setup screen. From your machine:
 
   kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "umseitig.fullname" . }} 8080:{{ .Values.server.service.port }}
 {{- if not .Values.baseUrl }}

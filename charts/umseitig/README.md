@@ -165,6 +165,20 @@ A required setting that has neither fails rendering and names the key and the op
 | server.service.type | string | `"ClusterIP"` | Kubernetes Service type |
 | server.service.port | int | `8080` | Service port. The server listens on `8080` |
 | server.service.annotations | object | `{}` | Annotations to add to the Service |
+| server.ingress.enabled | bool | `false` | Specifies whether an Ingress should be created. Behind ingress-nginx set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `annotations`, because uploads are larger than the controller's default |
+| server.ingress.className | string | `""` | Ingress class name |
+| server.ingress.annotations | object | `{}` | Annotations to add to the Ingress |
+| server.ingress.hosts | list | `[{"host":"chart-example.local","paths":[{"path":"/","pathType":"ImplementationSpecific"}]}]` | Ingress hosts and their paths |
+| server.ingress.tls | list | `[]` | Ingress TLS configuration |
+| server.httpRoute.enabled | bool | `false` | Specifies whether a Gateway API HTTPRoute should be created |
+| server.httpRoute.annotations | object | `{}` | Annotations to add to the HTTPRoute |
+| server.httpRoute.parentRefs | list | `[{"name":"gateway","sectionName":"http"}]` | Gateways the HTTPRoute attaches to |
+| server.httpRoute.hostnames | list | `["chart-example.local"]` | Hostnames the HTTPRoute matches. Each entry is rendered with `tpl` |
+| server.httpRoute.rules | list | `[{"matches":[{"path":{"type":"PathPrefix","value":"/"}}]}]` | HTTPRoute rules, e.g. path matches and filters |
+| server.networkPolicy.enabled | bool | `false` | Create a NetworkPolicy for the server pods. It always allows the port `http`; ingress to the other ports is denied |
+| server.networkPolicy.ingressFrom | list | `[]` | Peers allowed to reach the port `http`, in the NetworkPolicy `from` format, e.g. the namespace of the Ingress controller. Rendered with `tpl`. Empty allows all sources. The Helm test pod needs a peer here too |
+| server.networkPolicy.egress.enabled | bool | `false` | Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress` |
+| server.networkPolicy.egress.extraEgress | list | `[]` | Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, the SSO provider, Immich and external AI readers. Rendered with `tpl` |
 | server.resources | object | `{"limits":{"cpu":"2","memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}` | CPU and memory requests and limits of the container. Not measured: the requests are the idle usage seen in the compose setup, the limits leave room for uploads and exports. See [Value shapes](#value-shapes) |
 | server.startupProbe | object | `{"failureThreshold":120,"httpGet":{"path":"/health/live","port":"http"},"periodSeconds":5,"timeoutSeconds":5}` | Startup probe configuration. `null` disables the probe. The server migrates the database before it listens, so the probe allows 10 minutes. See [Value shapes](#value-shapes) |
 | server.livenessProbe | object | `{"httpGet":{"path":"/health/live","port":"http"},"periodSeconds":10,"timeoutSeconds":5}` | Liveness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes) |
@@ -190,6 +204,9 @@ A required setting that has neither fails rendering and names the key and the op
 | worker.podLabels | object | `{}` | Labels to add to the worker pod |
 | worker.podSecurityContext | object | `{"fsGroup":1000,"fsGroupChangePolicy":"OnRootMismatch"}` | Pod-level security context. Runs as UID and GID `1000` like the image; `fsGroup` makes the data volume writable for that user. See [Value shapes](#value-shapes) |
 | worker.securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":1000,"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}}` | Container-level security context. The root filesystem is read-only: the worker writes to the mounted volumes and `/tmp` only. See [Value shapes](#value-shapes) |
+| worker.networkPolicy.enabled | bool | `false` | Create a NetworkPolicy for the worker pod. The worker has no Service: it allows no ingress at all |
+| worker.networkPolicy.egress.enabled | bool | `false` | Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress` |
+| worker.networkPolicy.egress.extraEgress | list | `[]` | Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, Immich and external AI readers. Rendered with `tpl` |
 | worker.resources | object | `{"limits":{"cpu":"2","memory":"3Gi"},"requests":{"cpu":"250m","memory":"1280Mi"}}` | CPU and memory requests and limits of the container. The worker decodes large scans, so it asks for more memory: the request is the steady state, the limit leaves room for the peaks of large exports. The CPU limit is not measured. See [Value shapes](#value-shapes) |
 | worker.startupProbe | string | `nil` | Startup probe configuration. `null` disables the probe. The default is `null`: the worker has no Service and the liveness probe tolerates the wait for migrations. See [Value shapes](#value-shapes) |
 | worker.livenessProbe | object | `{"exec":{"command":["umseitig","worker","--check-heartbeat"]},"failureThreshold":3,"initialDelaySeconds":60,"periodSeconds":30,"timeoutSeconds":10}` | Liveness probe configuration. `null` disables the probe. It runs `umseitig worker --check-heartbeat`, which fails if the worker has not beaten for a while. See [Value shapes](#value-shapes) |
@@ -228,6 +245,10 @@ A required setting that has neither fails rendering and names the key and the op
 | models.securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":1000,"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}}` | Container-level security context. The root filesystem is read-only: the server writes to the model cache and `/tmp` only. See [Value shapes](#value-shapes) |
 | models.service.port | int | `8080` | Service port. The model server listens on `8080` |
 | models.service.annotations | object | `{}` | Annotations to add to the Service |
+| models.networkPolicy.enabled | bool | `false` | Create a NetworkPolicy for the model pods. It always allows the port `http` from the server and the worker pods |
+| models.networkPolicy.ingressFrom | list | `[]` | Further peers allowed to reach the port `http`, in the NetworkPolicy `from` format. Rendered with `tpl` |
+| models.networkPolicy.egress.enabled | bool | `false` | Restrict egress traffic. Allows DNS and `extraEgress` |
+| models.networkPolicy.egress.extraEgress | list | `[]` | Additional egress rules, in the NetworkPolicy `egress` format, e.g. for Hugging Face, where the model downloads on the first start. Rendered with `tpl` |
 | models.resources | object | `{"limits":{"cpu":"4","memory":"12Gi"},"requests":{"cpu":"2","memory":"8Gi"}}` | CPU and memory requests and limits of the container. Not measured in Kubernetes: the memory limit is the 12 GB of the compose setup, the model and its image encoder take about 6 GB. The thread count of llama.cpp comes from `limits.cpu`. For a GPU add the device under `limits`, e.g. `nvidia.com/gpu: 1`. See [Value shapes](#value-shapes) |
 | models.startupProbe | object | `{"failureThreshold":720,"httpGet":{"path":"/health","port":"http"},"periodSeconds":10,"timeoutSeconds":5}` | Startup probe configuration. `null` disables the probe. The first start downloads the model, so the probe allows 2 hours. See [Value shapes](#value-shapes) |
 | models.livenessProbe | object | `{"failureThreshold":5,"httpGet":{"path":"/health","port":"http"},"periodSeconds":30,"timeoutSeconds":5}` | Liveness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes) |

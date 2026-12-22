@@ -182,6 +182,40 @@
                     },
                     "additionalProperties": false
                 },
+                "networkPolicy": {
+                    "type": "object",
+                    "properties": {
+                        "egress": {
+                            "type": "object",
+                            "properties": {
+                                "enabled": {
+                                    "description": "Restrict egress traffic. Allows DNS and `extraEgress`",
+                                    "type": "boolean"
+                                },
+                                "extraEgress": {
+                                    "description": "Additional egress rules, in the NetworkPolicy `egress` format, e.g. for Hugging Face, where the model downloads on the first start. Rendered with `tpl`",
+                                    "type": "array",
+                                    "items": {
+                                        "additionalProperties": true
+                                    }
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "enabled": {
+                            "description": "Create a NetworkPolicy for the model pods. It always allows the port `http` from the server and the worker pods",
+                            "type": "boolean"
+                        },
+                        "ingressFrom": {
+                            "description": "Further peers allowed to reach the port `http`, in the NetworkPolicy `from` format. Rendered with `tpl`",
+                            "type": "array",
+                            "items": {
+                                "additionalProperties": true
+                            }
+                        }
+                    },
+                    "additionalProperties": false
+                },
                 "nodeSelector": {
                     "description": "Node labels for pod assignment, e.g. `nvidia.com/gpu.present: \"true\"`",
                     "type": "object",
@@ -670,6 +704,106 @@
                         "additionalProperties": true
                     }
                 },
+                "httpRoute": {
+                    "type": "object",
+                    "properties": {
+                        "annotations": {
+                            "description": "Annotations to add to the HTTPRoute",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "enabled": {
+                            "description": "Specifies whether a Gateway API HTTPRoute should be created",
+                            "type": "boolean"
+                        },
+                        "hostnames": {
+                            "description": "Hostnames the HTTPRoute matches. Each entry is rendered with `tpl`",
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "parentRefs": {
+                            "description": "Gateways the HTTPRoute attaches to",
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string"
+                                    },
+                                    "sectionName": {
+                                        "type": "string"
+                                    }
+                                },
+                                "additionalProperties": true
+                            }
+                        },
+                        "rules": {
+                            "description": "HTTPRoute rules, e.g. path matches and filters",
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": true
+                            }
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "ingress": {
+                    "type": "object",
+                    "properties": {
+                        "annotations": {
+                            "description": "Annotations to add to the Ingress",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
+                        "className": {
+                            "description": "Ingress class name",
+                            "type": "string"
+                        },
+                        "enabled": {
+                            "description": "Specifies whether an Ingress should be created. Behind ingress-nginx set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `annotations`, because uploads are larger than the controller's default",
+                            "type": "boolean"
+                        },
+                        "hosts": {
+                            "description": "Ingress hosts and their paths",
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "host": {
+                                        "type": "string"
+                                    },
+                                    "paths": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "path": {
+                                                    "type": "string"
+                                                },
+                                                "pathType": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "additionalProperties": false
+                                        }
+                                    }
+                                },
+                                "additionalProperties": true
+                            }
+                        },
+                        "tls": {
+                            "description": "Ingress TLS configuration",
+                            "type": "array",
+                            "items": {
+                                "additionalProperties": true
+                            }
+                        }
+                    },
+                    "additionalProperties": false
+                },
                 "initContainers": {
                     "description": "Additional init containers, using the Kubernetes `initContainers` syntax. The list is rendered with `tpl`",
                     "type": "array",
@@ -681,6 +815,40 @@
                     "description": "Liveness probe configuration. `null` disables the probe. See [Value shapes](#value-shapes)",
                     "type": "object",
                     "additionalProperties": true
+                },
+                "networkPolicy": {
+                    "type": "object",
+                    "properties": {
+                        "egress": {
+                            "type": "object",
+                            "properties": {
+                                "enabled": {
+                                    "description": "Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress`",
+                                    "type": "boolean"
+                                },
+                                "extraEgress": {
+                                    "description": "Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, the SSO provider, Immich and external AI readers. Rendered with `tpl`",
+                                    "type": "array",
+                                    "items": {
+                                        "additionalProperties": true
+                                    }
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "enabled": {
+                            "description": "Create a NetworkPolicy for the server pods. It always allows the port `http`; ingress to the other ports is denied",
+                            "type": "boolean"
+                        },
+                        "ingressFrom": {
+                            "description": "Peers allowed to reach the port `http`, in the NetworkPolicy `from` format, e.g. the namespace of the Ingress controller. Rendered with `tpl`. Empty allows all sources. The Helm test pod needs a peer here too",
+                            "type": "array",
+                            "items": {
+                                "additionalProperties": true
+                            }
+                        }
+                    },
+                    "additionalProperties": false
                 },
                 "nodeSelector": {
                     "description": "Node labels for pod assignment",
@@ -856,6 +1024,33 @@
                     "description": "Liveness probe configuration. `null` disables the probe. It runs `umseitig worker --check-heartbeat`, which fails if the worker has not beaten for a while. See [Value shapes](#value-shapes)",
                     "type": "object",
                     "additionalProperties": true
+                },
+                "networkPolicy": {
+                    "type": "object",
+                    "properties": {
+                        "egress": {
+                            "type": "object",
+                            "properties": {
+                                "enabled": {
+                                    "description": "Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress`",
+                                    "type": "boolean"
+                                },
+                                "extraEgress": {
+                                    "description": "Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, Immich and external AI readers. Rendered with `tpl`",
+                                    "type": "array",
+                                    "items": {
+                                        "additionalProperties": true
+                                    }
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "enabled": {
+                            "description": "Create a NetworkPolicy for the worker pod. The worker has no Service: it allows no ingress at all",
+                            "type": "boolean"
+                        }
+                    },
+                    "additionalProperties": false
                 },
                 "nodeSelector": {
                     "description": "Node labels for pod assignment",

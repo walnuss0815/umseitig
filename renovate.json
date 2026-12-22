@@ -34,6 +34,11 @@
     },
     {
       "customType": "regex",
+      "managerFilePatterns": ["/^charts/umseitig/templates/tests/[^/]+\\.yaml$/"],
+      "matchStrings": ["#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\s*\\n\\s*image:\\s*\"?[^:\\s\"]+:(?<currentValue>[^\"\\s]+)\"?"]
+    },
+    {
+      "customType": "regex",
       "managerFilePatterns": ["/^charts/umseitig/values\\.yaml$/"],
       "matchStrings": ["#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?(?:\\s+extractVersion=(?<extractVersion>\\S+))?\\s*\\n(?:\\s*#.*\\n)*\\s*[\\w-]+:\\s*\"?(?<currentValue>[^\"\\s]+)\"?"]
     }

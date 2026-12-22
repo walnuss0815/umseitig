@@ -1,0 +1,267 @@
+suite: networking
+release:
+  name: test
+set:
+  secretKey.value: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  postgres.host: db
+  postgres.password.value: pw
+templates:
+  - ingress.yaml
+  - httproute.yaml
+  - networkpolicy.yaml
+  - tests/test-connection.yaml
+tests:
+  - it: off by default
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: ingress.yaml
+      - hasDocuments:
+          count: 0
+        template: httproute.yaml
+      - hasDocuments:
+          count: 0
+        template: networkpolicy.yaml
+
+  - it: ingress
+    set:
+      server.ingress.enabled: true
+    template: ingress.yaml
+    asserts:
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: test-umseitig
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.port.number
+          value: 8080
+
+  - it: ingress annotations, class and TLS
+    set:
+      server.ingress:
+        enabled: true
+        className: nginx
+        annotations:
+          nginx.ingress.kubernetes.io/proxy-body-size: 1g
+        hosts:
+          - host: umseitig.example.test
+            paths:
+              - path: /
+                pathType: Prefix
+        tls:
+          - secretName: umseitig-tls
+            hosts: [umseitig.example.test]
+    template: ingress.yaml
+    asserts:
+      - equal:
+          path: spec.ingressClassName
+          value: nginx
+      - equal:
+          path: metadata.annotations["nginx.ingress.kubernetes.io/proxy-body-size"]
+          value: 1g
+      - equal:
+          path: spec.tls[0].secretName
+          value: umseitig-tls
+
+  - it: httpRoute
+    set:
+      server.httpRoute:
+        enabled: true
+        hostnames:
+          - "{{ .Release.Name }}.example.test"
+    template: httproute.yaml
+    asserts:
+      - equal:
+          path: spec.hostnames[0]
+          value: test.example.test
+      - equal:
+          path: spec.rules[0].backendRefs[0]
+          value:
+            name: test-umseitig
+            port: 8080
+            weight: 1
+
+  - it: server policy
+    set:
+      server.networkPolicy.enabled: true
+    template: networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: test-umseitig-server
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: http
+      - notExists:
+          path: spec.ingress[0].from
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+      - notExists:
+          path: spec.egress
+
+  - it: server policy admits the ingressFrom peers
+    set:
+      server.networkPolicy:
+        enabled: true
+        ingressFrom:
+          - namespaceSelector:
+              matchLabels:
+                name: "{{ .Release.Name }}-ingress"
+    template: networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].namespaceSelector.matchLabels.name
+          value: test-ingress
+
+  - it: worker policy denies ingress
+    set:
+      worker.networkPolicy.enabled: true
+    template: networkpolicy.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-umseitig-worker
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+      - notExists:
+          path: spec.ingress
+
+  - it: models policy admits server and worker
+    set:
+      models.networkPolicy.enabled: true
+    template: networkpolicy.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-umseitig-models
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: http
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: umseitig
+                app.kubernetes.io/instance: test
+                app.kubernetes.io/component: server
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: umseitig
+                app.kubernetes.io/instance: test
+                app.kubernetes.io/component: worker
+
+  - it: models policy renders only with the model server
+    set:
+      models.enabled: false
+      models.networkPolicy.enabled: true
+    template: networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: egress of the server and the worker
+    set:
+      server.networkPolicy:
+        enabled: true
+        egress:
+          enabled: true
+          extraEgress:
+            - to:
+                - ipBlock:
+                    cidr: 10.0.0.0/8
+              ports:
+                - port: 5432
+      worker.networkPolicy:
+        enabled: true
+        egress:
+          enabled: true
+    template: networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress, Egress]
+        documentIndex: 0
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - port: 53
+              protocol: UDP
+            - port: 53
+              protocol: TCP
+        documentIndex: 0
+      - equal:
+          path: spec.egress[1].ports[0].port
+          value: 8080
+        documentIndex: 0
+      - equal:
+          path: spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: models
+        documentIndex: 0
+      - equal:
+          path: spec.egress[2].ports[0].port
+          value: 5432
+        documentIndex: 0
+      - equal:
+          path: spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: models
+        documentIndex: 1
+      - notExists:
+          path: spec.ingress
+        documentIndex: 1
+
+  - it: egress without the model server has no models rule
+    set:
+      models.enabled: false
+      server.networkPolicy:
+        enabled: true
+        egress:
+          enabled: true
+    template: networkpolicy.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 1
+
+  - it: egress of the model server
+    set:
+      models.networkPolicy:
+        enabled: true
+        egress:
+          enabled: true
+          extraEgress:
+            - ports:
+                - port: 443
+    template: networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress, Egress]
+      - equal:
+          path: spec.egress[1].ports[0].port
+          value: 443
+
+  - it: test pod
+    template: tests/test-connection.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: test
+      - equal:
+          path: spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.containers[0].resources.limits.cpu
+          value: "1"
+      - equal:
+          path: spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.containers[0].args[5]
+          value: http://test-umseitig:8080/health/live
