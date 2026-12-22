@@ -444,6 +444,28 @@ def test_a_completion_of_a_typed_name_is_not_an_overwrite(
     assert photo_row(db, u.photo).latitude == 50.0
 
 
+def test_typing_the_read_name_offers_its_completion(
+    db: Session, settings: Settings, login_as: Login, places_db: Path
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(places=("Breslau",)))
+    run(db, s.photo, places_db)
+    assert by_field(db, s.photo)["place"].origin == "model"
+    editor = login_as("editor")
+    response = editor.patch(
+        f"/api/v1/photos/{s.photo.id}",
+        json={"version": s.photo.version, "place": {"name": "Breslau"}},
+    )
+    assert response.status_code == 200, response.text
+    run(db, s.photo, places_db)
+    found = by_field(db, s.photo)["place"]
+    assert (found.origin, found.value["name"], found.value["latitude"]) == (
+        "lookup",
+        "Breslau",
+        51.1,
+    )
+
+
 def test_a_completion_never_counts_once_the_photo_has_coordinates(
     db: Session, settings: Settings, places_db: Path
 ) -> None:

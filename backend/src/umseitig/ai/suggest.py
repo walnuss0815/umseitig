@@ -329,7 +329,8 @@ def place_wishes(
         if not found:
             return []
         value, key = place_value(target.place_name, found)
-        return [Wanted(value, key, [], side, "lookup")]
+        # own key space: a decided reader suggestion of the same place must not block it
+        return [Wanted(value, f"lookup:{key}", [], side, "lookup")]
     return _places(db, readings, places_db, side)
 
 
@@ -355,6 +356,7 @@ def sync(db: Session, target: Photo | Album, field: str, wishes: list[Wanted]) -
         if wanted is not None and kept is None and old.value_key == wanted.key:
             kept = old
             old.value = wanted.value
+            old.origin = wanted.origin
             old.reading_ids = [str(r.id) for r in wanted.readings]
             old.side_id = wanted.side.id if wanted.side else None
         else:

@@ -339,6 +339,34 @@ def test_an_ignored_value_does_not_come_back(db: Session, settings: Settings) ->
     assert other.value == "Opa, Oma"
 
 
+def test_an_ignored_reader_place_does_not_block_its_completion(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    s = make_photo(db, settings)
+    add_reading(db, s.back, back_result(places=("Breslau",)))
+    run(db, s.photo, places_db)
+    (reader,) = suggestions(db, s.photo, "place")
+    reader.state = "ignored"
+    s.photo.place_name = "Breslau"
+    db.commit()
+    run(db, s.photo, places_db)
+    (found,) = suggestions(db, s.photo, "place")
+    assert (found.origin, found.value["latitude"]) == ("lookup", 51.1)
+    assert found.value_key != reader.value_key
+
+
+def test_an_ignored_completion_does_not_come_back(
+    db: Session, settings: Settings, places_db: Path
+) -> None:
+    s = make_photo(db, settings, place_name="Breslau")
+    run(db, s.photo, places_db)
+    (found,) = suggestions(db, s.photo, "place")
+    found.state = "ignored"
+    db.commit()
+    run(db, s.photo, places_db)
+    assert suggestions(db, s.photo, "place") == []
+
+
 @pytest.mark.parametrize("state", ["accepted", "edited", "undone", "auto_saved"])
 def test_a_decided_value_does_not_come_back(db: Session, settings: Settings, state: str) -> None:
     s = make_photo(db, settings)
