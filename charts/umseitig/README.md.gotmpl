@@ -68,7 +68,7 @@ The chart needs an external PostgreSQL. SQLite does not work with a separate wor
 - `secretKey` encrypts the stored Immich keys. Create it with `openssl rand -base64 48`, keep it, and prefer a `secretKeyRef` over a `value`. A new key makes the stored Immich keys unreadable.
 - `postgres.host`, `postgres.username` and `postgres.password` are required. With CloudNativePG set `host: <cluster>-rw` and point `username` and `password` through `secretKeyRef` at the Secret `<cluster>-app` (keys `username` and `password`).
 - **The password must be URL-safe.** The chart builds `UMSEITIG_DATABASE_URL` as `postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@<host>:<port>/<database>?sslmode=<mode>`, so a password with `@`, `:`, `/`, `?`, `#`, `%`, `[`, `]` or a space breaks the connection. A `value` with one of these fails rendering; a `secretKeyRef` password cannot be checked.
-- `postgres.sslMode` is the libpq `sslmode` (empty is `require`). `verify-ca` and `verify-full` check the server certificate against `postgres.caSecretKeyRef` (for CloudNativePG the Secret `<cluster>-ca`, key `ca.crt`) or, for `verify-full` without it, against the system CAs.
+- `postgres.sslMode` is the libpq `sslmode` (empty is `require`, which encrypts but does not verify the server). `verify-ca` and `verify-full` check the server certificate against `postgres.caSecretKeyRef` (for CloudNativePG the Secret `<cluster>-ca`, key `ca.crt`) and fail rendering without it: the libpq inside the `psycopg[binary]` driver of the image does not read the system CAs (checked with a private CA appended to `/etc/ssl/certs/ca-certificates.crt`, which it did not trust). For a public CA put its bundle into the Secret. `caSecretKeyRef` is ignored for the other modes.
 
 ```sh
 helm install umseitig charts/umseitig \
@@ -89,11 +89,12 @@ Settings without a key of their own go into `server.env` and `worker.env`, e.g. 
 - The worker waits until the database is at the head revision, and it is a single `Recreate` pod, so two workers never run against a half-migrated schema.
 - With the default `RollingUpdate`, the old server pods turn unready once the new pod has migrated the database, because they no longer match the head revision. Their requests go to the new pods.
 - `helm upgrade --wait` waits for the migration. Pass a `--timeout` longer than the slowest migration; the default of 5 minutes is enough for small libraries.
+- For a migration that takes longer than 10 minutes, raise `server.startupProbe.failureThreshold` (it counts every 5 seconds): the kubelet restarts the pod when the probe runs out, and the migration starts again.
 - **Rolling back after a migration is not supported.** `helm rollback` restores the old pods, but not the old database schema. Back up the database before an upgrade, and restore it to go back.
 
 ## Scaling
 
-`server.replicaCount` above 1 and `server.autoscaling` need a `ReadWriteMany` `persistence.data` or a `persistence.data.existingClaim`; rendering fails otherwise. `server.podDisruptionBudget` is for 2 or more replicas. The worker is always one pod and has no replica key. With a `ReadWriteOnce` data volume the worker has a pod affinity to a server pod, so both run on the same node; set `worker.affinity` to replace it. On a cluster with several nodes, also set `server.strategy.type: Recreate` with a `ReadWriteOnce` volume: a rolling update may start the new server pod on another node, which cannot attach the volume.
+`server.replicaCount` above 1 and `server.autoscaling` need a `ReadWriteMany` `persistence.data` or a `persistence.data.existingClaim`; rendering fails otherwise. `server.podDisruptionBudget` is for 2 or more replicas. The worker is always one pod and has no replica key. With a `ReadWriteOnce` data volume the worker has a pod affinity to a server pod, so both run on the same node (set `worker.affinity` to replace it), and an empty `server.strategy` is `Recreate`, because a rolling update could start the new server pod on another node, which cannot attach the volume. With RWX the strategy is `RollingUpdate`. A `server.strategy` of your own always wins. With a `persistence.data.existingClaim`, set `persistence.data.accessModes` to the modes of that claim, because the chart cannot see them.
 
 ## Storage
 
@@ -134,7 +135,7 @@ All three NetworkPolicies are off by default and need a CNI that enforces them.
 - `worker.networkPolicy`: allows no ingress, the worker has no Service.
 - `models.networkPolicy`: always allows the port `http` from the server and worker pods, plus `ingressFrom`.
 
-With `egress.enabled`, a policy allows DNS and, for the server and the worker, the model server on port 8080. Everything else needs `extraEgress`: the external PostgreSQL, the SSO provider, Immich and external AI readers for the server and the worker, and Hugging Face for the model server (the first start downloads the model).
+With `egress.enabled`, a policy allows DNS and, for the server and the worker, the PostgreSQL port (`postgres.port`, to any destination) and the model server on port 8080. Everything else needs `extraEgress`: the SSO provider, Immich and external AI readers for the server and the worker, and Hugging Face for the model server (the first start downloads the model). An `ingressFrom` list on the server also applies to Prometheus scraping `/metrics`: add its namespace.
 
 ## Recovery
 

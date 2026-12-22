@@ -76,7 +76,8 @@ persistence:
     storageClass: ""
     # -- Access modes of the PersistentVolumeClaim. `ReadWriteMany` lets the
     # server and the worker run on different nodes. Without it the worker is
-    # placed on the node of a server pod
+    # placed on the node of a server pod and the server is `Recreate`. With an
+    # `existingClaim`, set the modes of that claim
     # @section -- Storage
     accessModes:
       - ReadWriteMany
@@ -221,12 +222,14 @@ postgres:
       key: ""
   # -- TLS mode of the database connection (libpq `sslmode`), one of
   # `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`.
-  # Empty uses `require`. Set `disable` for a database without TLS
+  # Empty uses `require`. Set `disable` for a database without TLS. `verify-ca`
+  # and `verify-full` need `caSecretKeyRef`
   # @section -- Database
   sslMode: ""  # @schema enum:["",disable,allow,prefer,require,verify-ca,verify-full]
   # -- Secret with the CA certificate (PEM) of the database server, as `name`
-  # and `key` (default `ca.crt`). Required for `verify-ca`; `verify-full`
-  # without it needs a publicly trusted certificate
+  # and `key` (default `ca.crt`). Required for `verify-ca` and `verify-full`,
+  # because the database driver does not read the system CAs: for a public CA
+  # put its bundle into the Secret. Ignored for the other `sslMode` values
   # @section -- Database
   caSecretKeyRef:
     name: ""
@@ -367,7 +370,11 @@ server:
   # `persistence.data` or an `existingClaim`
   # @section -- Server
   replicaCount: 1  # @schema minimum:1
-  # -- Deployment update strategy. Empty uses `RollingUpdate`
+  # -- Deployment update strategy. Empty uses `Recreate` if
+  # `persistence.data.accessModes` has no `ReadWriteMany` (a new pod on another
+  # node could not attach the volume) and `RollingUpdate` otherwise. With an
+  # `existingClaim`, set `persistence.data.accessModes` to the modes of that
+  # claim
   # @section -- Server
   strategy: {}  # @schema additionalProperties: true; skipProperties
   # -- Annotations to add to the server pods
@@ -464,17 +471,19 @@ server:
     enabled: false
     # -- Peers allowed to reach the port `http`, in the NetworkPolicy `from`
     # format, e.g. the namespace of the Ingress controller. Rendered with
-    # `tpl`. Empty allows all sources. The Helm test pod needs a peer here too
+    # `tpl`. Empty allows all sources. A peer list also limits Prometheus
+    # scraping `/metrics` and the Helm test pod: add them
     # @section -- Server
     ingressFrom: []  # @schema itemAdditionalProperties: true
     egress:
-      # -- Restrict egress traffic. Allows DNS, the model server on port 8080
+      # -- Restrict egress traffic. Allows DNS, the PostgreSQL port
+      # (`postgres.port`, to any destination), the model server on port 8080
       # (with `models.enabled`) and `extraEgress`
       # @section -- Server
       enabled: false
       # -- Additional egress rules, in the NetworkPolicy `egress` format, e.g.
-      # for the external PostgreSQL, the SSO provider, Immich and external AI
-      # readers. Rendered with `tpl`
+      # for the SSO provider, Immich and external AI readers. Rendered with
+      # `tpl`
       # @section -- Server
       extraEgress: []  # @schema itemAdditionalProperties: true
   autoscaling:
@@ -635,13 +644,13 @@ worker:
     # @section -- Worker
     enabled: false
     egress:
-      # -- Restrict egress traffic. Allows DNS, the model server on port 8080
+      # -- Restrict egress traffic. Allows DNS, the PostgreSQL port
+      # (`postgres.port`, to any destination), the model server on port 8080
       # (with `models.enabled`) and `extraEgress`
       # @section -- Worker
       enabled: false
       # -- Additional egress rules, in the NetworkPolicy `egress` format, e.g.
-      # for the external PostgreSQL, Immich and external AI readers. Rendered
-      # with `tpl`
+      # for Immich and external AI readers. Rendered with `tpl`
       # @section -- Worker
       extraEgress: []  # @schema itemAdditionalProperties: true
   # -- CPU and memory requests and limits of the container. The worker decodes
@@ -742,7 +751,7 @@ models:
     repository: ghcr.io/ggml-org/llama.cpp
     # -- Image pull policy of the model server
     # @section -- Models
-    pullPolicy: IfNotPresent
+    pullPolicy: IfNotPresent  # @schema enum:[Always,IfNotPresent,Never]
     # renovate: datasource=docker depName=ghcr.io/ggml-org/llama.cpp versioning=regex:^server-v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
     # -- Image tag of the model server. The tag selects the build: `server-v…`
     # runs on a CPU, `server-vulkan-v…` on an Intel or AMD GPU and

@@ -62,6 +62,41 @@ tests:
       - notExists:
           path: spec.strategy
 
+  - it: a ReadWriteOnce data volume makes the server Recreate
+    template: server-deployment.yaml
+    set:
+      persistence.data.accessModes: [ReadWriteOnce]
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: a ReadWriteMany data volume keeps the server RollingUpdate
+    template: server-deployment.yaml
+    set:
+      persistence.data.accessModes: [ReadWriteMany, ReadWriteOnce]
+    asserts:
+      - notExists:
+          path: spec.strategy
+
+  - it: a server strategy wins over the access mode
+    template: server-deployment.yaml
+    set:
+      persistence.data.accessModes: [ReadWriteOnce]
+      server.strategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxSurge: 0
+          maxUnavailable: 1
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+
   - it: the worker is one Recreate pod
     template: worker-deployment.yaml
     asserts:

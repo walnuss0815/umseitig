@@ -76,17 +76,28 @@ tests:
                   path: ca.crt
         template: server-deployment.yaml
 
-  - it: verify-full without a CA trusts the system store
+  - it: verify-full with a CA
     set:
       postgres.sslMode: verify-full
+      postgres.caSecretKeyRef: {name: db-ca}
     asserts:
       - equal:
           path: spec.template.spec.containers[0].env[3].value
-          value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=verify-full&sslrootcert=system"
+          value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=verify-full&sslrootcert=/etc/umseitig/db-ca/ca.crt"
+        template: server-deployment.yaml
+
+  - it: the CA is ignored for the other modes
+    set:
+      postgres.sslMode: require
+      postgres.caSecretKeyRef: {name: db-ca}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[3].value
+          value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=require"
         template: server-deployment.yaml
       - notExists:
           path: spec.template.spec.volumes[?(@.name == 'db-ca')]
-        template: server-deployment.yaml
+        template: worker-deployment.yaml
 
   - it: verify-ca with a CA mounts it
     set:
@@ -223,3 +234,71 @@ tests:
           path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_DATABASE_URL')].value
           value: "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@db:5432/umseitig?sslmode=require"
         template: worker-deployment.yaml
+
+  - it: DB_USERNAME and DB_PASSWORD from env come before the URL in the server
+    set:
+      server.env:
+        DB_USERNAME:
+          secretKeyRef: {name: u, key: n}
+        DB_PASSWORD: plain
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[1]
+          value:
+            name: DB_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: u
+                key: n
+      - equal:
+          path: spec.template.spec.containers[0].env[2]
+          value:
+            name: DB_PASSWORD
+            value: plain
+      - equal:
+          path: spec.template.spec.containers[0].env[3].name
+          value: UMSEITIG_DATABASE_URL
+      # a duplicate would turn the filter result into a list
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == 'DB_PASSWORD')]
+          value:
+            name: DB_PASSWORD
+            value: plain
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == 'DB_USERNAME')]
+          value:
+            name: DB_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: u
+                key: n
+    template: server-deployment.yaml
+
+  - it: DB_USERNAME and DB_PASSWORD from env come before the URL in the worker
+    set:
+      worker.env:
+        DB_USERNAME: plain-user
+        DB_PASSWORD:
+          secretKeyRef: {name: p, key: w}
+        UMSEITIG_POLL_SECONDS: 10
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[1]
+          value:
+            name: DB_USERNAME
+            value: plain-user
+      - equal:
+          path: spec.template.spec.containers[0].env[2]
+          value:
+            name: DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: p
+                key: w
+      - equal:
+          path: spec.template.spec.containers[0].env[3].name
+          value: UMSEITIG_DATABASE_URL
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == 'UMSEITIG_POLL_SECONDS')].value
+          value: "10"
+    template: worker-deployment.yaml

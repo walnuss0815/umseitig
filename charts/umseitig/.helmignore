@@ -21,6 +21,6 @@
 .idea/
 *.tmproj
 .vscode/
-# Unit tests and the CI values
+# Unit tests, and the CI values and smoke test: nothing the package or a release reads
 tests/*_test.yaml
 ci/

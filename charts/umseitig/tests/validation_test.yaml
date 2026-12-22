@@ -71,7 +71,31 @@ tests:
       postgres.sslMode: verify-ca
     asserts:
       - failedTemplate:
-          errorMessage: "postgres.caSecretKeyRef.name is required for postgres.sslMode verify-ca"
+          errorMessage: "postgres.caSecretKeyRef.name is required for postgres.sslMode verify-ca and verify-full: the driver does not read the system CAs"
+
+  - it: verify-full needs a CA
+    template: server-deployment.yaml
+    set:
+      postgres.sslMode: verify-full
+    asserts:
+      - failedTemplate:
+          errorMessage: "postgres.caSecretKeyRef.name is required for postgres.sslMode verify-ca and verify-full: the driver does not read the system CAs"
+
+  - it: a URL-unsafe username is rejected
+    template: server-deployment.yaml
+    set:
+      postgres.username.value: "us@er"
+    asserts:
+      - failedTemplate:
+          errorMessage: "postgres.username.value must be URL-safe: it is inserted into UMSEITIG_DATABASE_URL unencoded; avoid @ : / ? # % [ ] and spaces"
+
+  - it: a models.image.pullPolicy outside the enum is rejected
+    template: server-deployment.yaml
+    set:
+      models.image.pullPolicy: bogus
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/models/image/pullPolicy': value must be one of"
 
   - it: a secretKeyRef name needs a key
     # the worker renders first and fails with the same message
@@ -215,3 +239,83 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "serviceMonitor.enabled requires metricsToken: set metricsToken.value or metricsToken.secretKeyRef.name and .key"
+
+  - it: the old top-level key app is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      app: {replicas: 1}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'app' not allowed"
+
+  - it: the old top-level key metrics is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      metrics: {serviceMonitor: {enabled: true}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'metrics' not allowed"
+
+  - it: the old top-level key migrate is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      migrate: {resources: {}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'migrate' not allowed"
+
+  - it: the old top-level key service is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      service: {port: 8080}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'service' not allowed"
+
+  - it: the old top-level key ingress is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      ingress: {enabled: true}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'ingress' not allowed"
+
+  - it: the old top-level key import is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      import: {existingClaim: x}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'import' not allowed"
+
+  - it: the old top-level key export is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      export: {existingClaim: x}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'export' not allowed"
+
+  - it: the old top-level key podSecurityContext is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      podSecurityContext: {fsGroup: 1000}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'podSecurityContext' not allowed"
+
+  - it: the old top-level key podAnnotations is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      podAnnotations: {a: b}
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional propert(y|ies) 'podAnnotations' not allowed"
+
+  - it: persistence.size is rejected by the schema
+    template: server-deployment.yaml
+    set:
+      persistence.size: 20Gi
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/persistence': additional propert(y|ies) 'size' not allowed"

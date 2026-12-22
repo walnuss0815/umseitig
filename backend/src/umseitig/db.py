@@ -109,7 +109,7 @@ def wait_for_head(
     sleep: Callable[[float], object] = time.sleep,
     stop: threading.Event | None = None,
 ) -> bool:
-    """Blocks until the database is at the head revision, e.g. while a migration Job runs.
+    """Blocks until the database is at the head revision, e.g. while the server migrates it.
 
     Returns False if `stop` was set first. Pass `sleep=stop.wait` so a signal ends the wait at once.
     """

@@ -314,3 +314,29 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/models': additional propert(y|ies) 'variant' not allowed"
+
+  - it: the model pod checksum covers only the model key
+    set:
+      models.apiKey.value: k3y
+      secretKey.value: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+      metricsToken.value: other
+    template: models-deployment.yaml
+    asserts:
+      # sha256 of "k3y"
+      - equal:
+          path: spec.template.metadata.annotations["checksum/secret"]
+          value: a49b1287870c10a76f1f46552aca4431842ced5dedf0ee3f28ffa12855a4e86a
+
+  - it: the model pod has no checksum without a managed key
+    set:
+      models.apiKey.secretKeyRef: {name: own, key: k}
+    template: models-deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+
+  - it: the model pod has no checksum without a key
+    template: models-deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/secret"]

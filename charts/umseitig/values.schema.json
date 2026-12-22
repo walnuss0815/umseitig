@@ -135,7 +135,12 @@
                     "properties": {
                         "pullPolicy": {
                             "description": "Image pull policy of the model server",
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                                "Always",
+                                "IfNotPresent",
+                                "Never"
+                            ]
                         },
                         "repository": {
                             "description": "Container image repository of the model server",
@@ -407,7 +412,7 @@
                     "type": "object",
                     "properties": {
                         "accessModes": {
-                            "description": "Access modes of the PersistentVolumeClaim. `ReadWriteMany` lets the server and the worker run on different nodes. Without it the worker is placed on the node of a server pod",
+                            "description": "Access modes of the PersistentVolumeClaim. `ReadWriteMany` lets the server and the worker run on different nodes. Without it the worker is placed on the node of a server pod and the server is `Recreate`. With an `existingClaim`, set the modes of that claim",
                             "type": "array",
                             "items": {
                                 "type": "string"
@@ -578,7 +583,7 @@
             "type": "object",
             "properties": {
                 "caSecretKeyRef": {
-                    "description": "Secret with the CA certificate (PEM) of the database server, as `name` and `key` (default `ca.crt`). Required for `verify-ca`; `verify-full` without it needs a publicly trusted certificate",
+                    "description": "Secret with the CA certificate (PEM) of the database server, as `name` and `key` (default `ca.crt`). Required for `verify-ca` and `verify-full`, because the database driver does not read the system CAs: for a public CA put its bundle into the Secret. Ignored for the other `sslMode` values",
                     "type": "object",
                     "properties": {
                         "key": {
@@ -625,7 +630,7 @@
                     "type": "integer"
                 },
                 "sslMode": {
-                    "description": "TLS mode of the database connection (libpq `sslmode`), one of `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`. Empty uses `require`. Set `disable` for a database without TLS",
+                    "description": "TLS mode of the database connection (libpq `sslmode`), one of `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`. Empty uses `require`. Set `disable` for a database without TLS. `verify-ca` and `verify-full` need `caSecretKeyRef`",
                     "type": "string",
                     "enum": [
                         "",
@@ -860,11 +865,11 @@
                             "type": "object",
                             "properties": {
                                 "enabled": {
-                                    "description": "Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress`",
+                                    "description": "Restrict egress traffic. Allows DNS, the PostgreSQL port (`postgres.port`, to any destination), the model server on port 8080 (with `models.enabled`) and `extraEgress`",
                                     "type": "boolean"
                                 },
                                 "extraEgress": {
-                                    "description": "Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, the SSO provider, Immich and external AI readers. Rendered with `tpl`",
+                                    "description": "Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the SSO provider, Immich and external AI readers. Rendered with `tpl`",
                                     "type": "array",
                                     "items": {
                                         "additionalProperties": true
@@ -878,7 +883,7 @@
                             "type": "boolean"
                         },
                         "ingressFrom": {
-                            "description": "Peers allowed to reach the port `http`, in the NetworkPolicy `from` format, e.g. the namespace of the Ingress controller. Rendered with `tpl`. Empty allows all sources. The Helm test pod needs a peer here too",
+                            "description": "Peers allowed to reach the port `http`, in the NetworkPolicy `from` format, e.g. the namespace of the Ingress controller. Rendered with `tpl`. Empty allows all sources. A peer list also limits Prometheus scraping `/metrics` and the Helm test pod: add them",
                             "type": "array",
                             "items": {
                                 "additionalProperties": true
@@ -980,7 +985,7 @@
                     "additionalProperties": true
                 },
                 "strategy": {
-                    "description": "Deployment update strategy. Empty uses `RollingUpdate`",
+                    "description": "Deployment update strategy. Empty uses `Recreate` if `persistence.data.accessModes` has no `ReadWriteMany` (a new pod on another node could not attach the volume) and `RollingUpdate` otherwise. With an `existingClaim`, set `persistence.data.accessModes` to the modes of that claim",
                     "type": "object",
                     "additionalProperties": true
                 },
@@ -1135,11 +1140,11 @@
                             "type": "object",
                             "properties": {
                                 "enabled": {
-                                    "description": "Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress`",
+                                    "description": "Restrict egress traffic. Allows DNS, the PostgreSQL port (`postgres.port`, to any destination), the model server on port 8080 (with `models.enabled`) and `extraEgress`",
                                     "type": "boolean"
                                 },
                                 "extraEgress": {
-                                    "description": "Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, Immich and external AI readers. Rendered with `tpl`",
+                                    "description": "Additional egress rules, in the NetworkPolicy `egress` format, e.g. for Immich and external AI readers. Rendered with `tpl`",
                                     "type": "array",
                                     "items": {
                                         "additionalProperties": true

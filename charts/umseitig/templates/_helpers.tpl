@@ -271,8 +271,8 @@ Returns "true" when the CA certificate is mounted into the pods.
 
 {{/*
 UMSEITIG_DATABASE_URL. Kubernetes expands $(DB_USERNAME) and $(DB_PASSWORD) in
-a plain value, so the credentials stay in their Secrets. libpq 16 or newer
-reads the system CAs with sslrootcert=system.
+a plain value, so the credentials stay in their Secrets. The bundled libpq of
+the driver does not read the system CAs, so verify-ca and verify-full need the CA.
 */}}
 {{- define "umseitig.databaseUrl" -}}
 {{- $mode := include "umseitig.databaseSslMode" . -}}
@@ -280,7 +280,5 @@ reads the system CAs with sslrootcert=system.
 {{- printf "postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@%s:%s/%s?sslmode=%s" (toString $pg.host) (toString $pg.port) (toString $pg.database) $mode -}}
 {{- if include "umseitig.databaseCaMounted" . -}}
 &sslrootcert=/etc/umseitig/db-ca/ca.crt
-{{- else if has $mode (list "verify-ca" "verify-full") -}}
-&sslrootcert=system
 {{- end -}}
 {{- end }}

@@ -70,7 +70,7 @@ The chart needs an external PostgreSQL. SQLite does not work with a separate wor
 - `secretKey` encrypts the stored Immich keys. Create it with `openssl rand -base64 48`, keep it, and prefer a `secretKeyRef` over a `value`. A new key makes the stored Immich keys unreadable.
 - `postgres.host`, `postgres.username` and `postgres.password` are required. With CloudNativePG set `host: <cluster>-rw` and point `username` and `password` through `secretKeyRef` at the Secret `<cluster>-app` (keys `username` and `password`).
 - **The password must be URL-safe.** The chart builds `UMSEITIG_DATABASE_URL` as `postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@<host>:<port>/<database>?sslmode=<mode>`, so a password with `@`, `:`, `/`, `?`, `#`, `%`, `[`, `]` or a space breaks the connection. A `value` with one of these fails rendering; a `secretKeyRef` password cannot be checked.
-- `postgres.sslMode` is the libpq `sslmode` (empty is `require`). `verify-ca` and `verify-full` check the server certificate against `postgres.caSecretKeyRef` (for CloudNativePG the Secret `<cluster>-ca`, key `ca.crt`) or, for `verify-full` without it, against the system CAs.
+- `postgres.sslMode` is the libpq `sslmode` (empty is `require`, which encrypts but does not verify the server). `verify-ca` and `verify-full` check the server certificate against `postgres.caSecretKeyRef` (for CloudNativePG the Secret `<cluster>-ca`, key `ca.crt`) and fail rendering without it: the libpq inside the `psycopg[binary]` driver of the image does not read the system CAs (checked with a private CA appended to `/etc/ssl/certs/ca-certificates.crt`, which it did not trust). For a public CA put its bundle into the Secret. `caSecretKeyRef` is ignored for the other modes.
 
 ```sh
 helm install umseitig charts/umseitig \
@@ -91,11 +91,12 @@ Settings without a key of their own go into `server.env` and `worker.env`, e.g. 
 - The worker waits until the database is at the head revision, and it is a single `Recreate` pod, so two workers never run against a half-migrated schema.
 - With the default `RollingUpdate`, the old server pods turn unready once the new pod has migrated the database, because they no longer match the head revision. Their requests go to the new pods.
 - `helm upgrade --wait` waits for the migration. Pass a `--timeout` longer than the slowest migration; the default of 5 minutes is enough for small libraries.
+- For a migration that takes longer than 10 minutes, raise `server.startupProbe.failureThreshold` (it counts every 5 seconds): the kubelet restarts the pod when the probe runs out, and the migration starts again.
 - **Rolling back after a migration is not supported.** `helm rollback` restores the old pods, but not the old database schema. Back up the database before an upgrade, and restore it to go back.
 
 ## Scaling
 
-`server.replicaCount` above 1 and `server.autoscaling` need a `ReadWriteMany` `persistence.data` or a `persistence.data.existingClaim`; rendering fails otherwise. `server.podDisruptionBudget` is for 2 or more replicas. The worker is always one pod and has no replica key. With a `ReadWriteOnce` data volume the worker has a pod affinity to a server pod, so both run on the same node; set `worker.affinity` to replace it. On a cluster with several nodes, also set `server.strategy.type: Recreate` with a `ReadWriteOnce` volume: a rolling update may start the new server pod on another node, which cannot attach the volume.
+`server.replicaCount` above 1 and `server.autoscaling` need a `ReadWriteMany` `persistence.data` or a `persistence.data.existingClaim`; rendering fails otherwise. `server.podDisruptionBudget` is for 2 or more replicas. The worker is always one pod and has no replica key. With a `ReadWriteOnce` data volume the worker has a pod affinity to a server pod, so both run on the same node (set `worker.affinity` to replace it), and an empty `server.strategy` is `Recreate`, because a rolling update could start the new server pod on another node, which cannot attach the volume. With RWX the strategy is `RollingUpdate`. A `server.strategy` of your own always wins. With a `persistence.data.existingClaim`, set `persistence.data.accessModes` to the modes of that claim, because the chart cannot see them.
 
 ## Storage
 
@@ -136,7 +137,7 @@ All three NetworkPolicies are off by default and need a CNI that enforces them.
 - `worker.networkPolicy`: allows no ingress, the worker has no Service.
 - `models.networkPolicy`: always allows the port `http` from the server and worker pods, plus `ingressFrom`.
 
-With `egress.enabled`, a policy allows DNS and, for the server and the worker, the model server on port 8080. Everything else needs `extraEgress`: the external PostgreSQL, the SSO provider, Immich and external AI readers for the server and the worker, and Hugging Face for the model server (the first start downloads the model).
+With `egress.enabled`, a policy allows DNS and, for the server and the worker, the PostgreSQL port (`postgres.port`, to any destination) and the model server on port 8080. Everything else needs `extraEgress`: the SSO provider, Immich and external AI readers for the server and the worker, and Hugging Face for the model server (the first start downloads the model). An `ingressFrom` list on the server also applies to Prometheus scraping `/metrics`: add its namespace.
 
 ## Recovery
 
@@ -179,7 +180,7 @@ The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
 | persistence.data.annotations | object | `{"helm.sh/resource-policy":"keep"}` | Annotations to add to the PersistentVolumeClaim. The default keeps the volume when the release is uninstalled |
 | persistence.data.labels | object | `{}` | Labels to add to the PersistentVolumeClaim |
 | persistence.data.storageClass | string | `""` | Storage class of the PersistentVolumeClaim. Empty omits the field, `-` sets `storageClassName: ""` |
-| persistence.data.accessModes | list | `["ReadWriteMany"]` | Access modes of the PersistentVolumeClaim. `ReadWriteMany` lets the server and the worker run on different nodes. Without it the worker is placed on the node of a server pod |
+| persistence.data.accessModes | list | `["ReadWriteMany"]` | Access modes of the PersistentVolumeClaim. `ReadWriteMany` lets the server and the worker run on different nodes. Without it the worker is placed on the node of a server pod and the server is `Recreate`. With an `existingClaim`, set the modes of that claim |
 | persistence.data.size | string | `"20Gi"` | Size of the PersistentVolumeClaim |
 | persistence.import.enabled | bool | `false` | Create a PersistentVolumeClaim for the watched import folders, mounted at `/import`. If `false` and `existingClaim` is not set, an `emptyDir` is used that is lost with the pod |
 | persistence.import.existingClaim | string | `""` | Name of an existing PersistentVolumeClaim to use instead of creating one. Rendered with `tpl` |
@@ -215,8 +216,8 @@ The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
 | postgres.username | object | `umseitig` | Database user, exposed to the pods as `DB_USERNAME` and used in `UMSEITIG_DATABASE_URL`. See [Value shapes](#value-shapes) |
 | postgres.database | string | `"umseitig"` | Name of the database |
 | postgres.password | object | not set | Database password, exposed to the pods as `DB_PASSWORD` and used in `UMSEITIG_DATABASE_URL`. Required. It must be URL-safe: avoid `@`, `:`, `/`, `?`, `#`, `%`, `[`, `]` and spaces. See [Value shapes](#value-shapes) |
-| postgres.sslMode | string | `""` | TLS mode of the database connection (libpq `sslmode`), one of `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`. Empty uses `require`. Set `disable` for a database without TLS |
-| postgres.caSecretKeyRef | object | `{"key":"","name":""}` | Secret with the CA certificate (PEM) of the database server, as `name` and `key` (default `ca.crt`). Required for `verify-ca`; `verify-full` without it needs a publicly trusted certificate |
+| postgres.sslMode | string | `""` | TLS mode of the database connection (libpq `sslmode`), one of `disable`, `allow`, `prefer`, `require`, `verify-ca` and `verify-full`. Empty uses `require`. Set `disable` for a database without TLS. `verify-ca` and `verify-full` need `caSecretKeyRef` |
+| postgres.caSecretKeyRef | object | `{"key":"","name":""}` | Secret with the CA certificate (PEM) of the database server, as `name` and `key` (default `ca.crt`). Required for `verify-ca` and `verify-full`, because the database driver does not read the system CAs: for a public CA put its bundle into the Secret. Ignored for the other `sslMode` values |
 
 ### Monitoring
 
@@ -265,7 +266,7 @@ The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | server.replicaCount | int | `1` | Number of server pod replicas. More than 1 needs `ReadWriteMany` `persistence.data` or an `existingClaim` |
-| server.strategy | object | `{}` | Deployment update strategy. Empty uses `RollingUpdate` |
+| server.strategy | object | `{}` | Deployment update strategy. Empty uses `Recreate` if `persistence.data.accessModes` has no `ReadWriteMany` (a new pod on another node could not attach the volume) and `RollingUpdate` otherwise. With an `existingClaim`, set `persistence.data.accessModes` to the modes of that claim |
 | server.podAnnotations | object | `{}` | Annotations to add to the server pods |
 | server.podLabels | object | `{}` | Labels to add to the server pods |
 | server.podSecurityContext | object | `{"fsGroup":1000,"fsGroupChangePolicy":"OnRootMismatch"}` | Pod-level security context. Runs as UID and GID `1000` like the image; `fsGroup` makes the data volume writable for that user. See [Value shapes](#value-shapes) |
@@ -284,9 +285,9 @@ The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
 | server.httpRoute.hostnames | list | `["chart-example.local"]` | Hostnames the HTTPRoute matches. Each entry is rendered with `tpl` |
 | server.httpRoute.rules | list | `[{"matches":[{"path":{"type":"PathPrefix","value":"/"}}]}]` | HTTPRoute rules, e.g. path matches and filters |
 | server.networkPolicy.enabled | bool | `false` | Create a NetworkPolicy for the server pods. It always allows the port `http`; ingress to the other ports is denied |
-| server.networkPolicy.ingressFrom | list | `[]` | Peers allowed to reach the port `http`, in the NetworkPolicy `from` format, e.g. the namespace of the Ingress controller. Rendered with `tpl`. Empty allows all sources. The Helm test pod needs a peer here too |
-| server.networkPolicy.egress.enabled | bool | `false` | Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress` |
-| server.networkPolicy.egress.extraEgress | list | `[]` | Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, the SSO provider, Immich and external AI readers. Rendered with `tpl` |
+| server.networkPolicy.ingressFrom | list | `[]` | Peers allowed to reach the port `http`, in the NetworkPolicy `from` format, e.g. the namespace of the Ingress controller. Rendered with `tpl`. Empty allows all sources. A peer list also limits Prometheus scraping `/metrics` and the Helm test pod: add them |
+| server.networkPolicy.egress.enabled | bool | `false` | Restrict egress traffic. Allows DNS, the PostgreSQL port (`postgres.port`, to any destination), the model server on port 8080 (with `models.enabled`) and `extraEgress` |
+| server.networkPolicy.egress.extraEgress | list | `[]` | Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the SSO provider, Immich and external AI readers. Rendered with `tpl` |
 | server.autoscaling.enabled | bool | `false` | Specifies whether a Horizontal Pod Autoscaler should be created for the server. Needs the metrics server and `ReadWriteMany` `persistence.data` or an `existingClaim`. Requires at least one of the two utilization targets |
 | server.autoscaling.minReplicas | int | `2` | Minimum number of replicas |
 | server.autoscaling.maxReplicas | int | `4` | Maximum number of replicas |
@@ -322,8 +323,8 @@ The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
 | worker.podSecurityContext | object | `{"fsGroup":1000,"fsGroupChangePolicy":"OnRootMismatch"}` | Pod-level security context. Runs as UID and GID `1000` like the image; `fsGroup` makes the data volume writable for that user. See [Value shapes](#value-shapes) |
 | worker.securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":1000,"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}}` | Container-level security context. The root filesystem is read-only: the worker writes to the mounted volumes and `/tmp` only. See [Value shapes](#value-shapes) |
 | worker.networkPolicy.enabled | bool | `false` | Create a NetworkPolicy for the worker pod. The worker has no Service: it allows no ingress at all |
-| worker.networkPolicy.egress.enabled | bool | `false` | Restrict egress traffic. Allows DNS, the model server on port 8080 (with `models.enabled`) and `extraEgress` |
-| worker.networkPolicy.egress.extraEgress | list | `[]` | Additional egress rules, in the NetworkPolicy `egress` format, e.g. for the external PostgreSQL, Immich and external AI readers. Rendered with `tpl` |
+| worker.networkPolicy.egress.enabled | bool | `false` | Restrict egress traffic. Allows DNS, the PostgreSQL port (`postgres.port`, to any destination), the model server on port 8080 (with `models.enabled`) and `extraEgress` |
+| worker.networkPolicy.egress.extraEgress | list | `[]` | Additional egress rules, in the NetworkPolicy `egress` format, e.g. for Immich and external AI readers. Rendered with `tpl` |
 | worker.resources | object | `{"limits":{"cpu":"2","memory":"3Gi"},"requests":{"cpu":"250m","memory":"1280Mi"}}` | CPU and memory requests and limits of the container. The worker decodes large scans, so it asks for more memory: the request is the steady state, the limit leaves room for the peaks of large exports. The CPU limit is not measured. See [Value shapes](#value-shapes) |
 | worker.startupProbe | string | `nil` | Startup probe configuration. `null` disables the probe. The default is `null`: the worker has no Service and the liveness probe tolerates the wait for migrations. See [Value shapes](#value-shapes) |
 | worker.livenessProbe | object | `{"exec":{"command":["umseitig","worker","--check-heartbeat"]},"failureThreshold":3,"initialDelaySeconds":60,"periodSeconds":30,"timeoutSeconds":10}` | Liveness probe configuration. `null` disables the probe. It runs `umseitig worker --check-heartbeat`, which fails if the worker has not beaten for a while. See [Value shapes](#value-shapes) |

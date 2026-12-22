@@ -197,19 +197,33 @@ tests:
               protocol: TCP
         documentIndex: 0
       - equal:
-          path: spec.egress[1].ports[0].port
-          value: 8080
-        documentIndex: 0
-      - equal:
-          path: spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
-          value: models
+          path: spec.egress[1]
+          value:
+            ports:
+              - port: 5432
+                protocol: TCP
         documentIndex: 0
       - equal:
           path: spec.egress[2].ports[0].port
+          value: 8080
+        documentIndex: 0
+      - equal:
+          path: spec.egress[2].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: models
+        documentIndex: 0
+      - equal:
+          path: spec.egress[3].ports[0].port
           value: 5432
         documentIndex: 0
       - equal:
-          path: spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
+          path: spec.egress[1]
+          value:
+            ports:
+              - port: 5432
+                protocol: TCP
+        documentIndex: 1
+      - equal:
+          path: spec.egress[2].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
           value: models
         documentIndex: 1
       - notExists:
@@ -227,7 +241,23 @@ tests:
     asserts:
       - lengthEqual:
           path: spec.egress
-          count: 1
+          count: 2
+
+  - it: egress allows the configured PostgreSQL port
+    set:
+      postgres.port: 6432
+      worker.networkPolicy:
+        enabled: true
+        egress:
+          enabled: true
+    template: networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            ports:
+              - port: 6432
+                protocol: TCP
 
   - it: egress of the model server
     set:

@@ -12,9 +12,13 @@ spec:
   {{- if not $c.autoscaling.enabled }}
   replicas: {{ $c.replicaCount }}
   {{- end }}
-  {{- with $c.strategy }}
+  {{- if $c.strategy }}
   strategy:
-    {{- toYaml . | nindent 4 }}
+    {{- toYaml $c.strategy | nindent 4 }}
+  {{- else if not (has "ReadWriteMany" .Values.persistence.data.accessModes) }}
+  {{- /* A new pod on another node could not attach a ReadWriteOnce volume held by the old one. */}}
+  strategy:
+    type: Recreate
   {{- end }}
   selector:
     matchLabels:
@@ -77,11 +81,16 @@ spec:
               valueFrom:
                 {{- include "umseitig.secretKeyRef" (dict "root" $ "secret" .Values.secretKey "path" "secretKey" "key" "secret-key" "managedName" (include "umseitig.appSecretName" $)) | nindent 16 }}
             {{- end }}
-            {{- if not (hasKey $env "DB_USERNAME") }}
+            {{- /* The URL expands $(DB_USERNAME) and $(DB_PASSWORD) only if they come first, so env entries of these names are rendered here. */}}
+            {{- if hasKey $env "DB_USERNAME" }}
+            {{- include "umseitig.env" (dict "env" (pick $env "DB_USERNAME") "root" $) | nindent 12 }}
+            {{- else }}
             - name: DB_USERNAME
               {{- include "umseitig.databaseUsernameEnv" . | nindent 14 }}
             {{- end }}
-            {{- if not (hasKey $env "DB_PASSWORD") }}
+            {{- if hasKey $env "DB_PASSWORD" }}
+            {{- include "umseitig.env" (dict "env" (pick $env "DB_PASSWORD") "root" $) | nindent 12 }}
+            {{- else }}
             - name: DB_PASSWORD
               {{- include "umseitig.databasePasswordEnv" . | nindent 14 }}
             {{- end }}
@@ -142,7 +151,7 @@ spec:
                 {{- include "umseitig.secretKeyRef" (dict "root" $ "secret" .Values.models.apiKey "path" "models.apiKey" "key" "api-key" "managedName" (include "umseitig.modelsSecretName" $)) | nindent 16 }}
             {{- end }}
             {{- end }}
-            {{- with $env }}
+            {{- with omit $env "DB_USERNAME" "DB_PASSWORD" }}
             {{- include "umseitig.env" (dict "env" . "root" $) | nindent 12 }}
             {{- end }}
           {{- with $c.startupProbe }}

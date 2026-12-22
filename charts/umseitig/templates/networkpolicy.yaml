@@ -36,6 +36,10 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
+    # The database
+    - ports:
+        - port: {{ $.Values.postgres.port }}
+          protocol: TCP
     {{- if $.Values.models.enabled }}
     # The model server
     - ports:
@@ -76,6 +80,10 @@ spec:
         - port: 53
           protocol: UDP
         - port: 53
+          protocol: TCP
+    # The database
+    - ports:
+        - port: {{ $.Values.postgres.port }}
           protocol: TCP
     {{- if $.Values.models.enabled }}
     # The model server

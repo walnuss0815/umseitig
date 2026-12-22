@@ -19,7 +19,9 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- if and $c.apiKey.value (not ($c.apiKey.secretKeyRef | default dict).name) }}
+        checksum/secret: {{ toString $c.apiKey.value | sha256sum }}
+        {{- end }}
         {{- with $c.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

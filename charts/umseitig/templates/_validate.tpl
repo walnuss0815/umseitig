@@ -26,11 +26,14 @@ Fail the render on invalid or incomplete values. Included once by server-deploym
 {{- if not (include "umseitig.secretConfigured" $pg.password) -}}
 {{- fail "postgres.password is required: set postgres.password.value or postgres.password.secretKeyRef.name and .key" -}}
 {{- end -}}
+{{- if and (not ($pg.username.secretKeyRef | default dict).name) (regexMatch "[@:/?#%\\[\\] ]" (toString $pg.username.value)) -}}
+{{- fail "postgres.username.value must be URL-safe: it is inserted into UMSEITIG_DATABASE_URL unencoded; avoid @ : / ? # % [ ] and spaces" -}}
+{{- end -}}
 {{- if and (not ($pg.password.secretKeyRef | default dict).name) (regexMatch "[@:/?#%\\[\\] ]" (toString $pg.password.value)) -}}
 {{- fail "postgres.password.value must be URL-safe: it is inserted into UMSEITIG_DATABASE_URL unencoded; avoid @ : / ? # % [ ] and spaces" -}}
 {{- end -}}
-{{- if and (eq (include "umseitig.databaseSslMode" .) "verify-ca") (not (include "umseitig.databaseCaSecretName" .)) -}}
-{{- fail "postgres.caSecretKeyRef.name is required for postgres.sslMode verify-ca" -}}
+{{- if and (has (include "umseitig.databaseSslMode" .) (list "verify-ca" "verify-full")) (not (include "umseitig.databaseCaSecretName" .)) -}}
+{{- fail "postgres.caSecretKeyRef.name is required for postgres.sslMode verify-ca and verify-full: the driver does not read the system CAs" -}}
 {{- end -}}
 {{- if and (or (gt (int .Values.server.replicaCount) 1) .Values.server.autoscaling.enabled) (not (has "ReadWriteMany" .Values.persistence.data.accessModes)) (not .Values.persistence.data.existingClaim) -}}
 {{- fail "server.replicaCount above 1 and server.autoscaling need persistence.data.accessModes with ReadWriteMany, or persistence.data.existingClaim" -}}
