@@ -12,7 +12,9 @@
 		albumId,
 		stored,
 		readonly = false,
-		rejected = $bindable(false)
+		rejected = $bindable(false),
+		offer = $bindable<string | null>(null),
+		offerKey
 	}: {
 		value: string;
 		albumId: string | null;
@@ -20,6 +22,10 @@
 		stored: ParsedDate | null;
 		readonly?: boolean;
 		rejected?: boolean;
+		// the day the field offers as a button, null when there is none
+		offer?: string | null;
+		// the number key that picks the offer
+		offerKey?: number;
 	} = $props();
 
 	const id = $props.id();
@@ -41,6 +47,14 @@
 	$effect(() => {
 		rejected = refused;
 	});
+	const offered = $derived(
+		result && error === 'no_year' && result.suggestion && !readonly
+			? isoDay(result.suggestion)
+			: null
+	);
+	$effect(() => {
+		offer = offered;
+	});
 </script>
 
 <div class="grid gap-2">
@@ -61,7 +75,19 @@
 			{#if result.suggestion && !readonly}
 				{@const suggestion = result.suggestion}
 				<div>
-					<Button variant="outline" onclick={() => (value = isoDay(suggestion))}>
+					<Button
+						variant="outline"
+						aria-keyshortcuts={offerKey ? String(offerKey) : undefined}
+						onclick={() => (value = isoDay(suggestion))}
+					>
+						{#if offerKey}
+							<kbd
+								class="inline-grid size-6 place-items-center rounded border bg-muted text-xs"
+								aria-hidden="true"
+							>
+								{offerKey}
+							</kbd>
+						{/if}
 						{m.photopage_date_use({ date: formatDate(suggestion, 'day') })}
 					</Button>
 				</div>

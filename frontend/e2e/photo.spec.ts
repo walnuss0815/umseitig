@@ -89,7 +89,7 @@ type PhotoJson = {
 	date_text: string | null;
 	date_value: string | null;
 	front: { rotation: number };
-	back: unknown;
+	back: { rotation: number } | null;
 	back_names: string | null;
 	own_description: string | null;
 	origin_album_id: string | null;
@@ -525,6 +525,111 @@ test('a turn right before leaving the photo is still saved', async () => {
 	await expect
 		.poll(async () => (await photoJson(page.request, withBack)).front.rotation)
 		.toBe(start);
+});
+
+const rotation = (degrees: number) =>
+	m.photopage_rotation.replace('{degrees}', String(((degrees % 360) + 360) % 360));
+
+test('the keys go to the neighbours and back to the library', async () => {
+	const query = `?album_id=${navAlbumId}`;
+	const url = (id: string) => new RegExp(`/photos/${id}\\?album_id=${navAlbumId}$`);
+	await open(page, nav[1], query);
+	await expect(page.getByTestId('next')).toBeVisible();
+	await page.keyboard.press('j');
+	await expect(page).toHaveURL(url(nav[2]));
+	await expect(page.getByTestId('previous')).toBeVisible();
+	await page.keyboard.press('k');
+	await expect(page).toHaveURL(url(nav[1]));
+	await expect(page.getByTestId('next')).toBeVisible();
+	await page.keyboard.press('ArrowRight');
+	await expect(page).toHaveURL(url(nav[2]));
+	await expect(page.getByTestId('previous')).toBeVisible();
+	await page.keyboard.press('ArrowLeft');
+	await expect(page).toHaveURL(url(nav[1]));
+	await page.keyboard.press('Escape');
+	await expect(page).toHaveURL(new RegExp(`/\\?album_id=${navAlbumId}$`));
+});
+
+test('every editor shortcut works, keyboard only', async () => {
+	await open(page, withBack);
+	await page.getByTestId('toggle-back').click();
+	const own = page.url();
+	const back = (await photoJson(page.request, withBack)).back!.rotation;
+	await page.keyboard.press('b');
+	await expect(page.getByTestId('back-card')).toHaveAttribute('aria-current', 'true');
+	await page.keyboard.press('r');
+	await expect(page.getByTestId('back-state')).toHaveText(rotation(back + 90));
+	await page.keyboard.press('Shift+R');
+	await expect(page.getByTestId('back-state')).toHaveText(rotation(back));
+	await page.keyboard.press('b');
+	await expect(page.getByTestId('front-card')).toHaveAttribute('aria-current', 'true');
+	await page.keyboard.press('c');
+	await expect(page.getByTestId('front-handle-0')).toBeVisible({ timeout: 20_000 });
+	// Escape closes the crop first and stays on the page; the other keys wait for it
+	const frontTurn = (await photoJson(page.request, withBack)).front.rotation;
+	await page.keyboard.press('r');
+	await expect(page.getByTestId('front-box')).toBeVisible();
+	await expect(page.getByTestId('front-state')).toHaveText(rotation(frontTurn));
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('front-handle-0')).toHaveCount(0);
+	await expect(page).toHaveURL(own);
+	await page.keyboard.press('?');
+	await expect(page.getByTestId('key-help')).toContainText(m.key_crop);
+	await page.keyboard.press('?');
+	await expect(page.getByTestId('key-help')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(page).toHaveURL(/\/(\?.*)?$/);
+	await expect(page).not.toHaveURL(/photos/);
+});
+
+test('keys do nothing while typing', async () => {
+	await open(page, withBack);
+	const own = page.url();
+	const caption = field(page, m.photopage_field_caption);
+	const before = await caption.inputValue();
+	await caption.fill('jkbrc?');
+	await expect(page).toHaveURL(own);
+	await expect(page.getByTestId('front-state')).toHaveText(
+		rotation((await photoJson(page.request, withBack)).front.rotation)
+	);
+	await expect(page.getByTestId('key-help')).toHaveCount(0);
+	const albums = page.getByRole('combobox', { name: m.photopage_field_albums, exact: true });
+	await albums.press('j');
+	await expect(albums).toHaveValue('j');
+	await expect(page).toHaveURL(own);
+	await albums.press('Escape'); // closes the list, does not leave
+	await expect(page).toHaveURL(own);
+	await albums.fill('');
+	await caption.fill(before);
+});
+
+test('a year-less date offer is picked with its number', async () => {
+	await open(page, withBack);
+	const date = field(page, m.photopage_field_date);
+	const before = await date.inputValue();
+	await date.fill('13.5.');
+	const offer = page.getByTestId('date-hint').getByRole('button');
+	await expect(offer).toHaveAttribute('aria-keyshortcuts', '1'); // no model suggestions on this photo
+	await expect(offer.locator('kbd')).toHaveText('1');
+	await date.press('Tab');
+	await page.locator('body').press('1');
+	await expect(date).toHaveValue('1974-05-13');
+	await date.fill(before);
+});
+
+test('the help fits a phone and opens from its button', async () => {
+	await page.setViewportSize({ width: 360, height: 740 });
+	await open(page, withBack);
+	await page.getByTestId('show-keys').click();
+	const help = page.getByTestId('key-help');
+	await expect(help).toBeVisible();
+	const box = (await help.boundingBox())!;
+	expect(box.x).toBeGreaterThanOrEqual(0);
+	expect(box.x + box.width).toBeLessThanOrEqual(360);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+	await page.keyboard.press('Escape');
+	await expect(help).toHaveCount(0);
+	await page.setViewportSize({ width: 1280, height: 800 });
 });
 
 test('an unsure crop is confirmed with "OK as it is"', async () => {

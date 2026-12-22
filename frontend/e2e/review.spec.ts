@@ -323,3 +323,34 @@ test('suggestions of a photo are decided on the photo page', async () => {
 	await expect(page.getByLabel(m.photopage_field_date, { exact: true })).not.toHaveValue('');
 	await page.close();
 });
+
+test('a suggestion on the photo page is accepted with its number key', async () => {
+	const open = (await (
+		await editor.request.get(`/api/v1/suggestions?album_id=${ids['Auto album']}&limit=10`)
+	).json()) as { photo_id: string }[];
+	expect(open.length).toBeGreaterThan(0);
+	const photoId = open[0].photo_id;
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/photos/${photoId}`);
+	const suggestions = page.getByTestId('field-suggestion');
+	await expect(suggestions.first()).toBeVisible();
+	const count = await suggestions.count();
+	await expect(suggestions.first().locator('kbd')).toHaveText('1');
+	await expect(suggestions.first().getByTestId('field-accept')).toHaveAttribute(
+		'aria-keyshortcuts',
+		'1'
+	);
+	await page.locator('body').press('1');
+	await expect(suggestions).toHaveCount(count - 1);
+	await page.close();
+
+	// a viewer sees no suggestions, no numbers, and 1 does nothing
+	const other = await viewer.newPage();
+	await other.goto(`/photos/${photoId}`);
+	await expect(other.getByTestId('photo-page')).toBeVisible();
+	await expect(other.locator('kbd')).toHaveCount(0);
+	await other.keyboard.press('1');
+	await expect(other.getByTestId('photo-page')).toBeVisible();
+	await other.close();
+});

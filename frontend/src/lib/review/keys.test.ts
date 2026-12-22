@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { KEYS, keysOf, reviewAction, type KeyInput } from './keys.js';
+import { KEYS, editorAction, keysOf, reviewAction, type KeyInput } from './keys.js';
 
 const press = (key: string, extra: Partial<KeyInput> = {}): KeyInput => ({
 	key,
@@ -43,6 +43,35 @@ test('nothing happens while typing or with a modifier', () => {
 	expect(reviewAction(press('r', { metaKey: true }))).toBeNull();
 	expect(reviewAction(press('j', { altKey: true }))).toBeNull();
 	expect(reviewAction(press('x'))).toBeNull();
+});
+
+test('the editor keys', () => {
+	expect(editorAction(press('j'))).toEqual({ type: 'next' });
+	expect(editorAction(press('ArrowLeft'))).toEqual({ type: 'previous' });
+	expect(editorAction(press('b'))).toEqual({ type: 'flip' });
+	expect(editorAction(press('r'))).toEqual({ type: 'rotate', by: 90 });
+	expect(editorAction(press('R', { shiftKey: true }))).toEqual({ type: 'rotate', by: -90 });
+	expect(editorAction(press('c'))).toEqual({ type: 'crop' });
+	expect(editorAction(press('Escape'))).toEqual({ type: 'leave' });
+	expect(editorAction(press('?', { shiftKey: true }))).toEqual({ type: 'help' });
+	expect(editorAction(press('4', { code: 'Digit4' }))).toEqual({ type: 'accept', n: 4 });
+	expect(editorAction(press('$', { code: 'Digit4', shiftKey: true }))).toBeNull();
+	for (const key of ['a', 'i', 'e', 'x', 'ArrowUp', 'ArrowDown']) {
+		expect(editorAction(press(key))).toBeNull();
+	}
+	expect(editorAction(press('r', { editable: true }))).toBeNull();
+	expect(editorAction(press('j', { ctrlKey: true }))).toBeNull();
+});
+
+test('a key both screens have means the same on both', () => {
+	for (const key of ['j', 'k', 'ArrowLeft', 'ArrowRight', 'Escape', '?']) {
+		expect(editorAction(press(key))).toEqual(reviewAction(press(key)));
+	}
+	expect(editorAction(press('1', { code: 'Digit1' }))).toEqual(
+		reviewAction(press('1', { code: 'Digit1' }))
+	);
+	// the editor's own keys are free in the review
+	for (const key of ['b', 'r', 'c']) expect(reviewAction(press(key))).toBeNull();
 });
 
 test('the keys the editor of M9 reserves are not used by the review', () => {

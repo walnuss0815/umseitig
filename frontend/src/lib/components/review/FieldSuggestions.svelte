@@ -18,12 +18,15 @@
 		items,
 		photo,
 		busy,
+		keyOf,
 		onaccept,
 		onignore
 	}: {
 		items: SuggestionOut[];
 		photo: PhotoOut;
 		busy: boolean;
+		// the number key that accepts a suggestion, if it has one
+		keyOf?: (suggestion: SuggestionOut) => number | undefined;
 		onaccept: (suggestion: SuggestionOut, value?: unknown) => void;
 		onignore: (suggestion: SuggestionOut) => void;
 	} = $props();
@@ -34,12 +37,21 @@
 {#each items as suggestion (suggestion.id)}
 	{@const current = currentText(suggestion, photo, none)}
 	{@const original = originalText(suggestion)}
+	{@const n = keyOf?.(suggestion)}
 	<div
 		class="grid gap-2 rounded-lg border border-primary/50 p-2 text-sm"
 		data-testid="field-suggestion"
 		data-field={suggestion.field}
 	>
 		<p class="font-medium">
+			{#if n}
+				<kbd
+					class="inline-grid size-6 place-items-center rounded border bg-muted text-xs"
+					aria-hidden="true"
+				>
+					{n}
+				</kbd>
+			{/if}
 			<span class="rounded bg-primary px-1.5 py-0.5 text-xs text-primary-foreground">
 				{m.review_badge()}
 			</span>
@@ -62,6 +74,7 @@
 				disabled={busy}
 				onclick={() => onaccept(suggestion)}
 				aria-label={m.review_accept_field({ field: fieldLabel(suggestion.field) })}
+				aria-keyshortcuts={n ? String(n) : undefined}
 				data-testid="field-accept"
 			>
 				{m.review_accept()}

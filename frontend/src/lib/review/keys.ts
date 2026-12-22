@@ -55,6 +55,16 @@ export type ReviewAction =
 	| { type: 'leave' }
 	| { type: 'help' };
 
+export type EditorAction =
+	| { type: 'next' }
+	| { type: 'previous' }
+	| { type: 'leave' }
+	| { type: 'help' }
+	| { type: 'accept'; n: number }
+	| { type: 'flip' }
+	| { type: 'rotate'; by: 90 | -90 }
+	| { type: 'crop' };
+
 export type KeyInput = {
 	key: string;
 	code: string;
@@ -88,6 +98,38 @@ export function reviewAction(input: KeyInput): ReviewAction | null {
 	if (input.key === '?') return { type: 'help' };
 	return ARROWS[input.key] ?? LETTERS[input.key.toLowerCase()] ?? null;
 }
+
+const EDITOR_LETTERS: Record<string, EditorAction> = {
+	j: { type: 'next' },
+	k: { type: 'previous' },
+	b: { type: 'flip' },
+	c: { type: 'crop' }
+};
+
+// The same keys as the review where both have the action; `b`, `r` and `c` are the editor's own.
+// There is no ignore key in the editor: Shift with a digit does nothing.
+export function editorAction(input: KeyInput): EditorAction | null {
+	if (input.editable || input.ctrlKey || input.metaKey || input.altKey) return null;
+	const digit = /^(?:Digit|Numpad)([1-9])$/.exec(input.code);
+	if (digit) return input.shiftKey ? null : { type: 'accept', n: Number(digit[1]) };
+	if (input.key === '?') return { type: 'help' };
+	if (input.key === 'ArrowRight') return { type: 'next' };
+	if (input.key === 'ArrowLeft') return { type: 'previous' };
+	if (input.key === 'Escape') return { type: 'leave' };
+	const letter = input.key.toLowerCase();
+	if (letter === 'r') return { type: 'rotate', by: input.shiftKey ? -90 : 90 };
+	return EDITOR_LETTERS[letter] ?? null;
+}
+
+export const keyInput = (event: KeyboardEvent): KeyInput => ({
+	key: event.key,
+	code: event.code,
+	shiftKey: event.shiftKey,
+	ctrlKey: event.ctrlKey,
+	metaKey: event.metaKey,
+	altKey: event.altKey,
+	editable: isEditable(event.target)
+});
 
 // Whether a key event comes from something the person types into.
 export function isEditable(target: EventTarget | null): boolean {

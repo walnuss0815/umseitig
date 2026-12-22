@@ -896,5 +896,6 @@
 	"import_tab_scan": "Scannen",
 	"import_tab_upload": "Hochladen",
 	"import_tab_check": "Prüfen",
-	"import_check_open": "{count} zu prüfen"
+	"import_check_open": "{count} zu prüfen",
+	"photopage_side_active": "Tasten wirken auf diese Seite"
 }

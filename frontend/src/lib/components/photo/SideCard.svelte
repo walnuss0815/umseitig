@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	// The card whose crop editor was opened or focused last: Escape closes that one only.
-	let active: symbol | null = null;
+	let cropOwner: symbol | null = null;
 </script>
 
 <script lang="ts">
@@ -24,6 +24,8 @@
 		side,
 		photoVersion,
 		canEdit,
+		cropping = $bindable(false),
+		active = false,
 		onedited,
 		onstale,
 		ondirty
@@ -32,6 +34,10 @@
 		side: PhotoSideOut;
 		photoVersion: number;
 		canEdit: boolean;
+		// whether the crop editor is open
+		cropping?: boolean;
+		// the side the keys act on, marked when both sides are shown
+		active?: boolean;
 		onedited: (out: SideEditOut) => void;
 		onstale: () => void;
 		// whether an open crop has changes that are not saved
@@ -40,13 +46,12 @@
 
 	const me = Symbol();
 	$effect(() => () => {
-		if (active === me) active = null;
+		if (cropOwner === me) cropOwner = null;
 	});
 
 	const label = $derived(kind === 'front' ? m.photopage_front() : m.photopage_back());
 
 	let busy = $state(false);
-	let cropping = $state(false);
 	let draft = $state<Corners>(FULL);
 	let cropButton = $state<HTMLElement | null>(null);
 
@@ -108,13 +113,13 @@
 		await turns.flush();
 		draft = copy(saved ?? FULL);
 		cropping = true;
-		active = me;
+		cropOwner = me;
 	}
 
 	// closing the editor puts the focus back on the button that opened it
 	async function closeCrop() {
 		cropping = false;
-		if (active === me) active = null;
+		if (cropOwner === me) cropOwner = null;
 		await tick();
 		cropButton?.focus();
 	}
@@ -127,7 +132,7 @@
 		if (
 			event.key === 'Escape' &&
 			cropping &&
-			(active === me || active === null) &&
+			(cropOwner === me || cropOwner === null) &&
 			!busy &&
 			!event.defaultPrevented
 		) {
@@ -140,13 +145,19 @@
 <svelte:window {onkeydown} />
 
 <section
-	class="grid gap-2"
+	class="grid gap-2 rounded-lg {active
+		? 'ring-2 ring-ring ring-offset-4 ring-offset-background'
+		: ''}"
 	aria-label={label}
+	aria-current={active ? 'true' : undefined}
 	data-testid="{kind}-card"
-	onfocusin={() => cropping && (active = me)}
+	onfocusin={() => cropping && (cropOwner = me)}
 >
 	<div class="flex items-center justify-between gap-2">
-		<h2 class="text-lg font-semibold">{label}</h2>
+		<h2 class="text-lg font-semibold">
+			{label}
+			{#if active}<span class="sr-only">{m.photopage_side_active()}</span>{/if}
+		</h2>
 		<span class="text-sm text-muted-foreground" data-testid="{kind}-state">
 			{m.photopage_rotation({ degrees: turns.rotation })}
 		</span>

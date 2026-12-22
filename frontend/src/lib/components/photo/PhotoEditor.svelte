@@ -4,6 +4,7 @@
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import DownloadIcon from '@lucide/svelte/icons/download';
+	import KeyboardIcon from '@lucide/svelte/icons/keyboard';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { toast } from 'svelte-sonner';
 	import { onMount, untrack } from 'svelte';
@@ -21,6 +22,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ConflictDialog, { type Row } from '#lib/components/ConflictDialog.svelte';
 	import AiActions from '#lib/components/review/AiActions.svelte';
+	import KeyHelp from '#lib/components/review/KeyHelp.svelte';
 	import FieldSuggestions from '#lib/components/review/FieldSuggestions.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -41,7 +43,9 @@
 	import type { Neighbours } from '#lib/photos/neighbours.js';
 	import { describeDate, storedReading } from '#lib/photos/dates.js';
 	import { placeProblem } from '#lib/photos/fields.js';
+	import { numberSuggestions } from '#lib/photos/suggestionOrder.js';
 	import { sortSuggestions } from '#lib/review/format.js';
+	import { editorAction, keyInput } from '#lib/review/keys.js';
 	import DateField from './DateField.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
 	import QualityBars from './QualityBars.svelte';
@@ -78,6 +82,15 @@
 
 	let saving = $state(false);
 	let showBack = $state(false);
+	// the side the keys act on; the back only while it is shown
+	let activeSide = $state<'front' | 'back'>('front');
+	let helping = $state(false);
+	let front = $state<{ rotate(by: 90 | -90): void; crop(): Promise<void> }>();
+	let back = $state<{ rotate(by: 90 | -90): void; crop(): Promise<void> }>();
+	const sides = $state({ front: false, back: false });
+	const twoShown = $derived(photo.back !== null && showBack);
+	const active = $derived(twoShown ? activeSide : 'front');
+	let dateOffer = $state<string | null>(null);
 	let dateRejected = $state(false);
 	let conflict = $state<{ current: PhotoOut; rows: Field[] } | null>(null);
 	let trashing = $state(false);
@@ -271,6 +284,27 @@
 	}
 	onMount(() => void loadSuggestions());
 
+	// the suggestion buttons in screen order; 1 to 9 accept them
+	const numbered = $derived(
+		canEdit
+			? numberSuggestions({
+					suggestions,
+					frontId: photo.front?.id ?? null,
+					backId: photo.back?.id ?? null,
+					backShown: showBack,
+					dateOffer: dateOffer !== null
+				})
+			: []
+	);
+	const keyOf = (s: SuggestionOut) => {
+		const at = numbered.findIndex((n) => n.kind === 'ai' && n.suggestion.id === s.id);
+		return at < 0 ? undefined : at + 1;
+	};
+	const dateKey = $derived.by(() => {
+		const at = numbered.findIndex((n) => n.kind === 'date');
+		return at < 0 ? undefined : at + 1;
+	});
+
 	// Both decisions go through the server; the photo and the suggestions are read again after.
 	async function decide(work: () => Promise<{ error?: unknown; response: Response }>) {
 		deciding = true;
@@ -331,13 +365,72 @@
 	}
 
 	const keep = (path: string) => path + query;
+
+	// the neighbours the keys go to, known when the page has asked for them
+	let near = $state<Neighbours | null>(null);
+	$effect(() => {
+		let live = true;
+		void neighbours.then((found) => live && (near = found)).catch(() => {});
+		return () => (live = false);
+	});
+
+	function onkeydown(event: KeyboardEvent) {
+		if (event.defaultPrevented || helping || conflict || trashing) return;
+		const target = event.target as Element | null;
+		// a dialog (the zoomed image) has its own keys
+		if (target?.closest?.('[role="dialog"]')) return;
+		const action = editorAction(keyInput(event));
+		if (!action) return;
+		// while a crop is open it takes the keys of its own (Escape closes it)
+		if ((sides.front || sides.back) && ['leave', 'crop', 'rotate', 'flip'].includes(action.type))
+			return;
+		event.preventDefault();
+		switch (action.type) {
+			case 'next':
+			case 'previous': {
+				const id = action.type === 'next' ? near?.next : near?.prev;
+				// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() plus the grid filters
+				if (id) void goto(keep(resolve('/photos/[id]', { id })));
+				break;
+			}
+			case 'leave':
+				// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() plus the grid filters
+				void goto(keep(resolve('/')));
+				break;
+			case 'help':
+				helping = true;
+				break;
+			case 'flip':
+				if (!photo.back) break;
+				activeSide = active === 'front' ? 'back' : 'front';
+				if (activeSide === 'back') showBack = true;
+				break;
+			case 'rotate':
+				(active === 'front' ? front : back)?.rotate(action.by);
+				break;
+			case 'crop':
+				void (active === 'front' ? front : back)?.crop();
+				break;
+			case 'accept': {
+				const picked = numbered[action.n - 1];
+				if (!picked || deciding) break;
+				if (picked.kind === 'date') {
+					if (dateOffer) form.date_text = dateOffer;
+				} else void acceptSuggestion(picked.suggestion);
+				break;
+			}
+		}
+	}
 </script>
+
+<svelte:window {onkeydown} />
 
 {#snippet suggested(field: string, side?: string)}
 	<FieldSuggestions
 		items={forField(field, side)}
 		{photo}
 		busy={deciding}
+		{keyOf}
 		onaccept={acceptSuggestion}
 		onignore={ignoreSuggestion}
 	/>
@@ -386,6 +479,15 @@
 		<div class="flex flex-wrap gap-2">
 			<Button
 				variant="outline"
+				aria-keyshortcuts="?"
+				onclick={() => (helping = true)}
+				data-testid="show-keys"
+			>
+				<KeyboardIcon aria-hidden="true" />
+				{m.keys_show()}
+			</Button>
+			<Button
+				variant="outline"
 				href="/api/v1/photos/{photo.id}/download"
 				download
 				data-testid="download"
@@ -417,10 +519,13 @@
 	<div class="grid content-start gap-4">
 		{#if photo.front}
 			<SideCard
+				bind:this={front}
 				kind="front"
 				side={photo.front}
 				photoVersion={photo.version}
 				{canEdit}
+				bind:cropping={sides.front}
+				active={twoShown && active === 'front'}
 				onedited={(out: SideEditOut) => sideEdited('front', out)}
 				onstale={sideStale}
 				ondirty={(dirty: boolean) => (cropsDirty.front = dirty)}
@@ -440,10 +545,13 @@
 			</div>
 			{#if showBack}
 				<SideCard
+					bind:this={back}
 					kind="back"
 					side={photo.back}
 					photoVersion={photo.version}
 					{canEdit}
+					bind:cropping={sides.back}
+					active={active === 'back'}
 					onedited={(out: SideEditOut) => sideEdited('back', out)}
 					onstale={sideStale}
 					ondirty={(dirty: boolean) => (cropsDirty.back = dirty)}
@@ -472,6 +580,8 @@
 				{stored}
 				readonly={!canEdit}
 				bind:rejected={dateRejected}
+				bind:offer={dateOffer}
+				offerKey={dateKey}
 			/>
 			{#if photo.origins.date === 'auto'}
 				<div class="flex flex-wrap items-center gap-2 text-sm" data-testid="auto-mark">
@@ -623,6 +733,8 @@
 		{/if}
 	</div>
 </div>
+
+<KeyHelp bind:open={helping} scope="editor" />
 
 <ConflictDialog
 	title={m.photopage_conflict_title()}

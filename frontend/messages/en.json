@@ -896,5 +896,6 @@
 	"import_tab_scan": "Scan",
 	"import_tab_upload": "Upload",
 	"import_tab_check": "Check",
-	"import_check_open": "{count} to review"
+	"import_check_open": "{count} to review",
+	"photopage_side_active": "Keys act on this side"
 }
