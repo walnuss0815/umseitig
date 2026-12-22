@@ -122,47 +122,49 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <li
 	bind:this={root}
-	class="grid gap-2 rounded-lg border p-3"
+	class="grid gap-1 rounded-lg border p-2"
 	data-testid="suggestion"
 	data-field={suggestion.field}
 	data-suggestion={suggestion.id}
 	onkeydown={keydown}
 >
 	<div class="grid gap-1">
-		<h3 class="flex items-center gap-2 text-sm font-medium">
-			{#if n !== null}
-				<kbd
-					class="inline-grid size-6 place-items-center rounded border bg-muted text-xs"
-					aria-hidden="true"
-				>
-					{n}
-				</kbd>
-			{/if}
-			{fieldLabel(suggestion.field)}
-			{#if side}
-				<span class="text-muted-foreground">
-					({side === photo?.front ? m.review_side_front() : m.review_side_back()})
-				</span>
-			{/if}
-		</h3>
-		<p class="text-base break-words whitespace-pre-wrap" data-testid="suggestion-value">
-			{valueText(suggestion)}
-		</p>
+		<div class="flex flex-wrap items-baseline gap-x-2">
+			<h3 class="flex items-baseline gap-2 text-sm font-medium">
+				{#if n !== null}
+					<kbd
+						class="inline-grid size-6 place-items-center rounded border bg-muted text-xs"
+						aria-hidden="true"
+					>
+						{n}
+					</kbd>
+				{/if}
+				{fieldLabel(suggestion.field)}
+				{#if side}
+					<span class="text-muted-foreground">
+						({side === photo?.front ? m.review_side_front() : m.review_side_back()})
+					</span>
+				{/if}
+			</h3>
+			<p class="min-w-0 text-base break-words whitespace-pre-wrap" data-testid="suggestion-value">
+				{valueText(suggestion)}
+			</p>
+		</div>
 		{#if side}
 			<div
-				class="grid size-36 place-items-center overflow-hidden rounded border bg-muted"
+				class="grid size-24 place-items-center overflow-hidden rounded border bg-muted"
 				data-testid="rotation-preview"
 				data-turn={turn}
 			>
 				<img
 					src="/api/v1/sides/{side.id}/preview/400?v={side.edit_version}"
 					alt={m.review_rotation_alt()}
-					class="max-h-36 max-w-36"
+					class="max-h-24 max-w-24"
 					style:transform="rotate({turn}deg)"
 				/>
 			</div>
 		{/if}
-		<p class="text-sm text-muted-foreground">
+		<p class="text-xs text-muted-foreground">
 			{m.review_source({ source: sourceText(suggestion) })}
 			{#if agrees(suggestion)}· {m.review_agree()}{/if}
 		</p>

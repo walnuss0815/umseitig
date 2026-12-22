@@ -189,6 +189,59 @@ test('fixed numbers: place is 3 on two photos and in both screens', async () => 
 	await page.close();
 });
 
+test('the photo page and the review fit 1024×720 with the most suggestions', async () => {
+	const page = await editor.newPage();
+	const fits = () =>
+		page.evaluate(() => document.scrollingElement!.scrollHeight <= window.innerHeight);
+	for (const size of [DESKTOP, { width: 1024, height: 720 }]) {
+		await page.setViewportSize(size);
+		await page.goto(`/review?album=${ids['Review album']}`);
+		await progress(page, 0, COUNT + 1);
+		await page.keyboard.press('j'); // seeded photo 7 comes first in grid order
+		await page.keyboard.press('j'); // photo 0: six suggestions, four place candidates
+		await expect(page.getByTestId('rotation-preview')).toBeVisible();
+		expect(await fits(), `review ${size.width}`).toBe(true);
+		const first = page.getByTestId('suggestion').first();
+		for (const id of ['accept', 'edit', 'ignore'])
+			await expect(first.getByTestId(id)).toBeInViewport({ ratio: 1 });
+		for (const id of ['accept-all', 'ignore-all', 'review-previous', 'review-next', 'show-keys'])
+			await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+		// the list scrolls by itself, the page does not
+		await page.getByTestId('suggestion').last().scrollIntoViewIfNeeded();
+		await expect(page.getByTestId('suggestion').last().getByTestId('accept')).toBeInViewport();
+		expect(await page.evaluate(() => window.scrollY)).toBe(0);
+		const front = (await page.getByTestId('review-front').boundingBox())!;
+		const back = (await page.getByTestId('review-back').boundingBox())!;
+		expect(back.y).toBeGreaterThanOrEqual(front.y + front.height - 1);
+		const preview = (await page.getByTestId('rotation-preview').boundingBox())!;
+		expect(preview.width).toBeLessThanOrEqual(96);
+		// the same photo in the editor
+		const listed = (await (
+			await editor.request.get(`/api/v1/photos?album_id=${ids['Review album']}&limit=2`)
+		).json()) as { items: { id: string }[] };
+		await page.goto(`/photos/${listed.items[1].id}`);
+		await expect(page.getByTestId('field-suggestion').first()).toBeVisible();
+		expect(await fits(), `photo ${size.width}`).toBe(true);
+		await expect(page.getByTestId('save')).toBeInViewport({ ratio: 1 });
+		// the front's rotation suggestion sits in the front's cell and fits with it
+		const turn = page.locator('[data-testid=field-suggestion][data-field=rotation]');
+		await expect(turn.locator('kbd')).toHaveText('8');
+		await expect(turn.getByTestId('field-accept')).toBeInViewport({ ratio: 1 });
+		await expect(page.getByTestId('front-preview')).toBeInViewport();
+		// cropping the front: its buttons stay in reach (the left column may scroll)
+		await page.getByTestId('front-card').getByRole('button', { name: m.photopage_crop }).click();
+		for (const name of [m.photopage_crop_save, m.photopage_crop_reset, m.photopage_crop_cancel])
+			await expect(
+				page.getByTestId('front-card').getByRole('button', { name, exact: true })
+			).toBeInViewport({ ratio: 1 });
+		await page
+			.getByTestId('front-card')
+			.getByRole('button', { name: m.photopage_crop_cancel, exact: true })
+			.click();
+	}
+	await page.close();
+});
+
 // eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
 test('an album of 30 photos is reviewed with the keyboard only', async ({}, testInfo) => {
 	const page = await editor.newPage();

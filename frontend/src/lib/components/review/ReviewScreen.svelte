@@ -28,6 +28,7 @@
 	type Row = { accept: () => void; ignore: () => void; edit: () => Promise<void> };
 	let rows = $state<Record<string, Row | undefined>>({});
 	let heading = $state<HTMLElement>();
+	let list = $state<HTMLElement>();
 	let helping = $state(false);
 	// the row the keys 'E' act on: the one the focus is in, else the first
 	let focused = $state(0);
@@ -78,6 +79,7 @@
 			focused = 0;
 			heading?.focus({ preventScroll: true });
 			window.scrollTo({ top: 0 });
+			list?.scrollTo({ top: 0 });
 		});
 	});
 
@@ -137,41 +139,45 @@
 
 <svelte:window {onkeydown} />
 
-<div class="mx-auto grid max-w-6xl gap-4 p-4" data-testid="review" aria-busy={session.busy}>
-	<header class="grid gap-2">
-		<p class="text-sm text-muted-foreground">
-			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `back` is resolved above -->
-			<a href={back} class="underline-offset-4 hover:underline">
-				{album ? album.name : m.photos_title()}
-			</a>
-		</p>
-		<div class="flex flex-wrap items-baseline justify-between gap-2">
-			<PageTitle title={m.review_title()} />
-			<h1 class="text-xl font-semibold">{m.review_title()}</h1>
-			{#if session.entries.length > 0}
-				<p class="text-sm" data-testid="review-progress">
-					{m.review_progress({ done: session.reviewed, total: session.entries.length })}
-				</p>
-			{/if}
-		</div>
-		<div class="flex flex-wrap gap-2">
-			{#if album?.period_text}
-				<PeriodApply
-					albumId={album.id}
-					version={album.version}
-					period={album.period_text}
-					onchanged={() => void session.reload()}
-				/>
-			{/if}
-			<Button variant="outline" onclick={() => (helping = true)} data-testid="show-keys">
-				<KeyboardIcon aria-hidden="true" />
-				{m.keys_show()}
-			</Button>
-		</div>
-		<p role="status" class="min-h-5 text-sm text-muted-foreground" data-testid="review-notice">
-			{session.notice}
-		</p>
-	</header>
+<div
+	class="mx-auto grid max-w-6xl gap-4 p-4 desk:h-[calc(100dvh-3.5rem)] desk:grid-rows-[auto_minmax(0,1fr)]"
+	data-testid="review"
+	aria-busy={session.busy}
+>
+	<PageTitle title={m.review_title()} />
+	<div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `back` is resolved above -->
+		<a href={back} class="text-sm text-muted-foreground underline-offset-4 hover:underline">
+			{album ? album.name : m.photos_title()}
+		</a>
+		<h1 class="text-xl font-semibold">{m.review_title()}</h1>
+		{#if entry}
+			<h2
+				bind:this={heading}
+				tabindex="-1"
+				class="font-medium outline-none"
+				data-testid="review-position"
+			>
+				{isAlbum
+					? m.review_album_entry()
+					: m.review_position({ at: session.index + 1, total: session.entries.length })}
+			</h2>
+		{/if}
+		{#if session.entries.length > 0}
+			<p class="text-sm" data-testid="review-progress">
+				{m.review_progress({ done: session.reviewed, total: session.entries.length })}
+			</p>
+		{/if}
+		<Button
+			variant="outline"
+			class="ml-auto"
+			onclick={() => (helping = true)}
+			data-testid="show-keys"
+		>
+			<KeyboardIcon aria-hidden="true" />
+			{m.keys_show()}
+		</Button>
+	</div>
 
 	{#if session.loading}
 		<p class="py-8 text-center text-muted-foreground">{m.review_loading()}</p>
@@ -190,131 +196,160 @@
 			{/if}
 		</div>
 	{:else if entry}
-		{#if session.finished}
-			<p
-				class="rounded-lg border border-primary p-3 font-medium"
-				role="status"
-				data-testid="review-finished"
-			>
-				{m.review_finished()}
-				<Button variant="link" class="px-1" onclick={() => void session.reload()}>
-					{m.review_check_again()}
-				</Button>
-			</p>
-		{/if}
-
-		<nav class="flex items-center justify-between gap-2" aria-label={m.review_queue()}>
-			<Button
-				variant="outline"
-				disabled={session.index === 0}
-				onclick={() => void session.previous()}
-				data-testid="review-previous"
-			>
-				<ChevronLeftIcon aria-hidden="true" />
-				{m.photopage_previous()}
-			</Button>
-			<h2
-				bind:this={heading}
-				tabindex="-1"
-				class="text-center font-medium outline-none"
-				data-testid="review-position"
-			>
-				{isAlbum
-					? m.review_album_entry()
-					: m.review_position({ at: session.index + 1, total: session.entries.length })}
-			</h2>
-			<Button
-				variant="outline"
-				disabled={session.index === session.entries.length - 1}
-				onclick={() => void session.next()}
-				data-testid="review-next"
-			>
-				{m.photopage_next()}
-				<ChevronRightIcon aria-hidden="true" />
-			</Button>
-		</nav>
-
-		{#if photo && !isAlbum}
-			<!-- a swipe changes the photo and nothing else; vertical moves still scroll -->
-			<section
-				class="grid gap-3 sm:grid-cols-2"
-				style="touch-action: pan-y"
-				aria-label={m.review_images()}
-				use:swipe={(direction: 'next' | 'previous') =>
-					void (direction === 'next' ? session.next() : session.previous())}
-				data-testid="review-images"
-			>
-				{#if photo.front}
-					<SideImage
-						sideId={photo.front.id}
-						editVersion={photo.front.edit_version}
-						alt={m.review_side_front()}
-						testid="review-front"
-					/>
-				{/if}
-				{#if photo.back}
-					<SideImage
-						sideId={photo.back.id}
-						editVersion={photo.back.edit_version}
-						alt={m.review_side_back()}
-						testid="review-back"
-					/>
-				{:else}
-					<p class="grid place-items-center rounded-lg border p-4 text-sm text-muted-foreground">
-						{m.session_back_missing()}
-					</p>
-				{/if}
-			</section>
-		{/if}
-
-		{#if session.open.length > 0}
-			<ul
-				class="grid gap-3 lg:grid-cols-2"
-				aria-label={m.review_suggestions()}
-				onfocusin={(event) => {
-					const row = (event.target as Element).closest('[data-suggestion]');
-					const at = session.open.findIndex((s) => s.id === row?.getAttribute('data-suggestion'));
-					if (at >= 0) focused = at;
-				}}
-			>
-				{#each session.open as suggestion (suggestion.id)}
-					<SuggestionRow
-						bind:this={rows[suggestion.id]}
-						{suggestion}
-						n={numberOf(suggestion, sides)}
-						{photo}
-						{album}
-						albumId={dateAlbum}
-						busy={session.busy}
-						onaccept={(value?: unknown) => void session.accept(suggestion, value)}
-						onignore={() => void session.ignore(suggestion)}
-					/>
-				{/each}
-			</ul>
+		<div class="grid gap-4 desk:min-h-0 desk:grid-cols-[minmax(0,55fr)_minmax(0,45fr)]">
 			<div
-				class="sticky bottom-[var(--nav-h)] z-[5] flex flex-wrap gap-2 border-t bg-background py-2 md:bottom-0"
+				class="grid grid-cols-2 gap-2 desk:min-h-0 desk:grid-cols-[auto_minmax(0,1fr)_auto] desk:grid-rows-[minmax(0,1fr)]"
+				role="group"
+				aria-label={m.review_queue()}
 			>
-				<Button
-					disabled={session.busy}
-					onclick={() => void session.acceptAll()}
-					data-testid="accept-all"
-				>
-					{m.review_accept_all()}
-				</Button>
 				<Button
 					variant="outline"
-					disabled={session.busy}
-					onclick={() => void session.ignoreAll()}
-					data-testid="ignore-all"
+					class="justify-self-start desk:self-center"
+					disabled={session.index === 0}
+					onclick={() => void session.previous()}
+					data-testid="review-previous"
 				>
-					{m.review_ignore_all()}
+					<ChevronLeftIcon aria-hidden="true" />
+					<span class="desk:sr-only">{m.photopage_previous()}</span>
+				</Button>
+				{#if isAlbum}
+					<p
+						class="order-last col-span-2 grid place-items-center rounded-lg border p-4 text-muted-foreground desk:order-none desk:col-span-1"
+					>
+						{m.review_album_entry()}
+					</p>
+				{:else if photo}
+					<!-- a swipe changes the photo and nothing else; vertical moves still scroll -->
+					<section
+						class="order-last col-span-2 grid gap-3 sm:grid-cols-2 desk:order-none desk:col-span-1 desk:min-h-0 desk:grid-cols-1 desk:grid-rows-[minmax(0,1fr)_minmax(0,1fr)]"
+						style="touch-action: pan-y"
+						aria-label={m.review_images()}
+						use:swipe={(direction: 'next' | 'previous') =>
+							void (direction === 'next' ? session.next() : session.previous())}
+						data-testid="review-images"
+					>
+						{#if photo.front}
+							<SideImage
+								sideId={photo.front.id}
+								editVersion={photo.front.edit_version}
+								alt={m.review_side_front()}
+								testid="review-front"
+								fill
+							/>
+						{/if}
+						{#if photo.back}
+							<SideImage
+								sideId={photo.back.id}
+								editVersion={photo.back.edit_version}
+								alt={m.review_side_back()}
+								testid="review-back"
+								fill
+							/>
+						{:else}
+							<p
+								class="grid place-items-center rounded-lg border p-4 text-sm text-muted-foreground"
+							>
+								{m.session_back_missing()}
+							</p>
+						{/if}
+					</section>
+				{/if}
+				<Button
+					variant="outline"
+					class="justify-self-end desk:self-center"
+					disabled={session.index === session.entries.length - 1}
+					onclick={() => void session.next()}
+					data-testid="review-next"
+				>
+					<span class="desk:sr-only">{m.photopage_next()}</span>
+					<ChevronRightIcon aria-hidden="true" />
 				</Button>
 			</div>
-		{:else}
-			<p class="text-sm text-muted-foreground" data-testid="review-decided">
-				{m.review_decided()}
-			</p>
-		{/if}
+
+			<div class="grid content-start gap-2 desk:min-h-0 desk:grid-rows-[auto_minmax(0,1fr)_auto]">
+				<div class="grid gap-2">
+					<p
+						role="status"
+						class="min-h-5 text-sm text-muted-foreground"
+						data-testid="review-notice"
+					>
+						{session.notice}
+					</p>
+					{#if session.finished}
+						<p
+							class="rounded-lg border border-primary p-3 font-medium"
+							role="status"
+							data-testid="review-finished"
+						>
+							{m.review_finished()}
+							<Button variant="link" class="px-1" onclick={() => void session.reload()}>
+								{m.review_check_again()}
+							</Button>
+						</p>
+					{/if}
+					{#if album?.period_text}
+						<PeriodApply
+							albumId={album.id}
+							version={album.version}
+							period={album.period_text}
+							onchanged={() => void session.reload()}
+						/>
+					{/if}
+				</div>
+
+				{#if session.open.length > 0}
+					<ul
+						bind:this={list}
+						class="relative grid content-start gap-2 desk:min-h-0 desk:overflow-y-auto"
+						aria-label={m.review_suggestions()}
+						onfocusin={(event) => {
+							const row = (event.target as Element).closest('[data-suggestion]');
+							const at = session.open.findIndex(
+								(s) => s.id === row?.getAttribute('data-suggestion')
+							);
+							if (at >= 0) focused = at;
+						}}
+					>
+						{#each session.open as suggestion (suggestion.id)}
+							<SuggestionRow
+								bind:this={rows[suggestion.id]}
+								{suggestion}
+								n={numberOf(suggestion, sides)}
+								{photo}
+								{album}
+								albumId={dateAlbum}
+								busy={session.busy}
+								onaccept={(value?: unknown) => void session.accept(suggestion, value)}
+								onignore={() => void session.ignore(suggestion)}
+							/>
+						{/each}
+					</ul>
+					<div
+						class="sticky bottom-[var(--nav-h)] z-[5] flex flex-wrap gap-2 border-t bg-background py-2 md:bottom-0 desk:static"
+					>
+						<Button
+							disabled={session.busy}
+							onclick={() => void session.acceptAll()}
+							data-testid="accept-all"
+						>
+							{m.review_accept_all()}
+						</Button>
+						<Button
+							variant="outline"
+							disabled={session.busy}
+							onclick={() => void session.ignoreAll()}
+							data-testid="ignore-all"
+						>
+							{m.review_ignore_all()}
+						</Button>
+					</div>
+				{:else}
+					<p class="text-sm text-muted-foreground" data-testid="review-decided">
+						{m.review_decided()}
+					</p>
+				{/if}
+			</div>
+		</div>
 	{/if}
 </div>
 
