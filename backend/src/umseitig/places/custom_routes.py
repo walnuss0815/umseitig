@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -39,10 +40,11 @@ class CustomPlacePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: int
-    name: Text | None = None
-    aliases: Aliases | None = None
-    latitude: Latitude | None = None
-    longitude: Longitude | None = None
+    # omit a field to leave it unchanged; null is refused below, so the schema does not offer it
+    name: Text | SkipJsonSchema[None] = None
+    aliases: Aliases | SkipJsonSchema[None] = None
+    latitude: Latitude | SkipJsonSchema[None] = None
+    longitude: Longitude | SkipJsonSchema[None] = None
 
     @model_validator(mode="after")
     def _complete(self) -> CustomPlacePatch:
@@ -86,8 +88,10 @@ def _aliases(name: str, aliases: list[str]) -> list[str]:
     return kept
 
 
-def _check(db: Session, name: str, aliases: list[str], place: CustomPlace | None) -> None:
-    if taken(db, [name, *aliases], other_than=place.id if place else None):
+def _check(db: Session, names: list[str], place: CustomPlace | None) -> None:
+    if not all(place_key(n) for n in names):
+        raise refuse(422, "place_name_empty")  # nothing is left of it once folded, e.g. "-"
+    if taken(db, names, other_than=place.id if place else None):
         raise refuse(409, "place_name_taken")
 
 
@@ -108,7 +112,7 @@ def list_custom_places(_: Viewer, db: DbSession) -> list[CustomPlaceOut]:
 def create_custom_place(body: CustomPlaceIn, user: Editor, db: DbSession) -> CustomPlaceOut:
     lock_names(db)
     aliases = _aliases(body.name, body.aliases)
-    _check(db, body.name, aliases, None)
+    _check(db, [body.name, *aliases], None)
     place = CustomPlace(
         name=body.name,
         aliases=aliases,
@@ -132,7 +136,7 @@ def patch_custom_place(
         raise refuse(409, "version_conflict", current=current)
     name = body.name or place.name
     aliases = _aliases(name, place.aliases if body.aliases is None else body.aliases)
-    _check(db, name, aliases, place)
+    _check(db, [name, *aliases], place)
     place.name, place.aliases = name, aliases
     if body.latitude is not None and body.longitude is not None:
         place.latitude, place.longitude = body.latitude, body.longitude
@@ -155,7 +159,7 @@ def add_alias(place_id: uuid.UUID, body: AliasIn, _: Editor, db: DbSession) -> C
         return CustomPlaceOut.model_validate(place)
     if len(place.aliases) >= MAX_ALIASES:
         raise refuse(422, "too_many_aliases")
-    _check(db, place.name, [body.alias], place)
+    _check(db, [body.alias], place)
     place.aliases = [*place.aliases, body.alias]
     place.version += 1
     db.flush()

@@ -1892,13 +1892,13 @@ export interface components {
         /** CustomPlacePatch */
         CustomPlacePatch: {
             /** Aliases */
-            aliases?: string[] | null;
+            aliases?: string[];
             /** Latitude */
-            latitude?: number | null;
+            latitude?: number;
             /** Longitude */
-            longitude?: number | null;
+            longitude?: number;
             /** Name */
-            name?: string | null;
+            name?: string;
             /** Version */
             version: number;
         };

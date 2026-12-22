@@ -1,3 +1,6 @@
+import threading
+import time
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -14,7 +17,7 @@ from tests.suggesthelpers import make_album, make_photo
 from umseitig.config import Settings
 from umseitig.db import _config, migrate
 from umseitig.models import CustomPlace, Reading, Suggestion
-from umseitig.places.custom import known_places
+from umseitig.places.custom import known_places, lock_names, taken
 
 
 def synonym(**fields: Any) -> Reading:
@@ -147,10 +150,12 @@ def test_create_list_and_delete(login_as: Callable[[str], TestClient], db: Sessi
     editor = login_as("editor")
     created = editor.post(URL, json=BODY)
     assert created.status_code == 201
-    assert editor.get(URL).json()[0]["aliases"] == ["Oma's"]
+    assert login_as("viewer").get(URL).json()[0]["aliases"] == ["Oma's"]
+    # login_as cannot make the editor twice; sign in again as the one it made
+    login = {"username": "editor", "password": "password123"}
+    assert editor.post("/api/v1/auth/login", json=login).status_code == 200
     assert editor.delete(f"{URL}/{created.json()['id']}").status_code == 204
     assert editor.get(URL).json() == []
-    assert login_as("viewer").get(URL).status_code == 200
 
 
 def test_deleting_a_place_leaves_photos_and_albums_alone(
@@ -276,3 +281,74 @@ def test_known_places_lists_names_then_aliases_recent_first(db: Session) -> None
     db.commit()
     assert known_places(db) == ["New", "Neu", "OMA’S", "Old"]
     assert known_places(db, limit=2) == ["New", "Neu"]
+
+
+@pytest.mark.parametrize("empty", ["-", "—", "- – -"])
+def test_a_name_with_nothing_left_after_folding_is_refused(
+    login_as: Callable[[str], TestClient], db: Session, empty: str
+) -> None:
+    editor = login_as("editor")
+    for body in (BODY | {"name": empty}, BODY | {"aliases": [empty]}):
+        r = editor.post(URL, json=body)
+        assert (r.status_code, r.json()["detail"]) == (422, "place_name_empty")
+    place = editor.post(URL, json=BODY).json()
+    r = editor.patch(f"{URL}/{place['id']}", json={"version": 1, "name": empty})
+    assert (r.status_code, r.json()["detail"]) == (422, "place_name_empty")
+    r = editor.patch(f"{URL}/{place['id']}", json={"version": 1, "aliases": [empty]})
+    assert (r.status_code, r.json()["detail"]) == (422, "place_name_empty")
+    r = editor.post(f"{URL}/{place['id']}/aliases", json={"alias": empty})
+    assert (r.status_code, r.json()["detail"]) == (422, "place_name_empty")
+    assert editor.get(URL).json()[0]["version"] == 1
+
+
+def test_patch_onto_another_places_name_is_taken_and_a_rename_frees_the_old_one(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    editor = login_as("editor")
+    first = editor.post(URL, json=BODY).json()
+    second = editor.post(URL, json=BODY | {"name": "Park", "aliases": ["Wald"]}).json()
+    url = f"{URL}/{second['id']}"
+    for change in ({"name": "GRANDMA’S house"}, {"aliases": ["oma's"]}):
+        r = editor.patch(url, json={"version": 1} | change)
+        assert (r.status_code, r.json()["detail"]) == (409, "place_name_taken")
+    assert (
+        editor.patch(f"{URL}/{first['id']}", json={"version": 1, "name": "Haus"}).status_code == 200
+    )
+    r = editor.post(URL, json=BODY | {"name": "Grandma's house", "aliases": []})
+    assert r.status_code == 201
+    assert editor.post(URL, json=BODY | {"name": "Wald", "aliases": []}).status_code == 409
+
+
+def test_an_unknown_place_is_not_found(login_as: Callable[[str], TestClient], db: Session) -> None:
+    editor = login_as("editor")
+    url = f"{URL}/{uuid.uuid4()}"
+    assert editor.patch(url, json={"version": 1, "name": "X"}).status_code == 404
+    assert editor.delete(url).status_code == 404
+    assert editor.post(f"{url}/aliases", json={"alias": "X"}).status_code == 404
+
+
+def test_two_writers_cannot_both_take_the_same_new_name(engine: Engine) -> None:
+    """The first writer holds the lock between its check and its insert; the second must wait."""
+    checked = threading.Event()
+    results: list[str] = []
+
+    def write(name: str, *, hold: bool) -> None:
+        with Session(engine) as session:
+            lock_names(session)
+            free = not taken(session, [name], other_than=None)
+            if hold:
+                checked.set()
+                time.sleep(1)  # the other writer reaches its check in this time
+            if free:
+                session.add(CustomPlace(name=name, aliases=[], latitude=1.0, longitude=2.0))
+            session.commit()
+            results.append(f"{hold}:{free}")
+
+    first = threading.Thread(target=write, args=("Oma's",), kwargs={"hold": True})
+    first.start()
+    assert checked.wait(timeout=10)
+    second = threading.Thread(target=write, args=("OMA’S",), kwargs={"hold": False})
+    second.start()
+    first.join()
+    second.join()
+    assert sorted(results) == ["False:False", "True:True"]
