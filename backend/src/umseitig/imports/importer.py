@@ -237,7 +237,8 @@ def import_path(
                         "media_type": stored.media_type,
                         "page_index": side.page_index,
                     },
-                    priority=Priority.PREVIEW,
+                    # behind the crop detection above, which a render after a rotation may precede
+                    priority=Priority.IMPORT + 1,
                     dedupe_key=f"preview:{side.id}:0",
                 )
             if enqueue_pairing:
