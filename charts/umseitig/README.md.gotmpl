@@ -28,8 +28,15 @@ Umseitig is a self-hosted app for scanned paper photos. The chart runs the serve
 | Operator or CRDs | Needed for |
 |------------------|------------|
 | [Prometheus Operator](https://prometheus-operator.dev/) CRDs | `serviceMonitor.enabled` |
+| [Gateway API CRDs](https://gateway-api.sigs.k8s.io/) | `server.httpRoute.enabled` |
+| A CNI that enforces NetworkPolicy | `server.networkPolicy.enabled`, `worker.networkPolicy.enabled`, `models.networkPolicy.enabled` |
+| [metrics-server](https://github.com/kubernetes-sigs/metrics-server) | `server.autoscaling.enabled` |
+| A GPU device plugin, e.g. the NVIDIA device plugin | a GPU image tag of `models.image.tag` |
 
-The chart needs an external PostgreSQL (`postgres.host`) and a storage class with `ReadWriteMany` for the default `persistence.data`. Set `persistence.data.accessModes` to `ReadWriteOnce` otherwise.
+The chart needs:
+
+- an external PostgreSQL (`postgres.host`; CI tests 18), see [Install](#install)
+- a storage class with `ReadWriteMany` for the default `persistence.data`. Set `persistence.data.accessModes` to `ReadWriteOnce` otherwise, see [Storage](#storage)
 
 ## Value shapes
 
@@ -54,4 +61,99 @@ A required setting that has neither fails rendering and names the key and the op
 
 `podSecurityContext` and `securityContext` take the Kubernetes security context objects. The defaults run as a non-root user with all capabilities dropped and the `RuntimeDefault` seccomp profile. Helm merges maps: set a key to `null` to remove it, or the whole value to `null`.
 
+## Install
+
+The chart needs an external PostgreSQL. SQLite does not work with a separate worker. [CloudNativePG](https://cloudnative-pg.io/) is the usual choice.
+
+- `secretKey` encrypts the stored Immich keys. Create it with `openssl rand -base64 48`, keep it, and prefer a `secretKeyRef` over a `value`. A new key makes the stored Immich keys unreadable.
+- `postgres.host`, `postgres.username` and `postgres.password` are required. With CloudNativePG set `host: <cluster>-rw` and point `username` and `password` through `secretKeyRef` at the Secret `<cluster>-app` (keys `username` and `password`).
+- **The password must be URL-safe.** The chart builds `UMSEITIG_DATABASE_URL` as `postgresql+psycopg://$(DB_USERNAME):$(DB_PASSWORD)@<host>:<port>/<database>?sslmode=<mode>`, so a password with `@`, `:`, `/`, `?`, `#`, `%`, `[`, `]` or a space breaks the connection. A `value` with one of these fails rendering; a `secretKeyRef` password cannot be checked.
+- `postgres.sslMode` is the libpq `sslmode` (empty is `require`). `verify-ca` and `verify-full` check the server certificate against `postgres.caSecretKeyRef` (for CloudNativePG the Secret `<cluster>-ca`, key `ca.crt`) or, for `verify-full` without it, against the system CAs.
+
+```sh
+helm install umseitig charts/umseitig \
+  --set baseUrl=https://umseitig.example.com \
+  --set secretKey.secretKeyRef.name=umseitig-secrets --set secretKey.secretKeyRef.key=secret-key \
+  --set postgres.host=umseitig-db-rw \
+  --set postgres.username.secretKeyRef.name=umseitig-db-app --set postgres.username.secretKeyRef.key=username \
+  --set postgres.password.secretKeyRef.name=umseitig-db-app --set postgres.password.secretKeyRef.key=password
+```
+
+Open the Service (or the Ingress or HTTPRoute) and create the first admin on the setup screen, or run `umseitig create-admin` in the server pod. The default image is `ghcr.io/walnuss0815/umseitig:edge`, a moving tag, so `image.pullPolicy` defaults to `Always` for it and to `IfNotPresent` for any other tag. `image.digest` pins the image and renders `repository@digest`; the tag is then ignored.
+
+Settings without a key of their own go into `server.env` and `worker.env`, e.g. `UMSEITIG_POLL_SECONDS` or `UMSEITIG_MAX_FILE_MB`. Both workloads need the same settings, so set them in both.
+
+## Upgrades
+
+- The server migrates the database when it starts, under a PostgreSQL advisory lock, so concurrent migrations are serialised. The startup probe allows 10 minutes for a migration. The chart has no migration Job and no Helm hook.
+- The worker waits until the database is at the head revision, and it is a single `Recreate` pod, so two workers never run against a half-migrated schema.
+- With the default `RollingUpdate`, the old server pods turn unready once the new pod has migrated the database, because they no longer match the head revision. Their requests go to the new pods.
+- `helm upgrade --wait` waits for the migration. Pass a `--timeout` longer than the slowest migration; the default of 5 minutes is enough for small libraries.
+- **Rolling back after a migration is not supported.** `helm rollback` restores the old pods, but not the old database schema. Back up the database before an upgrade, and restore it to go back.
+
+## Scaling
+
+`server.replicaCount` above 1 and `server.autoscaling` need a `ReadWriteMany` `persistence.data` or a `persistence.data.existingClaim`; rendering fails otherwise. `server.podDisruptionBudget` is for 2 or more replicas. The worker is always one pod and has no replica key. With a `ReadWriteOnce` data volume the worker has a pod affinity to a server pod, so both run on the same node; set `worker.affinity` to replace it. On a cluster with several nodes, also set `server.strategy.type: Recreate` with a `ReadWriteOnce` volume: a rolling update may start the new server pod on another node, which cannot attach the volume.
+
+## Storage
+
+- `/data` (originals, previews, temporary uploads) is the PVC `<fullname>-data`, shared by the server and the worker. It defaults to `ReadWriteMany` and 20Gi. `persistence.data.annotations` carries `helm.sh/resource-policy: keep` by default, so `helm uninstall` leaves the photos in place. Remove the annotation only if you want the volume deleted with the release: set `persistence.data.annotations."helm.sh/resource-policy"` to `null`. Use `persistence.data.existingClaim` for a volume that exists already.
+- `/import` (watched folders) and `/export` (folder export targets) are `persistence.import` and `persistence.export`. They are disabled by default: the folder is then an `emptyDir` with a size limit, private to each pod and lost with it. Enable a PVC or set an `existingClaim` (with `ReadWriteMany`, so that the server and the worker share it) to keep files. Set `UMSEITIG_IMPORT_POLLING: "true"` in `worker.env` for volumes where inotify sees nothing (NFS, SMB).
+- The pods run as UID and GID 1000 with `fsGroup` 1000 and a read-only root file system. `/tmp` is an `emptyDir` (`server.tmpSizeLimit`, `worker.tmpSizeLimit`); uploads are spooled to `/data/tmp`. The image runs as that user, so the security contexts need no exception.
+- `persistence.models` is the model cache of the model server (`ReadWriteOnce`, 20Gi).
+
+## Model server
+
+On by default: the chart starts a llama.cpp server (`models.enabled=false` runs without it) and sets `UMSEITIG_MODEL_URL` (`http://<fullname>-models:8080/v1`) and `UMSEITIG_MODEL_NAME` (`models.model.alias`) on the server and the worker. The app uses it as its default AI reader (`reader_1`), so an upgrade turns reading on at once and queues the whole library for reading once.
+
+The model (about 5.6 GB) downloads on the first start into `persistence.models`; the model pod stays unready until then, the app works meanwhile. Both files are pinned to a commit of the model repository through `models.model.url` and `models.model.mmprojUrl`. llama.cpp cannot check a hash itself; the files in the cache volume should have these sha256 values: `gemma-4-E4B-it-Q4_K_M.gguf` `85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87`, `mmproj-F16.gguf` `ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51`. Plan for up to 12 GiB of memory (`models.resources`); on a CPU, expect reading to be slow. llama.cpp sizes its threads from the CPUs of the node, so the chart sets `LLAMA_ARG_THREADS` from `models.resources.limits.cpu`.
+
+The image tag selects the build, and a GPU needs the device in `models.resources.limits` as well:
+
+| Hardware | `models.image.tag` | `models.resources.limits` | `models.runtimeClassName` | `models.extraArgs` |
+|----------|--------------------|---------------------------|---------------------------|--------------------|
+| CPU | `server-v1.2.0` | none | none | none |
+| Intel, AMD (Vulkan) | `server-vulkan-v1.2.0` | the resource of the device plugin, e.g. `gpu.intel.com/i915: 1` | none | `[--n-gpu-layers, "99"]` |
+| NVIDIA (CUDA) | `server-cuda-v1.2.0` | `nvidia.com/gpu: 1` | `nvidia` if the cluster needs it | `[--n-gpu-layers, "99"]` |
+
+`models.nodeSelector` and `models.tolerations` place the pod on a GPU node.
+
+`models.apiKey` makes the model server require a key (`LLAMA_API_KEY`) and gives the same key to the server and the worker (`UMSEITIG_MODEL_API_KEY`). Without it the server has no authentication: any pod that can reach its Service can use it. `/health` stays public, so the probes keep working. `models.networkPolicy.enabled` limits the pods that can reach it, see [Network policies](#network-policies).
+
+## Authentication and metrics
+
+Set `baseUrl`, `oidc.issuer`, `oidc.clientId` and `oidc.clientSecret` to enable single sign-on; the redirect URI is `<baseUrl>/api/v1/auth/oidc/callback`. `oidc.adminGroups`, `oidc.editorGroups` and `oidc.viewerGroups` are comma-separated group names. `/metrics` is served only with a bearer token: set `metricsToken` (for example `openssl rand -base64 32`). The chart does not generate one: while none is set, `/metrics` answers 404. `serviceMonitor.enabled=true` adds a Prometheus Operator ServiceMonitor that reads the token from its Secret; rendering fails without a token.
+
+**Behind an ingress, set `trustedProxies` to the proxy's address range** (e.g. the ingress controller's pod CIDR). Without it the app sees the proxy's IP for every request, so all users share one rate limit and the logs show only the proxy. Behind ingress-nginx, set `nginx.ingress.kubernetes.io/proxy-body-size: 1g` in `server.ingress.annotations`, because uploads are larger than the controller's default of 1m.
+
+## Network policies
+
+All three NetworkPolicies are off by default and need a CNI that enforces them.
+
+- `server.networkPolicy`: always allows the port `http`, from `ingressFrom` (everything if empty). The Helm test pod needs a peer in `ingressFrom` too.
+- `worker.networkPolicy`: allows no ingress, the worker has no Service.
+- `models.networkPolicy`: always allows the port `http` from the server and worker pods, plus `ingressFrom`.
+
+With `egress.enabled`, a policy allows DNS and, for the server and the worker, the model server on port 8080. Everything else needs `extraEgress`: the external PostgreSQL, the SSO provider, Immich and external AI readers for the server and the worker, and Hugging Face for the model server (the first start downloads the model).
+
+## Recovery
+
+Run the admin commands in the server pod (`deploy/<fullname>-server`; `<fullname>` is `<release>-umseitig`, or the release name if it already contains `umseitig`):
+
+```sh
+# turn local login back on, e.g. after SSO was set up wrongly and locks everybody out
+kubectl exec -it deploy/<fullname>-server -- umseitig admin enable-local-login
+kubectl exec -it deploy/<fullname>-server -- umseitig admin reset-password <username>
+# an admin account without the setup screen; --force when users already exist
+kubectl exec -it deploy/<fullname>-server -- umseitig admin create-admin --username <name> --display-name <name> --force
+```
+
+The commands read `UMSEITIG_ADMIN_PASSWORD` or ask for the password twice.
+
 {{ template "chart.valuesSectionMd" . }}
+
+## Tests
+
+`scripts/check-chart.sh` runs for every `ci/*-values.yaml`: `helm lint --strict`, `helm template` (no Helm hook except the test pod, no External Secrets Operator resources) and `kubeconform` for the Kubernetes versions of `KUBERNETES_VERSIONS`. It then checks that `values.schema.json` and this README are up to date, and runs the helm-unittest tests. Run it locally with `KUBERNETES_VERSIONS="1.35.0 1.36.0 1.37.0" scripts/check-chart.sh`; it needs helm with the plugins [helm-unittest](https://github.com/helm-unittest/helm-unittest) and [helm-values-schema-json](https://github.com/losisin/helm-values-schema-json) in the versions of `.github/workflows/ci.yaml`, `helm-docs`, `kubeconform` and `jq`. After changing `values.yaml`, regenerate the schema with `helm schema -f charts/umseitig/values.yaml -o charts/umseitig/values.schema.json` from the repository root, and this README with `helm-docs --chart-search-root charts --sort-values-order file --sort-sections-order file`.
+
+The kind job in CI installs the chart with `ci/base-values.yaml` and the image of the previous commit (the current one if the previous commit has no such chart), uploads a generated JPEG with `ci/smoke.sh`, upgrades to the current image, checks that the photo and its file are still there and runs `helm test`.
