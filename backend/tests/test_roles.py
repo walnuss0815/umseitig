@@ -21,6 +21,7 @@ from umseitig.models import (
     AiReader,
     Album,
     ChangeLog,
+    CustomPlace,
     ExportItem,
     ExportRun,
     ExportTarget,
@@ -36,7 +37,7 @@ from umseitig.storage.originals import store_original
 from umseitig.storage.previews import preview_relpaths
 
 ROLES = ["viewer", "editor", "admin"]
-ROUTE_COUNT = 100  # the three duplicate pair routes are in test_duplicates.py
+ROUTE_COUNT = 105  # the three duplicate pair routes are in test_duplicates.py
 MODEL_URL = "http://models:8080/v1"
 PHOTO_ID = uuid.UUID(int=1)
 CHANGE_ID = uuid.UUID(int=2)
@@ -45,6 +46,7 @@ TARGET_ID = uuid.UUID(int=4)
 SPARE_TARGET_ID = uuid.UUID(int=5)
 RUN_ID = uuid.UUID(int=6)
 SUGGESTION_ID = uuid.UUID(int=7)
+CUSTOM_PLACE_ID = uuid.UUID(int=8)
 START_BODY = {"album_name": "A", "pairing_mode": "two_page", "expects_envelope": False}
 PASSWORD_BODY = {"current_password": "password123", "new_password": "new-password123"}
 
@@ -105,6 +107,16 @@ ROUTES: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("POST", "/api/v1/trash/restore", {}, "editor"),
     ("POST", "/api/v1/trash/delete", {}, "admin"),
     ("GET", "/api/v1/places?q=Breslau", None, "editor"),
+    ("GET", "/api/v1/custom-places", None, "viewer"),
+    (
+        "POST",
+        "/api/v1/custom-places",
+        {"name": "Neu", "aliases": [], "latitude": 1.0, "longitude": 2.0},
+        "editor",
+    ),
+    ("PATCH", "/api/v1/custom-places/{custom_place}", {"version": 1, "aliases": ["Alt"]}, "editor"),
+    ("DELETE", "/api/v1/custom-places/{custom_place}", None, "editor"),
+    ("POST", "/api/v1/custom-places/{custom_place}/aliases", {"alias": "Oma"}, "editor"),
     ("PATCH", "/api/v1/sides/{side}", {"rotation": 90, "version": 1}, "editor"),
     ("GET", "/api/v1/settings/export", None, "admin"),
     ("PUT", "/api/v1/settings/export", {"content_language": "en"}, "admin"),
@@ -232,6 +244,7 @@ def test_role_matrix(
     db.add(AiReader(slot="reader_1", url=MODEL_URL, model="m", enabled=False))
     photo = Photo(id=PHOTO_ID, visible=True, caption="b")
     db.add(photo)
+    db.add(CustomPlace(id=CUSTOM_PLACE_ID, name="Haus", aliases=[], latitude=1.0, longitude=2.0))
     db.add_all(
         [
             ExportTarget(id=TARGET_ID, name="Disk", type="folder", settings={}),
@@ -297,6 +310,7 @@ def test_role_matrix(
             spare=SPARE_TARGET_ID,
             run=RUN_ID,
             suggestion=SUGGESTION_ID,
+            custom_place=CUSTOM_PLACE_ID,
         ),
         json=body,
         headers={"X-Umseitig": "1"},

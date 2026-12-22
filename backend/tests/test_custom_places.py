@@ -1,16 +1,20 @@
+from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from alembic import command
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tests.modelhelpers import MODEL
-from tests.suggesthelpers import make_photo
+from tests.suggesthelpers import make_album, make_photo
 from umseitig.config import Settings
 from umseitig.db import _config, migrate
 from umseitig.models import CustomPlace, Reading, Suggestion
+from umseitig.places.custom import known_places
 
 
 def synonym(**fields: Any) -> Reading:
@@ -133,3 +137,142 @@ def test_downgrade_drops_custom_places_and_synonyms(
     db.rollback()
     migrate(settings.database_url)
     assert "custom_place" in inspect(engine).get_table_names()
+
+
+BODY = {"name": "Grandma's house", "aliases": ["Oma's"], "latitude": 51.1, "longitude": 17.0}
+URL = "/api/v1/custom-places"
+
+
+def test_create_list_and_delete(login_as: Callable[[str], TestClient], db: Session) -> None:
+    editor = login_as("editor")
+    created = editor.post(URL, json=BODY)
+    assert created.status_code == 201
+    assert editor.get(URL).json()[0]["aliases"] == ["Oma's"]
+    assert editor.delete(f"{URL}/{created.json()['id']}").status_code == 204
+    assert editor.get(URL).json() == []
+    assert login_as("viewer").get(URL).status_code == 200
+
+
+def test_deleting_a_place_leaves_photos_and_albums_alone(
+    login_as: Callable[[str], TestClient], db: Session, settings: Settings
+) -> None:
+    where: dict[str, Any] = {"place_name": "Oma's", "latitude": 51.1, "longitude": 17.0}
+    photo = make_photo(db, settings, **where).photo
+    album = make_album(db, **where)
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    assert editor.delete(f"{URL}/{place['id']}").status_code == 204
+    db.expire_all()
+    assert (photo.place_name, photo.latitude, photo.longitude, photo.version) == (
+        "Oma's",
+        51.1,
+        17.0,
+        1,
+    )
+    assert (album.place_name, album.latitude, album.longitude) == ("Oma's", 51.1, 17.0)
+
+
+@pytest.mark.parametrize(
+    "clash",
+    [{"name": "GROSSMUTTERS GARTEN", "aliases": []}, {"name": "Neu", "aliases": ["oma’s"]}],
+)
+def test_a_name_differing_only_in_spelling_is_taken(
+    login_as: Callable[[str], TestClient], db: Session, clash: dict[str, Any]
+) -> None:
+    editor = login_as("editor")
+    editor.post(URL, json=BODY)
+    editor.post(URL, json=BODY | {"name": "Großmutters Garten", "aliases": []})
+    r = editor.post(URL, json=BODY | clash)
+    assert (r.status_code, r.json()["detail"]) == (409, "place_name_taken")
+
+
+def test_an_alias_equal_to_the_own_name_is_dropped(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    r = login_as("editor").post(URL, json=BODY | {"aliases": ["grandma’s HOUSE", "Oma's", "oma's"]})
+    assert (r.status_code, r.json()["aliases"]) == (201, ["Oma's"])
+
+
+def test_alias_add_is_idempotent_and_refuses_other_places_names(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    editor.post(URL, json=BODY | {"name": "Park", "aliases": []})
+    url = f"{URL}/{place['id']}/aliases"
+    r = editor.post(url, json={"alias": "Omas Haus"})
+    assert (r.status_code, r.json()["aliases"], r.json()["version"]) == (
+        200,
+        ["Oma's", "Omas Haus"],
+        2,
+    )
+    r = editor.post(url, json={"alias": "omas haus"})
+    assert (r.status_code, r.json()["aliases"], r.json()["version"]) == (
+        200,
+        ["Oma's", "Omas Haus"],
+        2,
+    )
+    r = editor.post(url, json={"alias": "PARK"})
+    assert (r.status_code, r.json()["detail"]) == (409, "place_name_taken")
+
+
+def test_an_alias_beyond_fifty_is_refused(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    editor = login_as("editor")
+    aliases = [f"Alias {i}" for i in range(50)]
+    place = editor.post(URL, json=BODY | {"aliases": aliases}).json()
+    url = f"{URL}/{place['id']}/aliases"
+    assert editor.post(url, json={"alias": "Alias 3"}).status_code == 200  # already there
+    r = editor.post(url, json={"alias": "Alias 50"})
+    assert (r.status_code, r.json()["detail"]) == (422, "too_many_aliases")
+    many = BODY | {"name": "B", "aliases": [f"B {i}" for i in range(51)]}
+    assert editor.post(URL, json=many).status_code == 422
+
+
+def test_patch_checks_the_version(login_as: Callable[[str], TestClient], db: Session) -> None:
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    url = f"{URL}/{place['id']}"
+    r = editor.patch(url, json={"version": 1, "aliases": ["X"]})
+    assert (r.status_code, r.json()["place"]["version"], r.json()["photo_count"]) == (200, 2, 0)
+    r = editor.patch(url, json={"version": 1, "aliases": ["Y"]})
+    assert (r.status_code, r.json()["detail"]) == (409, "version_conflict")
+    assert r.json()["current"]["aliases"] == ["X"]
+
+
+def test_patch_takes_both_coordinates_or_none(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    editor = login_as("editor")
+    place = editor.post(URL, json=BODY).json()
+    r = editor.patch(f"{URL}/{place['id']}", json={"version": 1, "latitude": 3.0})
+    assert r.status_code == 422
+
+
+def test_viewers_cannot_change_custom_places(
+    login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    place = login_as("editor").post(URL, json=BODY).json()
+    viewer = login_as("viewer")
+    url = f"{URL}/{place['id']}"
+    assert viewer.post(URL, json=BODY).status_code == 403
+    assert viewer.patch(url, json={"version": 1, "name": "X"}).status_code == 403
+    assert viewer.delete(url).status_code == 403
+    assert viewer.post(f"{url}/aliases", json={"alias": "X"}).status_code == 403
+
+
+def test_known_places_lists_names_then_aliases_recent_first(db: Session) -> None:
+    for name, aliases, day in [("Old", ["Oma's"], 1), ("New", ["Neu", "OMA’S"], 2)]:
+        db.add(
+            CustomPlace(
+                name=name,
+                aliases=aliases,
+                latitude=1.0,
+                longitude=2.0,
+                updated_at=datetime(2026, 1, day, tzinfo=UTC),
+            )
+        )
+    db.commit()
+    assert known_places(db) == ["New", "Neu", "OMA’S", "Old"]
+    assert known_places(db, limit=2) == ["New", "Neu"]
