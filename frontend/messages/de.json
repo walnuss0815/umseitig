@@ -391,7 +391,7 @@
 	"error_no_back": "Dieses Foto hat keine Rückseite.",
 	"error_too_large": "Die Datei ist zu groß.",
 	"error_body_too_large": "Der Upload ist größer, als der Webserver vor Umseitig annimmt. Erhöhe das Limit des Proxys für die Anfragegröße (siehe Betriebshandbuch).",
-	"error_upload_too_large": "Der Upload ist zu groß: Alle Dateien eines Uploads zusammen überschreiten das Upload-Limit des Servers. Lade weniger Dateien auf einmal hoch und lasse jede Vorderseite mit ihrer Rückseite zusammen.",
+	"error_upload_too_large": "Der Upload ist zu groß: Alle Dateien eines Uploads zusammen überschreiten das Upload-Limit des Servers. Lade weniger Dateien auf einmal hoch und lass jede Vorderseite zusammen mit ihrer Rückseite im selben Upload.",
 	"check_title": "Importprüfung",
 	"check_intro": "Korrigiere falsch zugeordnete Fotos. Fotos werden sichtbar, sobald nichts mehr zu prüfen ist.",
 	"check_empty": "Nichts zu prüfen.",
