@@ -1,7 +1,9 @@
+import datetime as dt
 import re
 from collections.abc import Mapping
 
-from umseitig.models import Photo
+from umseitig.library.dates import parse_date
+from umseitig.models import Album, Photo
 
 PLACEHOLDERS = ("own_description", "back_text", "names", "caption", "date_note")
 DEFAULT_TEMPLATE = "\n".join(f"{{{name}}}" for name in PLACEHOLDERS)
@@ -19,6 +21,8 @@ SEASONS = {  # indexed by month // 3 % 4: winter starts in December
 WORDS = {
     "en": {
         "date": "Date",
+        "period": "Period",
+        "place": "Place",
         "approximate": "approximate",
         "year": "year only",
         "month": "month only",
@@ -30,6 +34,8 @@ WORDS = {
     },
     "de": {
         "date": "Datum",
+        "period": "Zeitraum",
+        "place": "Ort",
         "approximate": "ungefähr",
         "year": "nur Jahr",
         "month": "nur Monat",
@@ -73,6 +79,14 @@ def _date_note(photo: Photo, language: str) -> str:
     if precision in ("minute", "day") and not photo.date_approximate:
         return ""
     words = WORDS[language]
+    shown = _shown(date, precision, language)
+    # a decade is approximate by nature, so it is named as what it is
+    label = words["approximate" if photo.date_approximate and precision != "decade" else precision]
+    return f"{words['date']}: {shown} ({label})"
+
+
+def _shown(date: dt.datetime, precision: str, language: str) -> str:
+    words = WORDS[language]
     month = MONTHS[language].split()[date.month - 1]
     shown = {
         "decade": f"{date.year // 10 * 10}{words['decade_suffix']}",
@@ -82,9 +96,36 @@ def _date_note(photo: Photo, language: str) -> str:
     }.get(precision, f"{date.day}{words['day_dot']} {month} {date.year}")
     if precision == "part_of_day":
         shown += f", {PARTS[language].get(date.hour, f'{date.hour:02d}:00')}"
-    # a decade is approximate by nature, so it is named as what it is
-    label = words["approximate" if photo.date_approximate and precision != "decade" else precision]
-    return f"{words['date']}: {shown} ({label})"
+    return shown
+
+
+def _period(text: str, language: str) -> str:
+    parsed = parse_date(text, today=dt.date.max)  # saved earlier, so never "in the future"
+    if parsed.value is None or parsed.precision is None:
+        return text
+    shown = _shown(parsed.value, parsed.precision, language)
+    if parsed.end is not None:
+        shown += f"–{_shown(parsed.end, parsed.precision, language)}"
+    if parsed.approximate and parsed.precision != "decade":
+        shown += f" ({WORDS[language]['approximate']})"
+    return shown
+
+
+def render_album_description(album: Album, language: str) -> str:
+    """The text an Immich album gets: description, period, place and notes, one part per line."""
+    words = WORDS[language]
+    clean = [
+        (value or "").replace("\r\n", "\n").strip()
+        for value in (album.description, album.period_text, album.place_name, album.notes)
+    ]
+    description, period, place, notes = clean
+    parts = [
+        description,
+        f"{words['period']}: {_period(period, language)}" if period else "",
+        f"{words['place']}: {place}" if place else "",
+        notes,
+    ]
+    return "\n".join(part for part in parts if part)
 
 
 def render_description(photo: Photo, template: str, language: str) -> str:

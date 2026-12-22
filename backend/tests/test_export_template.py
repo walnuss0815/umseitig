@@ -6,11 +6,12 @@ import pytest
 from umseitig.export.template import (
     DEFAULT_TEMPLATE,
     PLACEHOLDERS,
+    render_album_description,
     render_description,
     render_template,
     unknown_placeholders,
 )
-from umseitig.models import Photo
+from umseitig.models import Album, Photo
 
 
 def photo(
@@ -236,3 +237,48 @@ def test_unknown_names_and_lone_braces_render_literally() -> None:
 
 def test_stray_braces_stay_as_they_are() -> None:
     assert render_description(photo(caption="c"), "{ {caption} }", "de") == "{ c }"
+
+
+def album(**fields: Any) -> Album:
+    return Album(name="Umschlag 3", **fields)
+
+
+def test_album_description_has_every_part_in_order() -> None:
+    full = album(
+        description="Umschlag „Sommer 74“",
+        period_text="Sommer 1974",
+        place_name="Breslau",
+        notes="Ecke geknickt",
+    )
+    assert render_album_description(full, "de") == (
+        "Umschlag „Sommer 74“\nZeitraum: Sommer 1974 (ungefähr)\nOrt: Breslau\nEcke geknickt"
+    )
+    assert render_album_description(full, "en") == (
+        "Umschlag „Sommer 74“\nPeriod: Summer 1974 (approximate)\nPlace: Breslau\nEcke geknickt"
+    )
+
+
+def test_album_description_empty_parts_leave_no_blank_lines() -> None:
+    assert render_album_description(album(notes="  \n", place_name="Oma's"), "de") == "Ort: Oma's"
+    assert render_album_description(album(), "de") == ""
+
+
+def test_album_description_keeps_inner_line_breaks() -> None:
+    text = render_album_description(album(description="Zeile 1\r\n\r\nZeile 3 "), "de")
+    assert text == "Zeile 1\n\nZeile 3"
+
+
+@pytest.mark.parametrize(
+    ("typed", "de", "en"),
+    [
+        ("1987", "1987", "1987"),
+        ("Juni 1990", "Juni 1990", "June 1990"),
+        ("1985–87", "1985–1987 (ungefähr)", "1985–1987 (approximate)"),
+        ("1960er", "1960er", "1960s"),
+        ("14.6.1974", "14. Juni 1974", "14 June 1974"),
+        ("irgendwann", "irgendwann", "irgendwann"),  # not read by the parser: as typed
+    ],
+)
+def test_album_period_in_the_content_language(typed: str, de: str, en: str) -> None:
+    assert render_album_description(album(period_text=typed), "de") == f"Zeitraum: {de}"
+    assert render_album_description(album(period_text=typed), "en") == f"Period: {en}"
