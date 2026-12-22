@@ -10,7 +10,7 @@ from umseitig.export import settings as export_settings
 from umseitig.export.build import plan_export
 from umseitig.export.errors import ExportError
 from umseitig.export.metadata import planned_tags
-from umseitig.export.names import DEFAULT_PATTERN, album_for, file_name_for
+from umseitig.export.names import DEFAULT_PATTERN, NameInput, album_for, assign_names
 from umseitig.export.runs import album_names
 from umseitig.export.targets.immich import date_unknown, upload_date
 from umseitig.models import ExportTarget, Photo
@@ -51,7 +51,7 @@ def export_preview(db: Session, settings: Settings, photo: Photo) -> ExportPrevi
         raise ExportError("source_missing", str(plan.stored))
     own, origin_names = album_names(db, [photo])
     origin = origin_names.get(photo.origin_album_id) if photo.origin_album_id else None
-    folder = album_for(chosen=None, origin=origin, albums=own[photo.id], language=language)
+    chosen = album_for(chosen=None, origin=origin, albums=own[photo.id], language=language)
     unfiled = not (origin or own[photo.id])
     targets = []
     rows = db.scalars(
@@ -61,11 +61,9 @@ def export_preview(db: Session, settings: Settings, photo: Photo) -> ExportPrevi
     )
     for target in rows:
         immich = target.type == "immich"
-        name = file_name_for(
+        (named,) = assign_names(
+            [NameInput(photo.id, chosen, photo.date_value, photo.scanned_at)],
             str(target.settings.get("pattern", DEFAULT_PATTERN)),
-            date=photo.date_value,
-            number=1,
-            album=folder,
         )
         stamp = upload_date(photo) if immich else None
         targets.append(
@@ -73,8 +71,10 @@ def export_preview(db: Session, settings: Settings, photo: Photo) -> ExportPrevi
                 id=target.id,
                 name=target.name,
                 type=target.type,
-                folder=None if immich and unfiled else folder,  # Immich files only into albums
-                file_name=name,
+                folder=None
+                if immich and unfiled
+                else named.folder,  # Immich files only into albums
+                file_name=named.name,
                 extra_keywords=list(date_unknown(photo, language)) if immich else [],
                 file_created_at=stamp,
                 file_modified_at=stamp,

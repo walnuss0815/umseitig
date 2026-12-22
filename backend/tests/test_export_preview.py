@@ -98,6 +98,27 @@ def test_file_name_per_enabled_target(
     assert all(t["file_created_at"] is None and t["extra_keywords"] == [] for t in targets)
 
 
+def test_an_album_with_a_slash_is_named_like_the_export_names_it(
+    editor: TestClient, db: Session, settings: Settings, tmp_path: Path
+) -> None:
+    photo = seed_photo(
+        db,
+        settings,
+        make_image(tmp_path / "a.jpg"),
+        date_value=dt.datetime(1974, 6, 14, 12),
+        date_precision="day",
+    )
+    file_in_album(db, photo, "Ferien/Italien")
+    add_target(db, "A", "folder", pattern="{album}_{number}.jpg")
+    add_target(db, "I", "immich", url=URL)
+    targets = {t["name"]: t for t in preview(editor, photo).json()["targets"]}
+    assert (targets["A"]["folder"], targets["A"]["file_name"]) == (
+        "Ferien_Italien",
+        "Ferien_Italien_001.jpg",
+    )
+    assert targets["I"]["folder"] == "Ferien_Italien"
+
+
 def test_immich_dates_and_date_unknown(
     editor: TestClient, db: Session, settings: Settings, tmp_path: Path
 ) -> None:
