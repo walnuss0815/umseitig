@@ -99,6 +99,11 @@ def settled(token: str, asset_id: str, check: Callable[[dict[str, Any]], None]) 
             time.sleep(1)
 
 
+def instant(exif: dict[str, Any]) -> dt.datetime:
+    """`dateTimeOriginal` as a moment; until Immich has read the file it is null and this raises."""
+    return dt.datetime.fromisoformat(exif["dateTimeOriginal"])
+
+
 def test_three_photos_twice(
     db: Session,
     engine: Engine,
@@ -210,6 +215,17 @@ def test_every_field_arrives_where_the_table_says(
         unique_image(tmp_path),
         date_value=dt.datetime(1974, 6, 14, 19),
         date_precision="part_of_day",
+        latitude=35.6762,  # Tokyo
+        longitude=139.6503,
+    )
+    month = seed_photo(
+        db,
+        settings,
+        unique_image(tmp_path),
+        date_value=dt.datetime(1974, 3, 1, 12),
+        date_precision="month",
+        latitude=22.5726,  # Kolkata
+        longitude=88.3639,
     )
     undated = seed_photo(
         db,
@@ -235,21 +251,23 @@ def test_every_field_arrives_where_the_table_says(
     images_before = immich_get(token, "/api/assets/statistics")["images"]
 
     admin = login_as("admin")
-    run = start(admin, live_target, [full, evening, undated], album_id=str(envelope.id))
+    run = start(admin, live_target, [full, evening, month, undated], album_id=str(envelope.id))
     run_all(engine, settings, run)
     rows = items(db, run)
-    assert [r.state for r in rows] == ["done"] * 3, [(r.state, r.error) for r in rows]
+    assert [r.state for r in rows] == ["done"] * 4, [(r.state, r.error) for r in rows]
     remote = {r.photo_id: str(r.remote_id) for r in rows}
 
     def check_full(asset: dict[str, Any]) -> None:
         exif = asset["exifInfo"]
         # the shown time keeps the written wall clock, also with the place's time zone
         assert asset["localDateTime"].startswith(taken)
-        assert exif["dateTimeOriginal"] is not None
+        # only the EXIF tag and the place give this instant: the upload's fileCreatedAt is 12:00Z
+        assert instant(exif) == dt.datetime(1974, 6, 1, 11, tzinfo=dt.UTC)
+        assert exif["timeZone"] == "Europe/Warsaw"
         assert exif["description"] == DESCRIPTION
         assert abs(exif["latitude"] - 51.1079) < 1e-5
         assert abs(exif["longitude"] - 17.0385) < 1e-5
-        # the typed name stays in the file only; Immich names the place by reverse geocoding
+        # documents the "No" row of the table; also true while reverse geocoding is off
         assert exif["city"] != "Breslau"
         assert {t["value"] for t in asset["tags"]} == {"Großmutter", "Ausflüge/Ostsee"}
         [nested] = [t for t in asset["tags"] if t["value"] == "Ausflüge/Ostsee"]
@@ -259,9 +277,16 @@ def test_every_field_arrives_where_the_table_says(
 
     def check_evening(asset: dict[str, Any]) -> None:
         assert asset["localDateTime"].startswith("1974-06-14T19:00:00")
+        # 19:00 without a zone, read in the zone of the place (JST); fileCreatedAt says 19:00Z
+        assert instant(asset["exifInfo"]) == dt.datetime(1974, 6, 14, 10, tzinfo=dt.UTC)
         # the album's fields reach the album, never a photo's description
         assert asset["exifInfo"]["description"] == "Datum: 14. Juni 1974, abends (Tageszeit)"
         assert asset.get("tags", []) == []
+
+    def check_month(asset: dict[str, Any]) -> None:
+        assert asset["localDateTime"].startswith("1974-03-01T12:00:00")
+        # 12:00 in the zone of the place (IST, +5:30); fileCreatedAt says 12:00Z
+        assert instant(asset["exifInfo"]) == dt.datetime(1974, 3, 1, 6, 30, tzinfo=dt.UTC)
 
     def check_undated(asset: dict[str, Any]) -> None:
         assert asset["localDateTime"].startswith("2026-01-02T03:04:05")
@@ -270,23 +295,26 @@ def test_every_field_arrives_where_the_table_says(
 
     settled(token, remote[full.id], check_full)
     settled(token, remote[evening.id], check_evening)
+    settled(token, remote[month.id], check_month)
     settled(token, remote[undated.id], check_undated)
-    # three photos, three images: the back never becomes an asset
-    assert immich_get(token, "/api/assets/statistics")["images"] == images_before + 3
+    # four photos, four images: the back never becomes an asset
+    assert immich_get(token, "/api/assets/statistics")["images"] == images_before + 4
 
     def immich_album() -> dict[str, Any]:
-        [found] = httpx2.get(
+        response = httpx2.get(
             f"{URL}/api/albums",
             params={"name": name, "isOwned": "true"},
             headers={"x-api-key": KEY},
             timeout=30,
-        ).json()
+        )
+        response.raise_for_status()
+        [found] = response.json()
         return dict(found)
 
     made = immich_album()
     assert made["albumName"] == name
     assert made["description"] == ALBUM_TEXT.format(notes="Rückseite verblasst")
-    assert made["assetCount"] == 3
+    assert made["assetCount"] == 4
 
     envelope.notes = "Rückseite verblasst, Ecke geknickt"
     db.commit()
@@ -295,5 +323,5 @@ def test_every_field_arrives_where_the_table_says(
     assert [r.state for r in items(db, again)] == ["already_there"]
     updated = immich_album()
     assert updated["description"] == ALBUM_TEXT.format(notes="Rückseite verblasst, Ecke geknickt")
-    assert updated["assetCount"] == 3
-    assert immich_get(token, "/api/assets/statistics")["images"] == images_before + 3
+    assert updated["assetCount"] == 4
+    assert immich_get(token, "/api/assets/statistics")["images"] == images_before + 4
