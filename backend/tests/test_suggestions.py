@@ -279,6 +279,11 @@ def test_a_saved_place_with_coordinates_is_not_questioned_by_the_same_name(
     add_reading(db, t.back, back_result(places=("Neustadt",)))  # candidates only
     run(db, t.photo, places_db)
     assert "place" not in by_field(db, t.photo)
+    # the reader's clear place with other coordinates does not offer to replace the saved ones
+    u = make_photo(db, settings, place_name="BRESLAU", latitude=50.0, longitude=17.0)
+    add_reading(db, u.back, back_result(places=("Breslau",)))
+    run(db, u.photo, places_db)
+    assert "place" not in by_field(db, u.photo)
 
 
 def test_an_album_name_without_coordinates_is_completed(

@@ -422,12 +422,12 @@ def _same(photo: Photo, field: str, want: Wanted) -> bool:
             f"{got.isoformat()}|{photo.date_precision}|{photo.date_approximate}"
         )
     if field == "place":
-        lat, lon = want.value["latitude"], want.value["longitude"]
         if place_key(photo.place_name or "") != place_key(want.value["name"]):
             return False
-        if lat is None:  # a name or candidates only: new just when it could add coordinates
-            return not want.value.get("candidates") or photo.latitude is not None
-        return (photo.latitude, photo.longitude) == (lat, lon)
+        if photo.latitude is not None:  # the saved place is kept: its coordinates are not replaced
+            return True
+        # no coordinates yet: a name alone or a lookup's candidates add nothing new, else they do
+        return want.value["latitude"] is None and not want.value.get("candidates")
     return folded(getattr(photo, ORIGIN_OF_SUGGESTION[field]) or "") == want.key
 
 
