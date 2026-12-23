@@ -144,6 +144,14 @@ class Settings(BaseSettings):
             "Secure flag and credentials travel unencrypted. Use HTTPS outside localhost."
         )
 
+    def places_warning(self) -> str | None:
+        if self.places_db.is_file():
+            return None
+        return (
+            f"no place database at {self.places_db} (UMSEITIG_PLACES_DB): place lookup finds "
+            "nothing. See the section Place database in docs/operations.md."
+        )
+
 
 @lru_cache
 def get_settings() -> Settings:

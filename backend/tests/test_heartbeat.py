@@ -72,6 +72,18 @@ def test_worker_writes_a_heartbeat_and_removes_it_on_exit(
     assert heartbeat.ages(engine, now()) == {}
 
 
+def test_worker_warns_when_the_place_database_is_missing(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = settings.model_copy(update={"places_db": settings.data_dir / "places.sqlite"})
+    stop = threading.Event()
+    stop.set()
+    with caplog.at_level("WARNING", logger="umseitig.jobs.worker"):
+        run_worker(settings, stop=stop, idle_sleep=0.05, name="w:1")
+    assert "UMSEITIG_PLACES_DB" in caplog.text
+    assert str(settings.places_db) in caplog.text
+
+
 def test_old_rows_are_cleaned_hourly_not_on_every_beat(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

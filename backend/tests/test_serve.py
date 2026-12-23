@@ -25,6 +25,17 @@ def test_serve_stops_with_clear_message_when_data_dir_not_writable(settings: Set
         settings.data_dir.chmod(0o755)
 
 
+def test_serve_warns_when_the_place_database_is_missing(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("umseitig.serve.uvicorn.Server.run", lambda self: None)
+    settings = settings.model_copy(update={"places_db": settings.data_dir / "places.sqlite"})
+    with caplog.at_level("WARNING", logger="umseitig.serve"):
+        serve(settings, with_worker=False)
+    assert "UMSEITIG_PLACES_DB" in caplog.text
+    assert str(settings.places_db) in caplog.text
+
+
 def test_uvicorn_kwargs_without_trusted_proxies(settings: Settings) -> None:
     kwargs = uvicorn_kwargs(settings, "0.0.0.0", 1234)  # noqa: S104
     assert kwargs["proxy_headers"] is False

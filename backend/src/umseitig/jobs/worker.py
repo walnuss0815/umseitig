@@ -162,6 +162,8 @@ def run_worker(
             queue.purge_finished(engine, now)
             last_purge = now
 
+    if warning := settings.places_warning():
+        log.warning(warning)
     try:
         try:
             with Session(engine) as db, db.begin():

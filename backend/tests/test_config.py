@@ -102,6 +102,14 @@ def test_plain_http_warning(base_url: str | None, warns: bool) -> None:
         assert warning is None
 
 
+def test_places_warning(tmp_path: Path) -> None:
+    missing = tmp_path / "places.sqlite"
+    warning = make(places_db=missing).places_warning()
+    assert warning is not None and str(missing) in warning and "UMSEITIG_PLACES_DB" in warning
+    missing.touch()
+    assert make(places_db=missing).places_warning() is None
+
+
 @pytest.mark.parametrize(
     "name",
     [
