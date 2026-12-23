@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest';
-import { addName, parseCoordinate, parsePair, placeProblem } from './fields.js';
+import {
+	addName,
+	parseCoordinate,
+	parsePair,
+	placeProblem,
+	requiredCoordinates
+} from './fields.js';
 
 test('a typed tag joins the list once, ignoring case and blanks', () => {
 	expect(addName([], '  Holiday ')).toEqual(['Holiday']);
@@ -61,4 +67,13 @@ test('a long or padded text is refused fast', () => {
 	const start = performance.now();
 	expect(parsePair(`51.1,${' '.repeat(20000)}17.0`)).toBeNull();
 	expect(performance.now() - start).toBeLessThan(50);
+});
+
+test('a place that needs coordinates refuses blank ones instead of reading them as 0', () => {
+	expect(requiredCoordinates('48,2', ' 11.5 ')).toEqual({ latitude: 48.2, longitude: 11.5 });
+	expect(requiredCoordinates('0', '0')).toEqual({ latitude: 0, longitude: 0 });
+	expect(requiredCoordinates('  ', ' ')).toBeNull();
+	expect(requiredCoordinates('', '')).toBeNull();
+	expect(requiredCoordinates('48', ' ')).toBeNull();
+	expect(requiredCoordinates('91', '0')).toBeNull();
 });

@@ -13,7 +13,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { parseCoordinate, placeProblem } from '#lib/photos/fields.js';
+	import { requiredCoordinates } from '#lib/photos/fields.js';
 	import type { PickedPoint } from '#lib/places/mapSettings.js';
 
 	// Creates a custom place, or edits `place`. `old` is what the place was before an edit: the
@@ -61,7 +61,8 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
-		if (placeProblem(latitude, longitude) !== null) {
+		const point = requiredCoordinates(latitude, longitude);
+		if (!point) {
 			error = m.bulk_place_range();
 			return;
 		}
@@ -71,8 +72,7 @@
 				.split('\n')
 				.map((line) => line.trim())
 				.filter(Boolean),
-			latitude: parseCoordinate(latitude) ?? 0,
-			longitude: parseCoordinate(longitude) ?? 0
+			...point
 		};
 		busy = true;
 		error = '';

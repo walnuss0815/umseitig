@@ -25,6 +25,17 @@ export function placeProblem(latitude: string, longitude: string): 'pair' | 'ran
 	return lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180 ? 'range' : null;
 }
 
+// Both coordinates as typed, for a place that needs them; null when one is blank or not in range.
+export function requiredCoordinates(
+	latitude: string,
+	longitude: string
+): { latitude: number; longitude: number } | null {
+	const lat = parseCoordinate(latitude);
+	const lon = parseCoordinate(longitude);
+	if (lat === null || lon === null || placeProblem(latitude, longitude) !== null) return null;
+	return { latitude: lat, longitude: lon };
+}
+
 const part = (letters: string) =>
 	`(?:([${letters}])\\s*)?([+-]?\\d{1,3}(?:[.,]\\d+)?)\\s*°?(?:\\s*([${letters}]))?`;
 const PAIR = new RegExp(`^${part('NS')}(\\s*;\\s*|\\s*,\\s+|\\s+|,)${part('EOW')}$`, 'i');
