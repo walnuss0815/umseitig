@@ -529,6 +529,7 @@ def test_the_list_tells_what_accept_all_takes(
         (True, False, True),
         (True, True, False),  # candidates only: "Which place?"
     ]
+    assert sum(x["ai_match"] for x in listed) == 2  # the two AI place matches
 
 
 def test_accept_all_leaves_an_ai_place_match_but_takes_a_lookup(
@@ -561,6 +562,26 @@ def test_accept_all_leaves_an_ai_place_match_but_takes_a_lookup(
     assert by_field(db, lookup.photo)["place"].origin == "lookup"
     assert accept_all(editor, lookup.photo, lookup.photo.version).json()["latitude"] == 51.1
     assert suggestions(db, lookup.photo, "place") == []
+
+
+def test_accept_all_leaves_the_readers_which_place_open(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    s = make_photo(db, settings)
+    db.add(
+        Suggestion(
+            photo_id=s.photo.id,
+            field="place",
+            value={"name": "Neustadt", "latitude": None, "longitude": None, "candidates": [{}]},
+            value_key="name:neustadt",
+            origin="model",
+            reading_ids=[],
+        )
+    )
+    db.commit()
+    response = accept_all(login_as("editor"), s.photo, s.photo.version)
+    assert response.status_code == 200 and response.json()["place_name"] is None
+    assert [x.field for x in suggestions(db, s.photo)] == ["place"]  # still open
 
 
 def test_accept_an_unclear_place_without_a_choice_writes_the_name(

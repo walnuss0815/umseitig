@@ -72,6 +72,8 @@ class SuggestionOut(BaseModel):
     # whether Accept all takes it: false for what needs a person's own accept (over a confirmed
     # value, an AI place match, a "Which place?" choice) and for anything not open
     in_accept_all: bool
+    # a saved name the AI took to mean a custom place of yours: the source shows "AI"
+    ai_match: bool
     # the version of the photo (or album) to send when accepting
     target_version: int
     created_at: datetime
@@ -137,6 +139,7 @@ def outputs(db: Session, items: list[Suggestion]) -> list[SuggestionOut]:
                 candidates=candidates,
                 over_confirmed=over,
                 in_accept_all=s.state == "open" and not over and not asks_a_person(s),
+                ai_match=is_ai_match(s),
                 target_version=target,
                 created_at=s.created_at,
                 decided_at=s.decided_at,
@@ -204,13 +207,14 @@ def adds_coordinates_only(photo: Photo, s: Suggestion) -> bool:
     )
 
 
+def is_ai_match(s: Suggestion) -> bool:
+    return s.field == "place" and s.value_key.startswith("synonym:")
+
+
 def asks_a_person(s: Suggestion) -> bool:
-    """A place only a person's own accept may take: what the AI took a saved name to mean, or a
-    completion that has only candidates, which answers "Which place?"."""
-    return s.field == "place" and (
-        s.value_key.startswith("synonym:")
-        or (s.origin == "lookup" and bool(s.value.get("candidates")))
-    )
+    """A place only a person's own accept may take: what the AI took a saved name to mean, or any
+    place with candidates, whoever found them, which answers "Which place?"."""
+    return s.field == "place" and (is_ai_match(s) or bool((s.value or {}).get("candidates")))
 
 
 def _place(s: Suggestion, value: Any) -> tuple[dict[str, Any], bool, int | None]:
