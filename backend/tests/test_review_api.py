@@ -486,6 +486,51 @@ def accept_all(editor: TestClient, photo: Photo, version: int) -> Any:
     )
 
 
+def test_the_list_tells_what_accept_all_takes(
+    db: Session, settings: Settings, login_as: Login
+) -> None:
+    def place(**fields: Any) -> Suggestion:
+        value = {"name": "Oma's", "latitude": 51.1, "longitude": 17.0, "source": "custom"}
+        return Suggestion(
+            field="place",
+            value={**value, **fields.pop("value", {})},
+            value_key=fields.pop("value_key", "id:1"),
+            origin=fields.pop("origin", "model"),
+            reading_ids=[],
+            **fields,
+        )
+
+    album = make_album(db, place_name="Oma's")
+    member = make_photo(db, settings, album=album, place_name="Oma's")
+    set_origin(db, member.photo.id, "place", "auto", None)
+    only_candidates = {"latitude": None, "longitude": None, "candidates": [{"place_id": 1}]}
+    db.add_all(
+        [
+            place(album_id=album.id, value_key="synonym:oma's:custom:x"),
+            place(
+                album_id=album.id, value_key="lookup:name:x", origin="lookup", value=only_candidates
+            ),
+            place(album_id=album.id, value_key="id:2"),
+            place(photo_id=member.photo.id, value_key="synonym:oma's:custom:x"),
+            place(photo_id=member.photo.id, value_key="id:3"),
+        ]
+    )
+    db.commit()
+    params = {"album_id": str(album.id)}
+    listed = login_as("editor").get("/api/v1/suggestions", params=params).json()
+    flags = [
+        (x["album_id"] is not None, x["value"]["latitude"] is None, x["in_accept_all"])
+        for x in listed
+    ]
+    assert sorted(flags) == [
+        (False, False, False),  # the photo's AI place match
+        (False, False, True),
+        (True, False, False),  # the album's AI place match
+        (True, False, True),
+        (True, True, False),  # candidates only: "Which place?"
+    ]
+
+
 def test_accept_all_leaves_an_ai_place_match_but_takes_a_lookup(
     db: Session, settings: Settings, login_as: Login, places_db: Path
 ) -> None:

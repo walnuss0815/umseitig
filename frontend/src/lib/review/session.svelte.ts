@@ -277,7 +277,8 @@ export class ReviewSession {
 			const entry = this.entry;
 			if (!entry) return;
 			if (entry.key === ALBUM) {
-				for (const s of this.open) await this.#accept(s, undefined, true);
+				for (const s of this.open.filter((s) => s.in_accept_all))
+					await this.#accept(s, undefined, true);
 			} else if (this.photo) {
 				const { data, error, response } = await api.POST(
 					'/photos/{photo_id}/suggestions/accept-all',

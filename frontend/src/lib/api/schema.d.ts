@@ -2844,6 +2844,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** In Accept All */
+            in_accept_all: boolean;
             /** Origin */
             origin: string;
             /** Over Confirmed */

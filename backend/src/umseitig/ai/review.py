@@ -69,6 +69,9 @@ class SuggestionOut(BaseModel):
     # an open suggestion for a field a person set (or nobody vouches for): accept-all and the
     # period apply leave it alone, only a single accept overwrites it
     over_confirmed: bool
+    # whether Accept all takes it: false for what needs a person's own accept (over a confirmed
+    # value, an AI place match, a "Which place?" choice) and for anything not open
+    in_accept_all: bool
     # the version of the photo (or album) to send when accepting
     target_version: int
     created_at: datetime
@@ -133,6 +136,7 @@ def outputs(db: Session, items: list[Suggestion]) -> list[SuggestionOut]:
                 sources=sources,
                 candidates=candidates,
                 over_confirmed=over,
+                in_accept_all=s.state == "open" and not over and not asks_a_person(s),
                 target_version=target,
                 created_at=s.created_at,
                 decided_at=s.decided_at,
@@ -197,6 +201,15 @@ def adds_coordinates_only(photo: Photo, s: Suggestion) -> bool:
         and s.value["latitude"] is not None
         and photo.latitude is None
         and place_key(s.value["name"]) == place_key(photo.place_name or "")
+    )
+
+
+def asks_a_person(s: Suggestion) -> bool:
+    """A place only a person's own accept may take: what the AI took a saved name to mean, or a
+    completion that has only candidates, which answers "Which place?"."""
+    return s.field == "place" and (
+        s.value_key.startswith("synonym:")
+        or (s.origin == "lookup" and bool(s.value.get("candidates")))
     )
 
 
@@ -275,8 +288,8 @@ def rotation_side(db: Session, photo: Photo, s: Suggestion) -> PhotoSide | None:
 
 def overwrites(db: Session, photo: Photo, s: Suggestion) -> bool:
     """Whether the open suggestion would replace a value that is not the analysis's own."""
-    if s.field == "place" and s.value_key.startswith("synonym:"):
-        return True  # what the AI took a saved name to mean always waits for a person
+    if asks_a_person(s):
+        return True  # always waits for a person
     if adds_coordinates_only(photo, s):
         return False
     side = rotation_side(db, photo, s) if s.field == "rotation" else None

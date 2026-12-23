@@ -24,6 +24,7 @@ const sug = (id: string, photo: string, field = 'caption', value: unknown = 'A l
 		origin: 'model',
 		sources: [],
 		over_confirmed: false,
+		in_accept_all: true,
 		created_at: `2026-01-01T00:00:0${id.length}Z`
 	}) as unknown as SuggestionOut;
 
@@ -264,4 +265,30 @@ test('ignoring one suggestion takes it off the list and keeps the photo on scree
 	await session.ignore(session.open[0]);
 	expect(session.reviewed).toBe(1);
 	expect(session.entry?.key).toBe('p1');
+});
+
+test('accept all in an album review leaves what needs its own accept open', async () => {
+	const album = (id: string, in_accept_all: boolean) =>
+		({
+			...sug(id, 'x', 'place', { name: 'Oma' }),
+			photo_id: null,
+			album_id: 'al',
+			in_accept_all
+		}) as SuggestionOut;
+	const state = { open: [album('a1', true), album('a2', false)] };
+	get.mockImplementation((path) => {
+		if (path === '/photos') return ok({ items: [], next_cursor: null });
+		if (path === '/suggestions') return ok(state.open);
+		if (path === '/albums/{album_id}') return ok({ id: 'al', version: 1 });
+		throw new Error(path);
+	});
+	post.mockImplementation((_path, options) => {
+		state.open = state.open.filter((s) => s.id !== options.params.path.suggestion_id);
+		return ok({ id: 'x' });
+	});
+	const session = new ReviewSession();
+	await session.load('al');
+	await session.acceptAll();
+	expect(post.mock.calls.map((c) => c[1].params.path.suggestion_id)).toEqual(['a1']);
+	expect(session.open.map((s) => s.id)).toEqual(['a2']);
 });
