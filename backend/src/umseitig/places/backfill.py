@@ -8,10 +8,10 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from umseitig.config import get_settings
-from umseitig.db import make_engine
+from umseitig.db import dialect_insert, make_engine
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
-from umseitig.models import AiReader, Album, CustomPlace, Photo, Suggestion
+from umseitig.models import AiReader, Album, CustomPlace, Job, Photo, Suggestion
 from umseitig.settings_store import get_setting, set_setting
 
 MARKER = "places.backfill_done"
@@ -20,12 +20,17 @@ CHUNK = 500
 
 @contextmanager
 def probe_once(db: Session) -> Iterator[None]:
-    """Within it, the reader is looked up once, however many names are completed (a bulk edit)."""
+    """Within it, the reader is looked up once and the completion jobs are inserted in one
+    statement at the end, however many names are completed (a bulk edit)."""
     db.info["place_reader"] = {}
+    jobs: list[dict[str, Any]] = db.info.setdefault("place_jobs", [])
     try:
         yield
+        if jobs:
+            # an open job with the same key is kept, as `enqueue` does
+            db.execute(dialect_insert(db)(Job).on_conflict_do_nothing(), jobs)
     finally:
-        del db.info["place_reader"]
+        del db.info["place_reader"], db.info["place_jobs"]
 
 
 def _reader(db: Session) -> str | None:
@@ -52,21 +57,36 @@ def _queue(
     priority: Priority = Priority.AI,
 ) -> None:
     key = "photo_id" if photo else "album_id"
-    enqueue(
-        db,
-        "suggest.photo" if photo else "suggest.album",
-        {key: str(target_id)},
-        priority=priority,
-        dedupe_key=f"suggest:place:{target_id}:{version}",
-    )
-    if reader is not None:
-        enqueue(
-            db,
-            "ai.place_synonyms",
-            {key: str(target_id), "reader": reader},
-            priority=Priority.AI,
-            dedupe_key=f"synonym:{target_id}:{version}",
+    jobs = [
+        (
+            "suggest.photo" if photo else "suggest.album",
+            {key: str(target_id)},
+            priority,
+            f"suggest:place:{target_id}:{version}",
         )
+    ]
+    if reader is not None:
+        jobs.append(
+            (
+                "ai.place_synonyms",
+                {key: str(target_id), "reader": reader},
+                Priority.AI,
+                f"synonym:{target_id}:{version}",
+            )
+        )
+    collected: list[dict[str, Any]] | None = db.info.get("place_jobs")
+    for type_, payload, job_priority, dedupe_key in jobs:
+        if collected is None:
+            enqueue(db, type_, payload, priority=job_priority, dedupe_key=dedupe_key)
+        else:
+            collected.append(
+                {
+                    "type": type_,
+                    "payload": payload,
+                    "priority": job_priority,
+                    "dedupe_key": dedupe_key,
+                }
+            )
 
 
 def queue_completion(db: Session, target: Photo | Album) -> None:

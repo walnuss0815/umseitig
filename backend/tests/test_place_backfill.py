@@ -338,7 +338,7 @@ def test_moving_or_deleting_a_place_refreshes_its_open_suggestions(
     assert suggestions(db, album, "place") == []
 
 
-def test_a_bulk_place_edit_looks_for_the_reader_once(
+def test_a_bulk_place_edit_looks_for_the_reader_and_queues_the_jobs_once(
     db: Session, settings: Settings, login_as: Callable[[str], TestClient]
 ) -> None:
     add_custom(db, "Oma")
@@ -346,10 +346,13 @@ def test_a_bulk_place_edit_looks_for_the_reader_once(
     photos = [photo_with(db, settings, None) for _ in range(4)]
     items = [{"photo_id": str(p.id), "version": p.version} for p in photos]
     probes: list[str] = []
+    inserts: list[str] = []
 
     def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
         if statement.startswith("SELECT") and "FROM custom_place" in statement:
             probes.append(statement)
+        if statement.startswith("INSERT INTO job"):
+            inserts.append(statement)
 
     event.listen(Engine, "before_cursor_execute", count)
     try:
@@ -362,3 +365,4 @@ def test_a_bulk_place_edit_looks_for_the_reader_once(
     assert len(queued(db, "suggest.photo")) == 4
     assert len(queued(db, "ai.place_synonyms")) == 4
     assert len(probes) == 1
+    assert len(inserts) == 1

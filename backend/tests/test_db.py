@@ -121,7 +121,7 @@ def test_make_engine_sqlite_pragmas(tmp_path: Path) -> None:
             name: conn.exec_driver_sql(f"PRAGMA {name}").scalar_one()
             for name in ("journal_mode", "foreign_keys", "busy_timeout")
         }
-    assert pragmas == {"journal_mode": "wal", "foreign_keys": 1, "busy_timeout": 5000}
+    assert pragmas == {"journal_mode": "wal", "foreign_keys": 1, "busy_timeout": 30000}
 
 
 def test_cli_migrate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
