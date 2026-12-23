@@ -509,6 +509,7 @@ def test_a_key_without_album_update_fails_only_when_the_text_changes(
     retry = start(editor, target, [make.photo()], album_id=described_album(db))
     run_all(engine, settings, retry)
     assert [r.state for r in items(db, retry)] == ["done"]
+    assert [r.method for r in immich.requests].count("PATCH") == 1  # only the refused attempt
 
 
 def test_a_network_error_on_the_album_update_waits_and_retries(
