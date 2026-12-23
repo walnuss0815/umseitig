@@ -641,5 +641,7 @@ class ExportItem(Base):
     remote_id: Mapped[str | None] = mapped_column(String)
     file_sha256: Mapped[str | None] = mapped_column(String)
     file_sha1: Mapped[str | None] = mapped_column(String)
+    # SHA-1 of the builds before the current one that may have reached the target, newest first
+    earlier_sha1s: Mapped[list[str] | None] = mapped_column(JSON)
     error: Mapped[str | None] = mapped_column(String)
     attempts: Mapped[int] = mapped_column(Integer, default=0)

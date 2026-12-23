@@ -42,7 +42,7 @@ def make_item(run: ExportRun, photo_id: uuid.UUID | None = None, **fields: Any) 
 
 def test_alembic_has_a_single_head() -> None:
     script = ScriptDirectory.from_config(_config())
-    assert script.get_heads() == ["0011"]
+    assert script.get_heads() == ["0012"]
 
 
 def test_defaults(db: Session) -> None:
@@ -204,3 +204,34 @@ def test_upgrade_keeps_rows_and_downgrade_removes_the_export_tables(
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM photo")).scalar_one() == 1
     migrate(settings.database_url)
+
+
+def test_the_earlier_builds_are_a_nullable_list_and_the_downgrade_drops_them(
+    settings: Settings, engine: Engine, db: Session
+) -> None:
+    run = make_run(db)
+    first, second = uuid.uuid4(), uuid.uuid4()
+    db.add_all(
+        [
+            make_item(run, first, file_sha1="b" * 40, earlier_sha1s=["a" * 40]),
+            make_item(run, second, file_sha1="c" * 40),
+        ]
+    )
+    db.commit()
+    db.expire_all()
+    assert db.get_one(ExportItem, (run.id, first)).earlier_sha1s == ["a" * 40]
+    assert db.get_one(ExportItem, (run.id, second)).earlier_sha1s is None
+    db.close()
+
+    config = _config(settings.database_url)
+    command.downgrade(config, "0011")
+    assert "earlier_sha1s" not in {c["name"] for c in inspect(engine).get_columns("export_item")}
+    with engine.connect() as conn:
+        kept = conn.execute(sa.text("SELECT file_sha1 FROM export_item ORDER BY file_sha1"))
+        assert [row[0] for row in kept] == ["b" * 40, "c" * 40]
+
+    migrate(settings.database_url)
+    assert "earlier_sha1s" in {c["name"] for c in inspect(engine).get_columns("export_item")}
+    with engine.connect() as conn:
+        left = conn.execute(sa.text("SELECT count(*) FROM export_item WHERE earlier_sha1s IS NULL"))
+        assert left.scalar_one() == 2

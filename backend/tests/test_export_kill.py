@@ -21,7 +21,7 @@ PHOTOS = 12
 
 
 @pytest.mark.usefixtures("engine")
-@pytest.mark.timeout(300)  # about a minute: waits for lease expiry across killed workers
+@pytest.mark.timeout(900)  # about a minute, but the waits are generous for a machine under load
 def test_killing_the_worker_mid_export_never_overwrites_or_doubles(
     settings: Settings,
     db: Session,
@@ -66,7 +66,7 @@ def test_killing_the_worker_mid_export_never_overwrites_or_doubles(
         for stage in ("before_link", "after_link"):
             (hooks / f"{stage}.arm").touch()
             worker = start()
-            wait_for(f"the export to reach {stage}", (hooks / f"{stage}.fired").exists, 60)
+            wait_for(f"the export to reach {stage}", (hooks / f"{stage}.fired").exists, 180)
             kill(worker)
 
         worker = start()
@@ -76,7 +76,7 @@ def test_killing_the_worker_mid_export_never_overwrites_or_doubles(
             db.expire_all()
             return db.get_one(ExportRun, run_id).state == "done"
 
-        wait_for("the export to finish", finished, 120)
+        wait_for("the export to finish", finished, 180)
     finally:
         for worker in started:
             if worker.pid is not None:

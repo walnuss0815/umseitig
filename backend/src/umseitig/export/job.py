@@ -47,10 +47,12 @@ CONTINUE = timedelta(0)
 OPEN = ("waiting", "sent")
 
 
-def known_builds(new: str, stored: str | None) -> list[str]:
-    """The SHA-1s of the builds that may have reached the target, newest first: `new` and what
-    `ExportItem.file_sha1` holds (a comma-separated list), without repeats, at most KEPT_BUILDS."""
-    return [new, *(sha for sha in (stored or "").split(",") if sha and sha != new)][:KEPT_BUILDS]
+def earlier_builds(current: str | None, earlier: list[str] | None, new: str) -> list[str]:
+    """The SHA-1s of the builds before `new` that may have reached the target, newest first: the
+    item's current build and the ones before it, without repeats, at most KEPT_BUILDS."""
+    return [sha for sha in dict.fromkeys([current, *(earlier or [])]) if sha and sha != new][
+        :KEPT_BUILDS
+    ]
 
 
 def _fail(db: Session, item: ExportItem, code: str) -> None:
@@ -91,12 +93,12 @@ def _process(
             )
             # earlier tries may have sent files with other bytes, and a try that was killed
             # before it sent anything must not make the target forget the one before it
-            builds = known_builds(built.sha1, item.file_sha1)
+            earlier = earlier_builds(item.file_sha1, item.earlier_sha1s, built.sha1)
             # written only now: a change before the build would keep SQLite's write lock through it
             item.photo_version = version
-            item.file_sha256, item.file_sha1 = built.sha256, ",".join(builds)
-            if len(builds) > 1:
-                built = replace(built, earlier_sha1=tuple(builds[1:]))
+            item.file_sha256, item.file_sha1, item.earlier_sha1s = built.sha256, built.sha1, earlier
+            if earlier:
+                built = replace(built, earlier_sha1=tuple(earlier))
             db.commit()  # the checksums are saved before anything is sent
         album = None
         if item.album_name is not None:

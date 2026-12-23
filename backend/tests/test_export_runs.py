@@ -499,16 +499,16 @@ def test_two_kills_in_a_row_do_not_duplicate_files(
     again = items(db, run["id"])[1]
     assert (again.state, again.remote_id) == ("done", "kids/Ohne Album/1974-06-16_002.jpg")
     assert sha(settings.export_dir / (again.remote_id or "")) == again.file_sha256
+    assert again.file_sha1 is not None and len(again.file_sha1) == 40  # one SHA-1, the current one
 
 
-def test_the_builds_of_an_item_are_kept_newest_first_without_repeats() -> None:
-    assert job.known_builds("a", None) == ["a"]
-    assert job.known_builds("a", "a") == ["a"]
-    assert job.known_builds("b", "a") == ["b", "a"]
-    assert job.known_builds("b", "b,a") == ["b", "a"]
-    assert job.known_builds("a", "b,a") == ["a", "b"]
-    kept = job.known_builds("g", "f,e,d,c,b,a")
-    assert kept == ["g", "f", "e", "d", "c"]
+def test_the_earlier_builds_are_kept_newest_first_without_repeats() -> None:
+    assert job.earlier_builds(None, None, "a") == []
+    assert job.earlier_builds("a", None, "a") == []
+    assert job.earlier_builds("a", None, "b") == ["a"]
+    assert job.earlier_builds("b", ["a"], "b") == ["a"]  # a retry of the same bytes forgets nothing
+    assert job.earlier_builds("b", ["a"], "a") == ["b"]
+    assert job.earlier_builds("g", ["f", "e", "d", "c", "b", "a"], "h") == ["g", "f", "e", "d", "c"]
 
 
 def test_unreachable_target_leaves_the_items_alone(
