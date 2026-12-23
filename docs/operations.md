@@ -389,6 +389,8 @@ Use `docker compose up -d --build` to build the image from source instead of pul
 
 The first update to a version with AI reading downloads about 5.6 GB in the new `models` service and uses up to 12 GB of memory (`UMSEITIG_MODELS_MEM_LIMIT`). The bundled reader is enabled at once, and the whole library is queued for reading one time, which takes long on a CPU. To update without it, see [Run without the model](#run-without-the-model) before you start.
 
+After updating from a version before M11, add the `album.update` permission to existing Immich API keys, see [Immich](#immich); until then, photos of albums whose description must change fail with "The API key may not do this in Immich. Check its permissions."
+
 Kubernetes:
 
 ```sh
