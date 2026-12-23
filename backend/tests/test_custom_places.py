@@ -119,6 +119,22 @@ def test_downgrade_drops_custom_places_and_synonyms(
                 origin="lookup",
                 reading_ids=[],
             ),
+            Suggestion(
+                photo_id=s.photo.id,
+                field="place",
+                value={"name": "Oma", "latitude": 1.0, "longitude": 2.0, "source": "custom"},
+                value_key="custom:x",
+                origin="model",
+                reading_ids=[],
+            ),
+            Suggestion(
+                photo_id=s.photo.id,
+                field="caption",
+                value="Oma",
+                value_key="oma",
+                origin="model",
+                reading_ids=[],
+            ),
             Reading(
                 side_id=s.back.id,
                 task="back",
@@ -136,7 +152,9 @@ def test_downgrade_drops_custom_places_and_synonyms(
     columns = {c["name"]: c for c in inspect(engine).get_columns("reading")}
     assert "input" not in columns
     assert columns["side_id"]["nullable"] is False
-    assert db.scalars(select(Suggestion.origin)).all() == ["model"]
+    states = {s.value_key: s.state for s in db.scalars(select(Suggestion))}
+    assert states == {"id:1": "open", "custom:x": "replaced", "oma": "open"}
+    assert set(db.scalars(select(Suggestion.origin))) == {"model"}
     assert db.scalars(select(Reading.task)).all() == ["back"]
     db.rollback()
     migrate(settings.database_url)

@@ -4,8 +4,9 @@ Revision ID: 0010
 Revises: 0009
 
 A place synonym reading is about a name, not a side: `reading.side_id` may be empty and `input`
-holds the name. The downgrade turns the open "lookup" suggestions into "model" ones and deletes the
-synonym readings, which no older version can hold.
+holds the name. The downgrade turns the open "lookup" suggestions into "model" ones, marks the open
+ones that name a custom place as replaced and deletes the synonym readings, which no older version
+can hold.
 """
 
 import sqlalchemy as sa
@@ -74,6 +75,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    source = (
+        "json_extract(value, '$.source')"
+        if op.get_bind().dialect.name == "sqlite"
+        else "value ->> 'source'"
+    )
+    # an older version knows no custom place: its coordinates are not for it to offer
+    op.execute(
+        "UPDATE suggestion SET state = 'replaced'"
+        f" WHERE state = 'open' AND field = 'place' AND {source} = 'custom'"
+    )
     op.execute("UPDATE suggestion SET origin = 'model' WHERE origin = 'lookup'")
     op.execute("DELETE FROM reading WHERE task = 'place_synonym'")
     _origin_check(OLD_ORIGINS)
