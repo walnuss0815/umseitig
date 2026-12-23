@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "commit-search-depth": 1000,
   "packages": {
     ".": {
       "release-type": "simple",
@@ -15,7 +16,8 @@
         { "type": "json", "path": "frontend/package.json", "jsonpath": "$.version" },
         { "type": "yaml", "path": "charts/umseitig/Chart.yaml", "jsonpath": "$.version" },
         { "type": "yaml", "path": "charts/umseitig/Chart.yaml", "jsonpath": "$.appVersion" },
-        { "type": "generic", "path": "charts/umseitig/README.md" }
+        { "type": "generic", "path": "charts/umseitig/README.md" },
+        { "type": "generic", "path": "compose.yaml" }
       ]
     }
   }
