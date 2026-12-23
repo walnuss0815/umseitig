@@ -508,11 +508,13 @@ Every exported photo is a JPEG with its caption, date, place and tags written in
 
 ### Immich
 
-Add an Immich target with the server address and an API key. Immich 3 and 4 are supported. Create the key in Immich (Account Settings, API Keys) with the permissions `asset.upload`, `album.read`, `album.create` and `albumAsset.create`; "Test connection" ("Verbindung testen") lists what is missing. Photos belong to the Immich user who owns the key.
+Add an Immich target with the server address and an API key. Immich 3 and 4 are supported. Create the key in Immich (Account Settings, API Keys) with the permissions `asset.upload`, `album.read`, `album.create`, `album.update` and `albumAsset.create`; "Test connection" ("Verbindung testen") lists what is missing. Photos belong to the Immich user who owns the key.
 
-- Photos are filed into the Immich album named like the Umseitig album (an own album of that name is reused). Photos without an album are not added to any Immich album.
+> **Upgrade note:** after updating Umseitig, add `album.update` to every existing Immich API key that a target uses. A key made for an earlier version lacks it: photos for an album whose description, period, place or notes must change then fail with `immich_forbidden` ("The API key may not do this in Immich. Check its permissions."). Nothing is lost; retry them on the Exports page once the key is extended. "Test connection" reports the missing permission.
+
+- Photos are filed into the Immich album named like the Umseitig album (an own album of that name is reused). Photos without an album are not added to any Immich album. The album's description, period, place and notes become the Immich album's description and replace it when they differ, also a text edited in Immich; empty fields leave it alone.
 - A photo Immich already has (same file) is not uploaded again. If somebody moved that photo to Immich's trash, Immich would still answer an upload with that trashed photo, so Umseitig reports it as failed (`immich_in_trash`): restore it in Immich, or delete it there for good, then retry it on the Exports page.
-- Immich shows places from the GPS position (its own reverse geocoding); the place name written into the file is not used by Immich.
+- Immich shows places from the GPS position (its own reverse geocoding); the place name written into the file is not used by Immich. Where every field ends up is listed in the [User guide](user-guide.md#where-each-field-ends-up).
 - An HTTPS address with a certificate from your own CA fails with `immich_tls_failed`. Mount the CA file into the container (for example `./ca.pem:/ca.pem:ro` under `volumes:` in `compose.yaml`) and set `SSL_CERT_FILE=/ca.pem` in `.env`. That replaces the built-in list of CAs for all outgoing HTTPS connections of Umseitig.
 - The key is stored encrypted with `UMSEITIG_SECRET_KEY`, see [Backup](#backup).
 
