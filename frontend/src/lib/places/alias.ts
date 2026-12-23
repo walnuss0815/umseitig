@@ -2,15 +2,9 @@ import { toast } from 'svelte-sonner';
 import { api, type SuggestionOut } from '#lib/api/client.js';
 import { errorText } from '#lib/errors.js';
 import { m } from '#lib/paraglide/messages.js';
+import { placeKey } from './key.js';
 
 type Offer = { placeId: string; placeName: string; typed: string };
-
-// Names are the same when they differ only in case, padding or the kind of apostrophe.
-const fold = (text: string) =>
-	text
-		.replace(/[\u2019\u02bc\u2018`\u00b4]/g, "'")
-		.trim()
-		.toLowerCase();
 
 // A model reading that matched a custom place under another name: only a person can say that the
 // name is one more name of the place. `aliases` are the names it has already.
@@ -23,7 +17,7 @@ export function aliasOffer(
 	if (!v || v.source !== 'custom') return null;
 	const { name, custom_name: custom, place_id: id } = v;
 	if (typeof name !== 'string' || typeof custom !== 'string' || typeof id !== 'string') return null;
-	if ([custom, ...aliases].some((known) => fold(known) === fold(name))) return null;
+	if ([custom, ...aliases].some((known) => placeKey(known) === placeKey(name))) return null;
 	return { placeId: id, placeName: custom, typed: name.trim() };
 }
 

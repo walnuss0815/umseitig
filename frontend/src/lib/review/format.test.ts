@@ -189,11 +189,22 @@ test('a place that only adds coordinates to the saved name keeps the name', () =
 	expect(
 		keptName(sug('place', { ...value, name: ' Oma\u2019s ' }, { origin: 'lookup' }), photo, null)
 	).toBe("Oma's");
-	// candidates alone add nothing before a choice; another case is a change
+	// case and spelling variants are the same name, as the backend folds them
+	expect(
+		keptName(sug('place', { ...value, name: "OMA's" }, { origin: 'lookup' }), photo, null)
+	).toBe("Oma's");
+	const strasse = { place_name: 'Große Straße', latitude: null } as PhotoOut;
+	expect(
+		keptName(
+			sug('place', { ...value, name: 'Grosse Strasse' }, { origin: 'lookup' }),
+			strasse,
+			null
+		)
+	).toBe('Große Straße');
+	// candidates alone add nothing before a choice
 	expect(
 		keptName(sug('place', { name: "Oma's" }, { origin: 'lookup', candidates: [{}] }), photo, null)
 	).toBeNull();
-	expect(keptName(sug('place', { ...value, name: "OMA's" }), photo, null)).toBeNull();
 	// another name, coordinates already there, or no coordinates to add: a real change
 	expect(keptName(sug('place', { ...value, name: 'Rom' }), photo, null)).toBeNull();
 	expect(keptName(sug('place', value), { ...photo, latitude: 1 }, null)).toBeNull();

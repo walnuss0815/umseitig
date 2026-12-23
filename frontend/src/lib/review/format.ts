@@ -4,6 +4,7 @@ import { m } from '#lib/paraglide/messages.js';
 import { getLocale } from '#lib/paraglide/runtime.js';
 import { formatDate } from '#lib/photos/dates.js';
 import { numberOf, type Sides } from '#lib/suggestions/numbers.js';
+import { placeKey } from '#lib/places/key.js';
 
 // What a suggestion's `value` holds, by field. Everything in it that a model read is data from a
 // photo: it is shown as text by Svelte (escaped) and never as markup.
@@ -155,10 +156,7 @@ export function currentText(
 	return null;
 }
 
-// like the backend's place_key for apostrophes: ’ ʼ ‘ ` ´ are all '
-const APOSTROPHES = /[\u2019\u02bc\u2018`\u00b4]/g;
-const sameName = (a: string, b: string) =>
-	a.trim().replace(APOSTROPHES, "'") === b.trim().replace(APOSTROPHES, "'");
+const sameName = (a: string, b: string) => placeKey(a) === placeKey(b);
 
 // The saved name of a place suggestion that only adds coordinates to it (the exact lookup, or the
 // model taking the name to mean a custom place): accepting keeps the name, so it overwrites nothing
