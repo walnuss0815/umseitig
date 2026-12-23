@@ -324,7 +324,7 @@
 								onaccept={async (value?: unknown) => {
 									// an edited value is not what the model read
 									if ((await session.accept(suggestion, value)) && value === undefined)
-										offerAlias(suggestion);
+										void offerAlias(suggestion);
 								}}
 								onignore={() => void session.ignore(suggestion)}
 							/>

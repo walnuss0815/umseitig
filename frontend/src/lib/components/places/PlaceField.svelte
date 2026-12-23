@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Combobox } from 'bits-ui';
 	import { onDestroy } from 'svelte';
+	import type { CustomPlaceOut, CustomPlaceSaved } from '#lib/api/client.js';
 	import CustomPlaceDialog from '#lib/components/places/CustomPlaceDialog.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -57,7 +58,13 @@
 		`${c.source ?? 'geonames'}:${c.place_id}`;
 
 	const CREATE = 'create';
-	const creatable = $derived(canCreate && !readonly && lookup.answered(name));
+	// not for a name that already is one (the server folds case and apostrophes)
+	const creatable = $derived(
+		canCreate &&
+			!readonly &&
+			lookup.answered(name) &&
+			!found.some((c) => c.source === 'custom' && c.match === 'exact')
+	);
 	// open when matches arrive for the focused field; closing it stays until the matches change
 	let open = $derived((found.length > 0 || creatable) && document.activeElement?.id === nameId);
 	let selected = $state('');
@@ -110,7 +117,7 @@
 		lookup.clear();
 	}
 
-	function created(saved: { name: string; latitude: number; longitude: number }) {
+	function created(saved: CustomPlaceOut) {
 		name = saved.name;
 		latitude = String(saved.latitude);
 		longitude = String(saved.longitude);
@@ -246,6 +253,7 @@
 		name={name.trim()}
 		{latitude}
 		{longitude}
-		onsaved={(saved) => created(saved as { name: string; latitude: number; longitude: number })}
+		onsaved={(saved: CustomPlaceSaved | CustomPlaceOut) =>
+			created('place' in saved ? saved.place : saved)}
 	/>
 {/if}

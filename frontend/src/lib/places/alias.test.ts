@@ -26,3 +26,11 @@ test('other fields and other sources offer nothing', () => {
 		aliasOffer({ field: 'place', origin: 'model', value: { name: 'x', source: 'geonames' } })
 	).toBeNull();
 });
+
+test('a name that is already a name of the place offers nothing, apostrophes folded', () => {
+	expect(aliasOffer(place('model', 'Grandma’s House'))).toBeNull();
+	expect(aliasOffer(place('model', 'Grandma´s house'))).toBeNull();
+	expect(aliasOffer(place('model', "Oma's"), ["Oma's"])).toBeNull();
+	expect(aliasOffer(place('model', 'Oma’s'), ["Oma's"])).toBeNull();
+	expect(aliasOffer(place('model', 'Omi'), ["Oma's"])).not.toBeNull();
+});

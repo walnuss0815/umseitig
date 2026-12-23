@@ -958,5 +958,7 @@
 	"places_updated": "{count} photos updated.",
 	"places_updated_one": "1 photo updated.",
 	"places_albums_by_hand": "These albums use the old place; update them by hand:",
-	"places_photos_changed": "Photos changed meanwhile, try again."
+	"places_photos_changed": "Photos changed meanwhile, try again.",
+	"places_not_updated": "{count} photos stay as they are, because someone else was changing them.",
+	"places_not_updated_one": "1 photo stays as it is, because someone else was changing it."
 }

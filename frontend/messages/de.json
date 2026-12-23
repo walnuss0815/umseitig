@@ -958,5 +958,7 @@
 	"places_updated": "{count} Fotos aktualisiert.",
 	"places_updated_one": "1 Foto aktualisiert.",
 	"places_albums_by_hand": "Diese Alben verwenden den alten Ort; bitte von Hand ändern:",
-	"places_photos_changed": "Die Fotos haben sich zwischenzeitlich geändert, bitte noch einmal versuchen."
+	"places_photos_changed": "Die Fotos haben sich zwischenzeitlich geändert, bitte noch einmal versuchen.",
+	"places_not_updated": "{count} Fotos bleiben unverändert, weil jemand anderes sie gerade geändert hat.",
+	"places_not_updated_one": "1 Foto bleibt unverändert, weil jemand anderes es gerade geändert hat."
 }

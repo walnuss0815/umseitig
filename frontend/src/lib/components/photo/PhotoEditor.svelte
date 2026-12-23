@@ -344,7 +344,7 @@
 			})
 		);
 		// an edited value is not what the model read
-		if (saved && value === undefined) offerAlias(s);
+		if (saved && value === undefined) void offerAlias(s);
 	}
 
 	const ignoreSuggestion = (s: SuggestionOut) =>

@@ -260,6 +260,7 @@ test('the first arrow key keeps the first match; Enter while composing is left a
 		// PageDown counts as moving, Enter then takes what it reached: the last item, "Create place"
 		await nameField().fill('Grandma');
 		await expect(option(HOUSE)).toBeVisible();
+		await expect(option(m.places_create_typed.replace('{name}', 'Grandma'))).toBeVisible();
 		await page.keyboard.press('PageDown');
 		await page.keyboard.press('Enter');
 		const create = page.getByRole('dialog');
@@ -344,6 +345,15 @@ test('bulk "Set place" and the album form use the same field', async () => {
 	await dialog.getByLabel(m.bulk_place_name, { exact: true }).fill("Grandma's place");
 	await option(HOUSE).click();
 	await expect(dialog.getByLabel(m.bulk_place_latitude, { exact: true })).toHaveValue('51.1');
+	// Escape in the create dialog closes only that dialog
+	await dialog.getByLabel(m.bulk_place_name, { exact: true }).fill('Zzyx');
+	await option(m.places_create_typed.replace('{name}', 'Zzyx')).click();
+	const create = page.getByRole('dialog').filter({ hasText: m.places_new });
+	await expect(create).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(create).toHaveCount(0);
+	await expect(page.getByRole('dialog')).toHaveCount(1);
+	await expect(dialog.getByLabel(m.bulk_place_name, { exact: true })).toHaveValue('Zzyx');
 	await dialog.getByRole('button', { name: m.cancel }).click();
 
 	await page.goto(`/albums/${albumId}`);
@@ -467,6 +477,16 @@ test('choosing a similar place offers to remember the typed name', async () => {
 		await request().get("/api/v1/places?q=Grandma's%20place&prefix=true")
 	).json()) as { candidates: { name: string; match: string }[] };
 	expect(found.candidates[0]).toMatchObject({ name: HOUSE, match: 'exact' });
+});
+
+test('no place is offered for creation when the typed name is already one', async () => {
+	await open();
+	await nameField().fill('Grandma’s house');
+	await expect(option(HOUSE)).toBeVisible();
+	await expect(option(m.places_create_typed.replace('{name}', 'Grandma’s house'))).toHaveCount(0);
+	await nameField().fill('Grandma’s hous');
+	await expect(option(HOUSE)).toBeVisible();
+	await expect(option(m.places_create_typed.replace('{name}', 'Grandma’s hous'))).toBeVisible();
 });
 
 test('renaming a place updates its photos only when asked, and undo restores them', async () => {

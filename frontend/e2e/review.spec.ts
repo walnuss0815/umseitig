@@ -190,6 +190,34 @@ test('fixed numbers: place is 3 on two photos and in both screens', async () => 
 	await page.close();
 });
 
+test('Create place in a review row keeps digits and Escape inside its dialog', async () => {
+	const page = await editor.newPage();
+	await page.setViewportSize(DESKTOP);
+	await page.goto(`/review?album=${ids['Review album']}`);
+	await expect(page.getByTestId('review-position')).toHaveText(m.review_album_entry);
+	await page.keyboard.press('j'); // photo 7
+	await page.keyboard.press('j'); // photo 0, with a place suggestion
+	const open = (await suggestions('Review album')).length;
+	const row = page.locator('[data-testid=suggestion][data-field=place]');
+	await row.getByTestId('edit').click();
+	await row.getByLabel(m.photopage_place_name, { exact: true }).fill('Zzyx');
+	await page.getByRole('option', { name: m.places_create_typed.replace('{name}', 'Zzyx') }).click();
+	const dialog = page.getByRole('dialog');
+	const name = dialog.getByLabel(m.places_name, { exact: true });
+	await name.press('3'); // 3 accepts a place outside the dialog
+	await expect(name).toHaveValue('Zzyx3');
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByTestId('review')).toBeVisible();
+	await expect(row.getByLabel(m.photopage_place_name, { exact: true })).toHaveValue('Zzyx');
+	await idle(page);
+	expect(await suggestions('Review album')).toHaveLength(open);
+	expect(await (await editor.request.get('/api/v1/custom-places')).json()).not.toContainEqual(
+		expect.objectContaining({ name: 'Zzyx3' })
+	);
+	await page.close();
+});
+
 test('the photo page and the review fit 1024×720 with the most suggestions', async () => {
 	const page = await editor.newPage();
 	const fits = () =>

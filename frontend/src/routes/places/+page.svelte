@@ -14,6 +14,7 @@
 		type OldPlace
 	} from '#lib/api/client.js';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import { applyPlace, undoBatches } from '#lib/places/apply.js';
 	import CustomPlaceDialog from '#lib/components/places/CustomPlaceDialog.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -52,56 +53,37 @@
 			asking = { place: result.place, old, count: result.photo_count };
 	}
 
-	// Rounds of at most 1000 photos until none is left; every round is one batch that can be undone.
 	async function apply({ place, old }: NonNullable<typeof asking>) {
 		if (working) return;
 		working = true;
 		asking = null;
-		const batches: string[] = [];
-		let changed = 0;
-		try {
-			for (;;) {
-				const {
-					data: round,
-					error,
-					response
-				} = await api.POST('/custom-places/{place_id}/apply', {
-					params: { path: { place_id: place.id } },
-					body: { old }
-				});
-				if (!round) {
-					const conflict =
-						(error as { detail?: unknown } | undefined)?.detail === 'version_conflict';
-					toast.error(conflict ? m.places_photos_changed() : errorText(error, response));
-					break;
-				}
-				if (round.batch_id) batches.push(round.batch_id);
-				changed += round.changed;
-				albums = round.albums;
-				// photos that stay (locked by someone else) would repeat the round for ever
-				if (round.remaining === 0 || round.changed === 0) break;
-			}
-		} catch {
-			toast.error(m.error_unknown());
-		}
+		const done = await applyPlace(place.id, old);
 		working = false;
-		if (changed > 0)
-			toast.success(changed === 1 ? m.places_updated_one() : m.places_updated({ count: changed }), {
-				duration: 15_000,
-				action: { label: m.photopage_undo(), onClick: () => void undo(batches) }
-			});
+		if (done.albums.length > 0) albums = done.albums;
+		if (done.failed) toast.error(m.error_unknown());
+		else if (done.refused) {
+			const { error, response } = done.refused;
+			const conflict = (error as { detail?: unknown } | undefined)?.detail === 'version_conflict';
+			toast.error(conflict ? m.places_photos_changed() : errorText(error, response));
+		} else if (done.left > 0)
+			toast.error(
+				done.left === 1 ? m.places_not_updated_one() : m.places_not_updated({ count: done.left })
+			);
+		if (done.changed > 0)
+			toast.success(
+				done.changed === 1 ? m.places_updated_one() : m.places_updated({ count: done.changed }),
+				{
+					duration: 15_000,
+					action: { label: m.photopage_undo(), onClick: () => void undo(done.batches) }
+				}
+			);
 	}
 
-	// newest batch first
 	async function undo(batches: string[]) {
 		try {
-			for (const batch_id of [...batches].reverse()) {
-				const { error, response } = await api.POST('/changes/{batch_id}/undo', {
-					params: { path: { batch_id } }
-				});
-				if (!response.ok) return toast.error(errorText(error, response));
-			}
-			toast.success(m.photopage_undone());
+			const refused = await undoBatches(batches);
+			if (refused) toast.error(errorText(refused.error, refused.response));
+			else toast.success(m.photopage_undone());
 		} catch {
 			toast.error(m.error_unknown());
 		}
@@ -180,7 +162,7 @@
 								href={osm(place)}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="ml-1 underline underline-offset-4"
+								class="ml-1 inline-flex min-h-11 items-center underline underline-offset-4 md:min-h-0"
 								aria-label="{m.places_osm()}: {place.name}"
 							>
 								{m.places_osm()}
