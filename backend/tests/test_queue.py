@@ -172,6 +172,21 @@ def test_purge_finished(db: Session, engine: Engine) -> None:
     assert {j.id for j in db.query(Job)} == {recent, queued}
 
 
+def test_purge_keeps_failed_jobs_that_block_a_new_queueing(db: Session, engine: Engine) -> None:
+    kinds = {
+        add(db, run_after=NOW): "analysis.front",
+        add(db, run_after=NOW): "orientation.detect",
+        add(db, run_after=NOW): "test.echo",
+    }
+    for job_id, type_ in kinds.items():
+        row = load(db, job_id)
+        row.type, row.state = type_, "failed"
+        row.updated_at = NOW - KEEP_FINISHED - MINUTE
+        db.commit()
+    assert purge_finished(engine, NOW) == 1
+    assert {j.type for j in db.query(Job)} == {"analysis.front", "orientation.detect"}
+
+
 def test_lock_exclusive_and_takeover(engine: Engine) -> None:
     ttl = 30 * timedelta(seconds=1)
     assert acquire_lock(engine, "scan", "A", ttl, NOW)

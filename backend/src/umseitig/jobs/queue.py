@@ -27,6 +27,8 @@ BACKOFF = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=25))
 LEASE = timedelta(seconds=60)
 HEARTBEAT_SECONDS = 20
 KEEP_FINISHED = timedelta(days=7)
+# a failed job of these types stays: its key keeps the schedulers from queueing the version again
+KEEP_FAILED = ("analysis.front", "orientation.detect")
 # model jobs run on a loop of their own, so a slow or offline model never holds up imports,
 # previews or exports
 AI_TYPES = ("ai.*",)
@@ -236,7 +238,9 @@ def purge_finished(engine: Engine, now: datetime) -> int:
     with engine.begin() as conn:
         result = conn.execute(
             delete(Job).where(
-                Job.state.in_(("done", "failed")), Job.updated_at < now - KEEP_FINISHED
+                Job.state.in_(("done", "failed")),
+                Job.updated_at < now - KEEP_FINISHED,
+                not_(and_(Job.state == "failed", Job.type.in_(KEEP_FAILED))),
             )
         )
     return result.rowcount
