@@ -187,6 +187,47 @@ test('the review shows its first photo before the later pages of the queue arriv
 	await page.close();
 });
 
+test('a later page that fails leaves a notice, keeps the place and is retried', async () => {
+	const page = await editor.newPage();
+	let failing = true;
+	await page.route(/\/api\/v1\/photos\?.*open_suggestions=true/, async (route) => {
+		const url = new URL(route.request().url());
+		const cursor = url.searchParams.get('cursor');
+		if (cursor && failing) return route.fulfill({ status: 500, json: { detail: 'broken' } });
+		url.searchParams.delete('cursor');
+		const all = (await (await route.fetch({ url: url.toString() })).json()) as {
+			items: unknown[];
+		};
+		return route.fulfill({
+			json: cursor
+				? { items: all.items.slice(1), next_cursor: null }
+				: { items: all.items.slice(0, 1), next_cursor: 'rest' }
+		});
+	});
+	await page.goto('/review');
+	const notice = page.getByTestId('review-missing');
+	await expect(notice).toBeVisible();
+	await expect(notice).toContainText(m.review_pages_missing);
+	// the queue stays: no retry panel, and it is not finished
+	await expect(page.getByText(m.review_load_failed)).toHaveCount(0);
+	await expect(page.getByTestId('review-finished')).toHaveCount(0);
+	const front = page.locator('img[data-testid="review-front"]');
+	const first = await front.getAttribute('src');
+	await page.getByTestId('review-next').click();
+	await expect(page.getByTestId('review-position')).toContainText(
+		fill(m.review_position, { at: 2, total: COUNT + 4 })
+	);
+	await expect(front).not.toHaveAttribute('src', first!);
+	const src = await front.getAttribute('src');
+
+	failing = false;
+	await page.getByTestId('review-missing-retry').click();
+	await expect(notice).toHaveCount(0);
+	await progress(page, 0, COUNT + 4);
+	await expect(front).toHaveAttribute('src', src!);
+	await page.close();
+});
+
 test('fixed numbers: place is 3 on two photos and in both screens', async () => {
 	const page = await editor.newPage();
 	await page.setViewportSize(DESKTOP);

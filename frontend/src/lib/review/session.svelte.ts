@@ -40,6 +40,8 @@ export class ReviewSession {
 	busy = $state(false);
 	// more photos of the queue are still being fetched
 	more = $state(false);
+	// a later page could not be fetched: the queue has a hole until `retry` fills it
+	missing = $state(false);
 	// what happened last, for the live region
 	notice = $state('');
 	conflict = $state<Conflict | null>(null);
@@ -49,6 +51,8 @@ export class ReviewSession {
 	#ids: string[] = [];
 	#wanted: SuggestionOut[] = [];
 	#cut = false;
+	// where the paging stopped when a page failed
+	#cursor: string | null = null;
 	// the number of the latest load: the paging of an older one stops
 	#loads = 0;
 	// a slow answer of an entry the person has left is dropped
@@ -65,7 +69,11 @@ export class ReviewSession {
 	}
 	get finished() {
 		return (
-			!this.more && !this.failed && this.entries.length > 0 && this.reviewed === this.entries.length
+			!this.more &&
+			!this.missing &&
+			!this.failed &&
+			this.entries.length > 0 &&
+			this.reviewed === this.entries.length
 		);
 	}
 
@@ -75,6 +83,7 @@ export class ReviewSession {
 		this.loading = true;
 		this.failed = false;
 		this.more = false;
+		this.missing = false;
 		let cursor: string | null;
 		try {
 			const [album, first, suggestions] = await Promise.all([
@@ -104,7 +113,7 @@ export class ReviewSession {
 		const rest = this.#rest(cursor, loaded);
 		// a photo beyond the first page is looked for before the queue is shown
 		if (keep && !this.entries.some((entry) => entry.key === keep)) await rest;
-		if (loaded !== this.#loads || this.failed) return;
+		if (loaded !== this.#loads) return;
 		const at = this.entries.findIndex((entry) => entry.key === keep);
 		this.loading = false;
 		await this.go(Math.max(at, 0));
@@ -130,9 +139,9 @@ export class ReviewSession {
 			const page = await this.#page(this.#albumId, cursor).catch(() => null);
 			if (loaded !== this.#loads) return;
 			if (!page) {
-				// a queue with a hole must not end as "all reviewed": the retry loads it again
-				this.failed = true;
-				this.loading = false;
+				// a queue with a hole must not end as "all reviewed"; the queue itself stays
+				this.#cursor = cursor;
+				this.missing = true;
 				break;
 			}
 			// a decision can move a photo past the cursor, so a page may repeat one
@@ -142,6 +151,13 @@ export class ReviewSession {
 			this.#merge();
 		}
 		this.more = false;
+	}
+
+	// Fetches the pages after the one that failed.
+	retry() {
+		this.missing = false;
+		this.more = true;
+		return this.#rest(this.#cursor, this.#loads);
 	}
 
 	// Leaving the review: the paging of the queue stops.

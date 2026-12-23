@@ -824,6 +824,7 @@
 	"review_start": "Vorschläge prüfen",
 	"review_loading": "Die Vorschläge werden geladen …",
 	"review_load_failed": "Die Vorschläge konnten nicht geladen werden.",
+	"review_pages_missing": "Nicht alle Fotos der Warteschlange konnten geladen werden.",
 	"review_empty": "Keine offenen Vorschläge.",
 	"review_still_reading": "Noch wartende Leseaufträge: {count}. Es können weitere Vorschläge kommen.",
 	"review_progress": "{done} von {total} geprüft",

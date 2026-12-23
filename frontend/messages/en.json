@@ -824,6 +824,7 @@
 	"review_start": "Review suggestions",
 	"review_loading": "Loading the suggestions …",
 	"review_load_failed": "The suggestions could not be loaded.",
+	"review_pages_missing": "Not all photos of the queue could be loaded.",
 	"review_empty": "No open suggestions.",
 	"review_still_reading": "Reading jobs still waiting: {count}. More suggestions may come.",
 	"review_progress": "{done} of {total} reviewed",

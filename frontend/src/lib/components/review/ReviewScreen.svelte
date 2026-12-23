@@ -170,6 +170,19 @@
 				{m.review_progress({ done: session.reviewed, total: session.entries.length })}
 			</p>
 		{/if}
+		{#if session.missing}
+			<p role="status" class="text-sm text-destructive" data-testid="review-missing">
+				{m.review_pages_missing()}
+				<Button
+					variant="link"
+					class="px-1"
+					onclick={() => void session.retry()}
+					data-testid="review-missing-retry"
+				>
+					{m.photos_retry()}
+				</Button>
+			</p>
+		{/if}
 		<Button
 			variant="outline"
 			class="ml-auto"

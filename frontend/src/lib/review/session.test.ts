@@ -150,14 +150,48 @@ test('a photo that comes again on a later page is in the queue once', async () =
 	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2', 'p3']);
 });
 
-test('a page that fails is a failed load, never a finished review', async () => {
-	const release = twoPages(() => Promise.resolve({ response: { ok: false, status: 500 } }));
+const refusedPage = (): Promise<Answer> =>
+	Promise.resolve({ response: { ok: false, status: 500 } });
+
+test('a later page that fails keeps the queue and the place, and the review is not finished', async () => {
+	const release = twoPages(refusedPage);
 	const session = new ReviewSession();
 	await session.load(null);
+	await session.next();
 	session.entries = session.entries.map(({ key }) => ({ key, open: [] }));
 	release();
-	await vi.waitFor(() => expect(session.failed).toBe(true));
+	await vi.waitFor(() => expect(session.missing).toBe(true));
+	expect(session.failed).toBe(false);
 	expect(session.more).toBe(false);
+	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2']);
+	expect(session.entry?.key).toBe('p2');
+	expect(session.finished).toBe(false);
+});
+
+test('retrying fetches the missing pages and keeps the place', async () => {
+	let tries = 0;
+	const release = twoPages(() =>
+		tries++ === 0 ? refusedPage() : ok({ items: [{ id: 'p3' }], next_cursor: null })
+	);
+	const session = new ReviewSession();
+	await session.load(null);
+	await session.next();
+	release();
+	await vi.waitFor(() => expect(session.missing).toBe(true));
+	await session.retry();
+	expect(session.missing).toBe(false);
+	expect(session.more).toBe(false);
+	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2', 'p3']);
+	expect(session.entry?.key).toBe('p2');
+});
+
+test('a first page that fails is a failed load', async () => {
+	get.mockImplementation((path, options) =>
+		path === '/photos' ? refusedPage() : ok(options.params.query ? [] : {})
+	);
+	const session = new ReviewSession();
+	await session.load(null);
+	expect(session.failed).toBe(true);
 	expect(session.finished).toBe(false);
 });
 
