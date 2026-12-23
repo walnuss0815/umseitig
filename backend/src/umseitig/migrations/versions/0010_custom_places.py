@@ -75,16 +75,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    source = (
-        "json_extract(value, '$.source')"
-        if op.get_bind().dialect.name == "sqlite"
-        else "value ->> 'source'"
-    )
+    retire = "UPDATE suggestion SET state = 'replaced' WHERE state = 'open' AND field = 'place'"
     # an older version knows no custom place: its coordinates are not for it to offer
-    op.execute(
-        "UPDATE suggestion SET state = 'replaced'"
-        f" WHERE state = 'open' AND field = 'place' AND {source} = 'custom'"
-    )
+    if op.get_bind().dialect.name == "sqlite":
+        op.execute(retire + " AND json_extract(value, '$.source') = 'custom'")
+    else:
+        op.execute(retire + " AND value ->> 'source' = 'custom'")
     op.execute("UPDATE suggestion SET origin = 'model' WHERE origin = 'lookup'")
     op.execute("DELETE FROM reading WHERE task = 'place_synonym'")
     _origin_check(OLD_ORIGINS)
