@@ -11,14 +11,13 @@ from uuid import UUID, uuid4
 
 import numpy as np
 from sqlalchemy import bindparam, delete, or_, select, update
-from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, aliased
 
 from umseitig.ai.schedule import enqueue_missing_orientations
 from umseitig.analysis.hash import THRESHOLD, distances, distances_from, pack
 from umseitig.analysis.schedule import enqueue_analysis
 from umseitig.config import get_settings
-from umseitig.db import make_engine
+from umseitig.db import dialect_insert, make_engine
 from umseitig.jobs.locks import acquire_lock, release_lock
 from umseitig.jobs.queue import RetryLater
 from umseitig.jobs.registry import register
@@ -196,7 +195,7 @@ def store(db: Session, found: list[Candidate], pairs: Found) -> int:
         }
         for (a, b), (kind, distance, rotation) in pairs.items()
     ]
-    insert = postgresql.insert if db.get_bind().dialect.name == "postgresql" else sqlite.insert
+    insert = dialect_insert(db)
     added = 0
     for start in range(0, len(rows), BATCH):
         statement = insert(DuplicatePair).values(rows[start : start + BATCH])

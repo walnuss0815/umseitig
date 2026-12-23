@@ -2,10 +2,9 @@ import uuid
 from typing import Any
 
 from sqlalchemy import delete
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from umseitig.db import dialect_insert
 from umseitig.models import AppSetting, now
 
 
@@ -16,7 +15,7 @@ def get_setting(db: Session, key: str, default: Any) -> Any:
 
 def set_setting(db: Session, key: str, value: Any, user_id: uuid.UUID | None) -> None:
     # an upsert: two first saves at once must not fail on the primary key
-    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
+    insert = dialect_insert(db)
     stamp = now()
     db.execute(
         insert(AppSetting)

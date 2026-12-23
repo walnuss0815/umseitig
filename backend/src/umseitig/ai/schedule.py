@@ -4,15 +4,13 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from umseitig.ai import prompts
 from umseitig.ai.orientation_model import MODEL_REVISION
 from umseitig.ai.origin import is_confirmed, origin_field
 from umseitig.config import get_settings
-from umseitig.db import make_engine
+from umseitig.db import dialect_insert, make_engine
 from umseitig.jobs.queue import READER_KEY, Priority, enqueue
 from umseitig.jobs.registry import register
 from umseitig.models import AiReader, Album, FieldOrigin, Job, Photo, PhotoSide, Reading
@@ -74,7 +72,7 @@ def enqueue_readings(
     if not slots or not ids:
         return 0
     language = language_name(db)
-    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
+    insert = dialect_insert(db)
     queued = 0
     for start in range(0, len(ids), CHUNK):
         sides = db.execute(
@@ -289,7 +287,7 @@ def enqueue_missing_orientations(db: Session, model: Path) -> None:
         if (key := f"orientation:{side_id}:{version}:{MODEL_REVISION}") not in known
     ]
     # a search that runs meanwhile may have queued some: such a key is skipped, not an error
-    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
+    insert = dialect_insert(db)
     for start in range(0, len(missing), CHUNK):
         rows = [
             {

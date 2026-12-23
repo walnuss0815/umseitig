@@ -22,10 +22,9 @@ import uuid
 from typing import Any
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from umseitig.db import dialect_insert
 from umseitig.library.history import field_value
 from umseitig.models import FIELD_ORIGINS, FieldOrigin, Photo, PhotoSide, Suggestion, now
 
@@ -92,7 +91,7 @@ def set_origin(
         return
     if origin not in FIELD_ORIGINS:
         raise ValueError(f"unknown origin {origin!r}")
-    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
+    insert = dialect_insert(db)
     values = {
         "origin": origin,
         "suggestion_id": suggestion_id,

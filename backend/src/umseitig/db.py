@@ -11,6 +11,8 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from fastapi import Depends, Request
 from sqlalchemy import Engine, create_engine, event, select, update
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session
 
@@ -71,6 +73,11 @@ def lock_rows(db: Session, model: Any, ids: Iterable[UUID]) -> list[Any]:
             .execution_options(populate_existing=True)
         )
     )
+
+
+def dialect_insert(db: Session) -> Any:
+    """`insert` of the session's dialect, the one with `on_conflict_do_*`."""
+    return sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgresql_insert
 
 
 # scope="function" commits before the response is sent; the default scope commits after it.

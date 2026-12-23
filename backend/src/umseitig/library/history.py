@@ -5,11 +5,10 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
+from umseitig.db import dialect_insert
 from umseitig.models import Album, AlbumPhoto, ChangeLog, Photo, PhotoSide, Tag
 
 TEXT_FIELDS = ("own_description", "back_text", "back_names", "caption")
@@ -55,10 +54,6 @@ def tag_key(name: str) -> str:
     return name.casefold().strip()
 
 
-def _insert(db: Session) -> Any:
-    return postgresql_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
-
-
 def _existing(db: Session, keys: Iterable[str]) -> dict[str, Tag]:
     rows = db.scalars(
         select(Tag).where(Tag.name_key.in_(set(keys))).execution_options(populate_existing=True)
@@ -80,7 +75,7 @@ def resolve_tags(db: Session, names: list[str]) -> list[Tag]:
     if missing:
         # sorted, and a lost race is no error: the other request's tag is read back below
         db.execute(
-            _insert(db)(Tag)
+            dialect_insert(db)(Tag)
             .values([{"id": uuid.uuid7(), "name": keys[k], "name_key": k} for k in missing])
             .on_conflict_do_nothing(index_elements=["name_key"])
         )
