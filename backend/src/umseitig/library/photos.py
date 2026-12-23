@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import Select, and_, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from umseitig.ai.origin import record_person_write
@@ -30,6 +30,7 @@ from umseitig.library.schemas import (
     BulkItem,
     BulkResult,
     HistoryOut,
+    Neighbours,
     PhotoItem,
     PhotoOut,
     PhotoPage,
@@ -208,8 +209,7 @@ def _after(cursor: str) -> Any:
     )
 
 
-def photo_page(
-    db: Session,
+def _listing(
     *,
     album_id: uuid.UUID | None,
     tag_id: uuid.UUID | None,
@@ -218,10 +218,8 @@ def photo_page(
     rescan: bool,
     open_suggestions: bool,
     auto_dates: bool,
-    cursor: str | None,
-    limit: int,
     exported: bool | None = None,
-) -> PhotoPage:
+) -> Select[Photo, uuid.UUID, int, bool, bool]:
     front, back = aliased(PhotoSide), aliased(PhotoSide)
     auto_date = exists().where(
         FieldOrigin.photo_id == Photo.id, FieldOrigin.field == "date", FieldOrigin.origin == "auto"
@@ -232,7 +230,6 @@ def photo_page(
         .outerjoin(back, and_(back.photo_id == Photo.id, back.kind == "back"))
         .where(Photo.visible.is_(True), Photo.deleted_at.is_(None))
         .order_by(Photo.date_value.is_(None), Photo.date_value, Photo.scanned_at, Photo.id)
-        .limit(limit + 1)
     )
     if album_id:
         query = query.where(
@@ -259,6 +256,34 @@ def photo_page(
         )
     if auto_dates:
         query = query.where(auto_date)
+    return query
+
+
+def _before(photo: Photo) -> Any:
+    earlier = or_(
+        Photo.scanned_at < photo.scanned_at,
+        and_(Photo.scanned_at == photo.scanned_at, Photo.id < photo.id),
+    )
+    if photo.date_value is None:
+        return or_(Photo.date_value.is_not(None), earlier)
+    return or_(
+        Photo.date_value < photo.date_value,
+        and_(Photo.date_value == photo.date_value, earlier),
+    )
+
+
+def photo_neighbours(db: Session, photo: Photo, **filters: Any) -> Neighbours:
+    """The photos right before and after `photo` in the grid with these filters."""
+    query = _listing(**filters).with_only_columns(Photo.id).order_by(None)
+    order = (Photo.date_value.is_(None), Photo.date_value, Photo.scanned_at, Photo.id)
+    return Neighbours(
+        prev=db.scalar(query.where(_before(photo)).order_by(*(o.desc() for o in order)).limit(1)),
+        next=db.scalar(query.where(_after(_encode(photo))).order_by(*order).limit(1)),
+    )
+
+
+def photo_page(db: Session, *, cursor: str | None, limit: int, **filters: Any) -> PhotoPage:
+    query = _listing(**filters).limit(limit + 1)
     if cursor:
         query = query.where(_after(cursor))
     rows = db.execute(query).all()

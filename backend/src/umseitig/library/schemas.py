@@ -86,6 +86,11 @@ class PhotoPage(BaseModel):
     next_cursor: str | None
 
 
+class Neighbours(BaseModel):
+    prev: uuid.UUID | None
+    next: uuid.UUID | None
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

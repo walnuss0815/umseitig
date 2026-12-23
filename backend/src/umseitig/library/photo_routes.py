@@ -11,6 +11,7 @@ from umseitig.library.schemas import (
     BulkIn,
     BulkResult,
     HistoryOut,
+    Neighbours,
     PhotoOut,
     PhotoPage,
     PhotoPatch,
@@ -54,6 +55,35 @@ def list_photos(
         auto_dates=auto_dates,
         cursor=cursor,
         limit=limit,
+    )
+
+
+@router.get("/photos/{photo_id}/neighbours")
+def photo_neighbours(
+    photo_id: uuid.UUID,
+    user: Viewer,
+    db: DbSession,
+    album_id: uuid.UUID | None = None,
+    tag_id: uuid.UUID | None = None,
+    undated: bool = False,
+    crop_check: bool = False,
+    exported: bool | None = None,
+    rescan: bool = False,
+    open_suggestions: bool = False,
+    auto_dates: bool = False,
+) -> Neighbours:
+    editor = at_least(Role(user.role), Role.editor)
+    return photos.photo_neighbours(
+        db,
+        photos.get_photo(db, photo_id, editor=editor),
+        album_id=album_id,
+        tag_id=tag_id,
+        undated=undated,
+        crop_check=crop_check,
+        exported=exported,
+        rescan=rescan and editor,  # the quality is for editors
+        open_suggestions=open_suggestions,
+        auto_dates=auto_dates,
     )
 
 

@@ -922,6 +922,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/photos/{photo_id}/neighbours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Photo Neighbours */
+        get: operations["photo_neighbours_api_v1_photos__photo_id__neighbours_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/photos/{photo_id}/suggestions/accept-all": {
         parameters: {
             query?: never;
@@ -2216,6 +2233,13 @@ export interface components {
              * @enum {string}
              */
             pairing_mode: "two_page" | "scan_order" | "fronts_only";
+        };
+        /** Neighbours */
+        Neighbours: {
+            /** Next */
+            next: string | null;
+            /** Prev */
+            prev: string | null;
         };
         /** OldPlace */
         OldPlace: {
@@ -5103,6 +5127,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    photo_neighbours_api_v1_photos__photo_id__neighbours_get: {
+        parameters: {
+            query?: {
+                album_id?: string | null;
+                tag_id?: string | null;
+                undated?: boolean;
+                crop_check?: boolean;
+                exported?: boolean | null;
+                rescan?: boolean;
+                open_suggestions?: boolean;
+                auto_dates?: boolean;
+            };
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Neighbours"];
                 };
             };
             /** @description Validation Error */

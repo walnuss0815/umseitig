@@ -180,6 +180,54 @@ def test_filters(api: TestClient, db: Session) -> None:
     assert len(page(api)["items"]) == 4
 
 
+def neighbours(api: TestClient, photo: str, **params: Any) -> dict[str, Any]:
+    response = api.get(f"/api/v1/photos/{photo}/neighbours", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()  # type: ignore[no-any-return]
+
+
+def test_neighbours_follow_the_grid_order(api: TestClient, db: Session) -> None:
+    for n in range(3):
+        seed(db, date=day(1970), minutes=n // 2)  # ties on the date, then on scan time and id
+    for n in range(2):
+        seed(db, date=day(1960 + n), minutes=n)
+    for n in range(3):
+        seed(db, minutes=n // 2)
+    order = walk(api)
+    assert len(order) == 8
+    for at, photo in enumerate(order):
+        assert neighbours(api, photo) == {
+            "prev": order[at - 1] if at else None,
+            "next": order[at + 1] if at + 1 < len(order) else None,
+        }
+
+
+def test_neighbours_keep_the_filters(api: TestClient, db: Session) -> None:
+    album = Album(name="A")
+    db.add(album)
+    db.flush()
+    mine = [seed(db, date=day(1970 + n)) for n in range(3)]
+    seed(db, date=day(1971, 7))  # between two of mine, not in the album
+    for photo in mine:
+        db.add(AlbumPhoto(album_id=album.id, photo_id=photo.id, position=0))
+    db.commit()
+    middle = str(mine[1].id)
+    assert neighbours(api, middle, album_id=str(album.id)) == {
+        "prev": str(mine[0].id),
+        "next": str(mine[2].id),
+    }
+    assert neighbours(api, middle)["next"] != str(mine[2].id)
+
+
+def test_neighbours_of_a_missing_or_hidden_photo(
+    api: TestClient, login_as: Callable[[str], TestClient], db: Session
+) -> None:
+    trashed = seed(db, deleted=True)
+    assert api.get(f"/api/v1/photos/{uuid.uuid4()}/neighbours").status_code == 404
+    login_as("viewer")
+    assert api.get(f"/api/v1/photos/{trashed.id}/neighbours").status_code == 404
+
+
 def test_grid_hides_invisible_and_trashed_photos(api: TestClient, db: Session) -> None:
     seen = seed(db)
     seed(db, visible=False)
