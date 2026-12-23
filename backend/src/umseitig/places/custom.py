@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from umseitig.ai.prompts import MAX_KNOWN
 from umseitig.models import CustomPlace
 from umseitig.places.backfill import MARKER, newest_place, schedule_places_backfill
 from umseitig.places.normalise import place_key
@@ -29,7 +30,7 @@ def taken(db: Session, names: Iterable[str], *, other_than: uuid.UUID | None) ->
     )
 
 
-def known_places(db: Session, limit: int = 200) -> list[str]:
+def known_places(db: Session, limit: int = MAX_KNOWN) -> list[str]:
     """Names, then aliases, of each place, the most recently changed place first."""
     found: dict[str, str] = {}
     for name, aliases in db.execute(

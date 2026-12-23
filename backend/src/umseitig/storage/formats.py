@@ -14,7 +14,6 @@ from umseitig.storage.child import run_in_child
 PDF = "application/pdf"
 IMAGE_TYPES = ("image/jpeg", "image/png", "image/tiff", "image/webp")
 PDF_DPI = 600
-ORIENTATION = 0x0112
 
 
 @dataclass(frozen=True)
