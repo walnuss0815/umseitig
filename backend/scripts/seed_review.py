@@ -191,7 +191,7 @@ def fill(db: Session, data_dir: Path, album: Album, count: int, base: int) -> No
             (wish,) = _pick([(read, joined, folded(joined))], None)
             suggest(db, photo, "names", wish, [read])
         if i % 5 == 0:
-            place = {
+            place: dict[str, object] = {
                 "name": "Neustadt",
                 "latitude": None,
                 "longitude": None,

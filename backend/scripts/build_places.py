@@ -79,10 +79,10 @@ def build(
     kept = set()
     for f in read_rows(cities, 19):
         place_id, name, ascii_name, country, admin1 = int(f[0]), f[1], f[2], f[8], f[10]
-        admin1 = admin1_names.get(f"{country}.{admin1}")
+        region = admin1_names.get(f"{country}.{admin1}")
         conn.execute(
             "INSERT INTO place VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (place_id, name, ascii_name, country, admin1, f[7], int(f[14] or 0), f[4], f[5]),
+            (place_id, name, ascii_name, country, region, f[7], int(f[14] or 0), f[4], f[5]),
         )
         for own in (name, ascii_name):
             add_name(conn, place_id, own, False)
