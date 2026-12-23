@@ -191,11 +191,14 @@ export class ReviewSession {
 		}
 	}
 
-	accept(s: SuggestionOut, value?: unknown) {
-		return this.#run(async () => {
-			await this.#accept(s, value, true);
+	// Whether it was saved (the alias offer of the place suggestions needs it).
+	async accept(s: SuggestionOut, value?: unknown): Promise<boolean> {
+		let saved = false;
+		await this.#run(async () => {
+			saved = await this.#accept(s, value, true);
 			await this.#settle();
 		});
+		return saved;
 	}
 
 	// Returns whether it was saved.

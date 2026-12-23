@@ -8,7 +8,7 @@ How to read this guide:
 
 - A button, tab or field is written in bold with its English label first and the German label in parentheses, for example **Start listening (Zuhören starten)**. Use the label of the language you chose.
 - Keys are written like <kbd>Esc</kbd>. Keys only work when no text field is in use.
-- The sidebar on the left has the main screens: **Photos (Fotos)**, **Albums (Alben)**, **Tags (Schlagwörter)**, **Review (Prüfen)** (editors, with the number of photos waiting), **Import (Import)**, **Exports (Exporte)**, **Duplicates (Duplikate)**, **Trash (Papierkorb)** and **Settings (Einstellungen)**. On a phone the bar at the bottom shows **Photos (Fotos)**, **Albums (Alben)**, **Review (Prüfen)** and **More (Mehr)** with the rest. Your name at the top opens the user menu (**User menu (Benutzermenü)**) with **Settings (Einstellungen)** and **Log out (Abmelden)**.
+- The sidebar on the left has the main screens: **Photos (Fotos)**, **Albums (Alben)**, **Tags (Schlagwörter)**, **Places (Orte)**, **Review (Prüfen)** (editors, with the number of photos waiting), **Import (Import)**, **Exports (Exporte)**, **Duplicates (Duplikate)**, **Trash (Papierkorb)** and **Settings (Einstellungen)**. On a phone the bar at the bottom shows **Photos (Fotos)**, **Albums (Alben)**, **Review (Prüfen)** and **More (Mehr)** with the rest. Your name at the top opens the user menu (**User menu (Benutzermenü)**) with **Settings (Einstellungen)** and **Log out (Abmelden)**.
 - To change your language or the light and dark look, open **Settings (Einstellungen)** and use **Language (Sprache)** and **Theme (Design)**.
 
 The way of one envelope, in short:
@@ -193,6 +193,14 @@ For a bulk date without a year (`Sommer`), the year comes from each photo's albu
 - A photo can be in several albums. Add or remove albums on the photo page (**Albums (Alben)**), or for a selection with the bulk bar.
 
 **Tags (Schlagwörter)** are free labels. A tag is created when you add it to a photo. Everyone sees **Tags (Schlagwörter)** in the navigation; editors rename and delete there: **Rename (Umbenennen)** changes the name on all photos, **Delete tag (Schlagwort löschen)** removes it from all photos and keeps the photos.
+
+## Places
+
+**Places (Orte)** lists the places you named yourself: the name, other names for it (for example "Oma's" for "Grandma's house"), the coordinates and a link to OpenStreetMap. Everyone sees the list; on a phone it is under **More (Mehr)**. Editors create, edit and delete places there (**New place (Neuer Ort)**, **Edit place (Ort bearbeiten)**, **Delete place (Ort löschen)**). A place needs a name and both coordinates; **Other names (Andere Namen)** takes one name per line, up to 50.
+
+- In every place field an editor can choose **Create place "…" (Ort "…" anlegen)** at the end of the matches. The dialog starts with the name you typed; after saving, the field has the name and the coordinates.
+- Typing a name or one of its other names in a place field lists your places first. If you choose a place that only matched by similar words, a button offers **Remember "…" as a name for … (… als Namen für … merken)**. A place that the AI read under another name offers the same after you accept it, as a message at the top.
+- A place used by photos can be renamed or moved. Afterwards **Also update the photos that use it? (Auch die Fotos aktualisieren, die ihn verwenden?)** asks whether the photos that have the old coordinates (and, for a rename, the old name) get the new values. Yes changes them like any edit, so it appears in their history, and the message **Undo (Rückgängig)** undoes it for all of them at once. No leaves the photos as they are. Albums are never changed: the ones that use the old place are listed with links, so you can change them by hand.
 
 ## Review AI suggestions
 

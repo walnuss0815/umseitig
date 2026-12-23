@@ -14,6 +14,7 @@
 	import SuggestionRow from '#lib/components/review/SuggestionRow.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { offerAlias } from '#lib/places/alias.js';
 	import { fieldLabel } from '#lib/review/format.js';
 	import { keyInput, reviewAction } from '#lib/review/keys.js';
 	import { refreshReviewCount } from '#lib/review/count.svelte.js';
@@ -320,7 +321,11 @@
 								{album}
 								albumId={dateAlbum}
 								busy={session.busy}
-								onaccept={(value?: unknown) => void session.accept(suggestion, value)}
+								onaccept={async (value?: unknown) => {
+									// an edited value is not what the model read
+									if ((await session.accept(suggestion, value)) && value === undefined)
+										offerAlias(suggestion);
+								}}
 								onignore={() => void session.ignore(suggestion)}
 							/>
 						{/each}

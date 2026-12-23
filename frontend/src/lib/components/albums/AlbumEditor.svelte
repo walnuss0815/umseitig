@@ -224,6 +224,7 @@
 		nameLabel={m.bulk_place_name()}
 		latitudeLabel={m.bulk_place_latitude()}
 		longitudeLabel={m.bulk_place_longitude()}
+		canCreate
 	/>
 	<AreaField label={m.album_notes()} bind:value={form.notes} />
 	{#if error}

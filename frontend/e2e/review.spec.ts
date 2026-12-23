@@ -103,13 +103,14 @@ test('the open suggestions filter lists the photos and starts the review', async
 	await bar.getByRole('button', { name: new RegExp('^' + m.nav_more) }).click();
 	for (const name of [
 		m.nav_tags,
+		m.nav_places,
 		m.nav_import,
 		m.nav_exports,
 		m.nav_duplicates,
 		m.nav_trash,
 		m.nav_settings
 	])
-		await expect(page.getByRole('menuitem', { name })).toBeVisible();
+		await expect(page.getByRole('menuitem', { name: new RegExp('^' + name) })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await bar.getByRole('link', { name: new RegExp(m.nav_review) }).click();
 	await expect(page).toHaveURL(/\/review$/);
@@ -133,7 +134,7 @@ test('the open suggestions filter lists the photos and starts the review', async
 		.getByRole('navigation', { name: m.nav_main })
 		.getByRole('button', { name: new RegExp('^' + m.nav_more) })
 		.click();
-	await expect(other.getByRole('menuitem')).toHaveText([m.nav_tags, m.nav_settings]);
+	await expect(other.getByRole('menuitem')).toHaveText([m.nav_tags, m.nav_places, m.nav_settings]);
 	await other.keyboard.press('Escape');
 	await openNav(other, m, m.nav_tags);
 	await expect(other).toHaveURL(/\/tags$/);

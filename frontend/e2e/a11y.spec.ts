@@ -6,7 +6,14 @@ import {
 	type Page,
 	type TestInfo
 } from '@playwright/test';
-import { PHONE, adminContext, expectAccessible, messagesOf, type Messages } from './library';
+import {
+	HEADERS,
+	PHONE,
+	adminContext,
+	expectAccessible,
+	messagesOf,
+	type Messages
+} from './library';
 
 // Runs last, on the library the other specs leave: albums, sessions, exports, duplicates and
 // suggestions all exist, so every route shows real content.
@@ -50,6 +57,7 @@ const ROUTES = [
 	'/albums',
 	'/albums/{albumId}',
 	'/tags',
+	'/places',
 	'/photos/{photoId}',
 	'/review',
 	'/import',
@@ -171,4 +179,35 @@ test('the More menu of the phone bar is accessible', async ({}, testInfo) => {
 	await expect(page.getByRole('menuitem', { name: m.nav_trash })).toBeVisible();
 	await expectAccessible(page, testInfo, 'more menu');
 	await page.close();
+});
+
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('the dialogs of the places page are accessible', async ({}, testInfo) => {
+	const created = await admin.request.post('/api/v1/custom-places', {
+		headers: HEADERS,
+		data: { name: 'Axe place', aliases: ['Axe'], latitude: 50, longitude: 8 }
+	});
+	expect(created.status()).toBe(201);
+	const { id } = (await created.json()) as { id: string };
+	try {
+		for (const viewport of [DESKTOP, PHONE]) {
+			const page = await admin.newPage();
+			await page.setViewportSize(viewport);
+			await open(page, '/places');
+			await expectAccessible(page, testInfo, `places table ${viewport.width}`);
+			await page.getByRole('button', { name: m.places_new, exact: true }).click();
+			await expect(page.getByRole('dialog')).toBeVisible();
+			await expectAccessible(page, testInfo, `new place ${viewport.width}`);
+			await page.keyboard.press('Escape');
+			await page
+				.getByRole('row', { name: /Axe place/ })
+				.getByRole('button', { name: new RegExp(m.places_edit) })
+				.click();
+			await expect(page.getByRole('dialog')).toBeVisible();
+			await expectAccessible(page, testInfo, `edit place ${viewport.width}`);
+			await page.close();
+		}
+	} finally {
+		await admin.request.delete(`/api/v1/custom-places/${id}`, { headers: HEADERS });
+	}
 });

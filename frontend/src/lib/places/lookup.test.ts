@@ -51,3 +51,13 @@ test('an answer of older text never shows, and clear drops the list', async () =
 	lookup.clear();
 	expect(lookup.matchesFor('Gran')).toEqual([]);
 });
+
+test('an answer without matches is still an answer to the text', async () => {
+	const lookup = createLookup(() => Promise.resolve([]));
+	lookup.input('Opas Garten');
+	expect(lookup.answered('Opas Garten')).toBe(false);
+	await vi.advanceTimersByTimeAsync(250);
+	expect(lookup.answered('Opas Garten')).toBe(true);
+	expect(lookup.answered('Opas Gart')).toBe(false);
+	expect(lookup.answered('O')).toBe(false);
+});

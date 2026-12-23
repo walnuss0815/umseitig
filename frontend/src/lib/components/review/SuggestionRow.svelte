@@ -240,6 +240,7 @@
 					nameLabel={m.photopage_place_name()}
 					latitudeLabel={m.photopage_latitude()}
 					longitudeLabel={m.photopage_longitude()}
+					canCreate
 				/>
 			{:else if suggestion.field === 'rotation'}
 				<OptionSelect label={m.review_field_rotation()} options={ROTATIONS} bind:value={text} />

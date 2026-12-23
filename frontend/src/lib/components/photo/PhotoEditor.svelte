@@ -24,6 +24,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ConflictDialog, { type Row } from '#lib/components/ConflictDialog.svelte';
 	import PlaceField from '#lib/components/places/PlaceField.svelte';
+	import { offerAlias } from '#lib/places/alias.js';
 	import AiActions from '#lib/components/review/AiActions.svelte';
 	import KeyHelp from '#lib/components/review/KeyHelp.svelte';
 	import FieldSuggestions from '#lib/components/review/FieldSuggestions.svelte';
@@ -315,14 +316,18 @@
 	const dateKey = $derived(numbered && dateOffer !== null ? DATE_OFFER : undefined);
 
 	// Both decisions go through the server; the photo and the suggestions are read again after.
-	async function decide(work: () => Promise<{ error?: unknown; response: Response }>) {
+	async function decide(
+		work: () => Promise<{ error?: unknown; response: Response }>
+	): Promise<boolean> {
 		deciding = true;
 		try {
 			const { error, response } = await work();
 			if (response.ok) toast.success(m.photopage_saved());
 			else toast.error(errorText(error, response));
+			return response.ok;
 		} catch {
 			toast.error(m.error_unknown());
+			return false;
 		} finally {
 			deciding = false;
 			await reload();
@@ -331,13 +336,16 @@
 		}
 	}
 
-	const acceptSuggestion = (s: SuggestionOut, value?: unknown) =>
-		decide(() =>
+	async function acceptSuggestion(s: SuggestionOut, value?: unknown) {
+		const saved = await decide(() =>
 			api.POST('/suggestions/{suggestion_id}/accept', {
 				params: { path: { suggestion_id: s.id } },
 				body: { version: photo.version, ...(value === undefined ? {} : { value }) }
 			})
 		);
+		// an edited value is not what the model read
+		if (saved && value === undefined) offerAlias(s);
+	}
 
 	const ignoreSuggestion = (s: SuggestionOut) =>
 		decide(() =>
@@ -542,6 +550,7 @@
 					problem: 'place-problem'
 				}}
 				readonly={!canEdit}
+				canCreate={canEdit}
 			/>
 			{#if canEdit}{@render suggested('place')}{/if}
 		</fieldset>

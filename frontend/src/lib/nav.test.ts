@@ -7,11 +7,12 @@ const routes = (role: 'viewer' | 'editor' | 'admin', phone = false) =>
 		.map((item) => item.route);
 
 test('every role gets its entries, in the sidebar order', () => {
-	expect(routes('viewer')).toEqual(['/', '/albums', '/tags', '/settings']);
+	expect(routes('viewer')).toEqual(['/', '/albums', '/tags', '/places', '/settings']);
 	expect(routes('editor')).toEqual([
 		'/',
 		'/albums',
 		'/tags',
+		'/places',
 		'/review',
 		'/import',
 		'/exports',

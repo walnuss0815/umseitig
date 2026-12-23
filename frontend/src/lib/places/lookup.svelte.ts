@@ -1,5 +1,5 @@
 import { api, type Candidate } from '#lib/api/client.js';
-import { createSearch } from './search.js';
+import { createSearch, MIN_CHARS } from './search.js';
 
 export async function findPlaces(q: string): Promise<Candidate[]> {
 	const { data } = await api.GET('/places', { params: { query: { q, prefix: true } } });
@@ -28,6 +28,8 @@ export function createLookup(
 			search.cancel();
 			shown = { q: '', found: [] };
 		},
-		matchesFor: (text: string): Candidate[] => (shown.q === text.trim() ? shown.found : [])
+		matchesFor: (text: string): Candidate[] => (shown.q === text.trim() ? shown.found : []),
+		// the search for the text now in the field is answered, with matches or without
+		answered: (text: string): boolean => text.trim().length >= MIN_CHARS && shown.q === text.trim()
 	};
 }

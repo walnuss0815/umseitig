@@ -1,5 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+	expect,
+	test,
+	type APIRequestContext,
+	type BrowserContext,
+	type Page
+} from '@playwright/test';
+import { openNav, userContext } from './library';
 
 type Messages = Record<string, string>;
 
@@ -19,6 +26,7 @@ type Place = { place_name: string | null; latitude: number | null; longitude: nu
 type PhotoJson = Place & { version: number };
 
 let page: Page;
+let viewer: BrowserContext;
 let m: Messages;
 let albumId = '';
 let photo = '';
@@ -91,6 +99,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
 	});
 	expect(created.status()).toBe(201);
 	customPlaces.push(((await created.json()) as { id: string }).id);
+	viewer = await userContext(browser, testInfo, context, 'placesviewer', 'viewer');
 	page = await context.newPage();
 });
 
@@ -115,6 +124,7 @@ test.afterAll(async () => {
 		})
 	);
 	expect(after).toEqual(before);
+	await viewer.close();
 	await page.context().close();
 });
 
@@ -247,12 +257,15 @@ test('the first arrow key keeps the first match; Enter while composing is left a
 		await expect(latitude()).toHaveValue('');
 		await expect(longitude()).toHaveValue('');
 
-		// PageDown counts as moving, Enter then takes what it reached
+		// PageDown counts as moving, Enter then takes what it reached: the last item, "Create place"
 		await nameField().fill('Grandma');
 		await expect(option(HOUSE)).toBeVisible();
 		await page.keyboard.press('PageDown');
 		await page.keyboard.press('Enter');
-		await expect(nameField()).not.toHaveValue('Grandma');
+		const create = page.getByRole('dialog');
+		await expect(create.getByLabel(m.places_name, { exact: true })).toHaveValue('Grandma');
+		await create.getByRole('button', { name: m.cancel, exact: true }).click();
+		await expect(create).toHaveCount(0);
 
 		// Enter of an input method that is composing is not ours: the list stays open
 		await nameField().fill('Grandma');
@@ -370,4 +383,141 @@ test('a saved name is completed as a suggestion that keeps the name', async () =
 	await expect(nameField()).toHaveValue("Oma's");
 	await expect(latitude()).toHaveValue('51.1');
 	await expect(longitude()).toHaveValue('17');
+});
+
+const request = () => page.context().request;
+
+type Custom = { id: string; name: string; aliases: string[]; version: number };
+
+async function createPlace(name: string, latitude: number, longitude: number) {
+	const created = await request().post('/api/v1/custom-places', {
+		headers: HEADERS,
+		data: { name, aliases: [], latitude, longitude }
+	});
+	expect(created.status()).toBe(201);
+	const place = (await created.json()) as Custom;
+	customPlaces.push(place.id);
+	return place;
+}
+
+const customByName = async (name: string) =>
+	((await (await request().get('/api/v1/custom-places')).json()) as Custom[]).find(
+		(place) => place.name === name
+	);
+
+const row = (name: string) => page.getByRole('row', { name: new RegExp(name) });
+
+test('a viewer sees the places but cannot change them', async () => {
+	const viewerPage = await viewer.newPage();
+	await viewerPage.goto('/');
+	await openNav(viewerPage, m, m.nav_places);
+	await expect(viewerPage).toHaveURL(/\/places$/);
+	await expect(viewerPage.getByRole('heading', { name: m.places_title, level: 1 })).toBeVisible();
+	await expect(viewerPage.getByRole('row', { name: new RegExp(HOUSE) })).toBeVisible();
+	await expect(
+		viewerPage.getByRole('link', { name: new RegExp(m.places_osm) }).first()
+	).toHaveAttribute(
+		'href',
+		/^https:\/\/www\.openstreetmap\.org\/\?mlat=51\.1&mlon=17#map=15\/51\.1\/17$/
+	);
+	for (const name of [m.places_new, m.places_edit, m.places_delete])
+		await expect(viewerPage.getByRole('button', { name: new RegExp(name) })).toHaveCount(0);
+	await viewerPage.close();
+});
+
+test('an editor creates a place from the place field and it is offered next time', async () => {
+	await open();
+	await latitude().fill('');
+	await longitude().fill('');
+	await nameField().fill('Opas Garten');
+	await option(m.places_create_typed.replace('{name}', 'Opas Garten')).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByLabel(m.places_name, { exact: true })).toHaveValue('Opas Garten');
+	await dialog.getByLabel(m.photopage_latitude, { exact: true }).fill('50.0');
+	await dialog.getByLabel(m.photopage_longitude, { exact: true }).fill('8.0');
+	await dialog.getByRole('button', { name: m.save, exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(nameField()).toHaveValue('Opas Garten');
+	await expect(latitude()).toHaveValue('50');
+	await expect(longitude()).toHaveValue('8');
+	customPlaces.push((await customByName('Opas Garten'))!.id);
+
+	// the form starts afresh: the place is offered to whoever types its name next
+	await open();
+	await nameField().fill('Opas G');
+	await expect(option('Opas Garten')).toBeVisible();
+});
+
+test('choosing a similar place offers to remember the typed name', async () => {
+	await open();
+	await latitude().fill('');
+	await longitude().fill('');
+	await nameField().fill("Grandma's place");
+	await option(HOUSE).click();
+	await page
+		.getByRole('button', {
+			name: m.places_remember_alias.replace('{typed}', "Grandma's place").replace('{place}', HOUSE)
+		})
+		.click();
+	await expect(page.getByRole('button', { name: new RegExp(m.places_remember) })).toHaveCount(0);
+
+	await page.goto('/places');
+	await expect(row(HOUSE)).toContainText("Grandma's place");
+	const found = (await (
+		await request().get("/api/v1/places?q=Grandma's%20place&prefix=true")
+	).json()) as { candidates: { name: string; match: string }[] };
+	expect(found.candidates[0]).toMatchObject({ name: HOUSE, match: 'exact' });
+});
+
+test('renaming a place updates its photos only when asked, and undo restores them', async () => {
+	const rename = async (from: string, to: string) => {
+		await page.goto('/places');
+		await row(from)
+			.getByRole('button', { name: new RegExp(m.places_edit) })
+			.click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByLabel(m.places_name, { exact: true }).fill(to);
+		await dialog.getByRole('button', { name: m.save, exact: true }).click();
+	};
+	const ask = page.getByRole('dialog').filter({ hasText: m.places_update_photos_one });
+	const placeOf = async () => (await photoJson(request(), photo)).place_name;
+
+	await createPlace('Rename house', 40.5, 10.5);
+	await setPlace(request(), photo, {
+		place_name: 'Rename house',
+		latitude: 40.5,
+		longitude: 10.5
+	});
+	await rename('Rename house', 'Omas Haus');
+	await expect(ask).toBeVisible();
+	await ask.getByRole('button', { name: m.check_cancel }).click();
+	await expect(ask).toHaveCount(0);
+	expect(await placeOf()).toBe('Rename house');
+
+	await createPlace('Rename again', 41.5, 11.5);
+	await setPlace(request(), photo, {
+		place_name: 'Rename again',
+		latitude: 41.5,
+		longitude: 11.5
+	});
+	await rename('Rename again', 'Zweites Haus');
+	await ask.getByRole('button', { name: m.places_update_confirm }).click();
+	await expect.poll(placeOf).toBe('Zweites Haus');
+	await page
+		.getByRole('listitem')
+		.filter({ hasText: m.places_updated_one })
+		.getByRole('button', { name: m.photopage_undo })
+		.click();
+	await expect.poll(placeOf).toBe('Rename again');
+});
+
+test('a duplicate name is refused', async () => {
+	await page.goto('/places');
+	await page.getByRole('button', { name: m.places_new, exact: true }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel(m.places_name, { exact: true }).fill('oma’s');
+	await dialog.getByLabel(m.photopage_latitude, { exact: true }).fill('1');
+	await dialog.getByLabel(m.photopage_longitude, { exact: true }).fill('2');
+	await dialog.getByRole('button', { name: m.save, exact: true }).click();
+	await expect(dialog.getByRole('alert')).toHaveText(m.error_place_name_taken);
 });

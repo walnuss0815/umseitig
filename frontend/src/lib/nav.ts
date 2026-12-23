@@ -3,6 +3,7 @@ import CopyIcon from '@lucide/svelte/icons/copy';
 import FolderIcon from '@lucide/svelte/icons/folder';
 import ImageIcon from '@lucide/svelte/icons/image';
 import ListChecksIcon from '@lucide/svelte/icons/list-checks';
+import MapPinIcon from '@lucide/svelte/icons/map-pin';
 import ScanIcon from '@lucide/svelte/icons/scan-line';
 import SendIcon from '@lucide/svelte/icons/send';
 import SettingsIcon from '@lucide/svelte/icons/settings';
@@ -15,6 +16,7 @@ export type NavRoute =
 	| '/'
 	| '/albums'
 	| '/tags'
+	| '/places'
 	| '/review'
 	| '/import'
 	| '/exports'
@@ -36,6 +38,7 @@ export function navItems(role: UserOut['role']): NavItem[] {
 		{ route: '/', label: () => m.nav_photos(), icon: ImageIcon, phone: true },
 		{ route: '/albums', label: () => m.nav_albums(), icon: FolderIcon, phone: true },
 		{ route: '/tags', label: () => m.nav_tags(), icon: TagIcon },
+		{ route: '/places', label: () => m.nav_places(), icon: MapPinIcon },
 		editor && {
 			route: '/review',
 			label: () => m.nav_review(),

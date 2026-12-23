@@ -130,6 +130,7 @@
 					nameLabel={m.bulk_place_name()}
 					latitudeLabel={m.bulk_place_latitude()}
 					longitudeLabel={m.bulk_place_longitude()}
+					canCreate
 				/>
 			{:else if kind === 'tags_add' || kind === 'tags_remove'}
 				<TagInput
