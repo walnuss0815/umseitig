@@ -236,6 +236,17 @@ test('the first arrow key keeps the first match; Enter while composing is left a
 		await page.keyboard.press('Enter');
 		await expect(nameField()).toHaveValue(HOUSE);
 
+		// Home and End only move the caret: Enter after them is still no pick
+		await latitude().fill('');
+		await longitude().fill('');
+		await nameField().fill('Grandma');
+		await expect(option(HOUSE)).toBeVisible();
+		await page.keyboard.press('Home');
+		await page.keyboard.press('Enter');
+		await expect(nameField()).toHaveValue('Grandma');
+		await expect(latitude()).toHaveValue('');
+		await expect(longitude()).toHaveValue('');
+
 		// PageDown counts as moving, Enter then takes what it reached
 		await nameField().fill('Grandma');
 		await expect(option(HOUSE)).toBeVisible();

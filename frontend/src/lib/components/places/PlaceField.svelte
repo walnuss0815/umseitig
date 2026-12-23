@@ -57,7 +57,8 @@
 	// counts as a pick only after a navigation key moved through the list. The first ArrowDown or
 	// ArrowUp keeps the highlighted first match (it would move to the second or wrap to the last).
 	let navigated = false;
-	const MOVES = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'];
+	// Home and End move the text caret, not the highlight: they are no navigation
+	const MOVES = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'];
 
 	function keydown(event: KeyboardEvent, next: (event: KeyboardEvent) => void) {
 		// an input method that is composing owns its keys
