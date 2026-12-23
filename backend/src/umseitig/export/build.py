@@ -24,7 +24,8 @@ class BuiltFile:
     sha256: str
     sha1: str
     size: int
-    earlier_sha1: str | None = None  # of an earlier try of this item, the bytes may differ
+    # of earlier tries of this item, newest first: their bytes may differ from these
+    earlier_sha1: tuple[str, ...] = ()
 
 
 def file_name(photo: Photo) -> str:

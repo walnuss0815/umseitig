@@ -906,7 +906,8 @@ def test_a_resumed_item_is_looked_up_by_its_earlier_checksum_too(
     immich.assets.clear()
     immich.assets["e" * 40] = asset
     asset["trashed"] = trashed
-    row.state, row.remote_id, row.file_sha1 = "waiting", None, "e" * 40
+    # two earlier tries with other bytes, the older one is the one Immich has
+    row.state, row.remote_id, row.file_sha1 = "waiting", None, f"{'f' * 40},{'e' * 40}"
     db.commit()
     run_all(engine, settings, run_id)
     [row] = items(db, run_id)

@@ -95,13 +95,23 @@ def test_same_bytes_under_the_name_count_as_already_there(
     assert files(root) == [f"kids/Urlaub/{NAME}"]
 
 
-def test_the_earlier_try_of_this_item_is_replaced_but_nothing_else(
-    target: FolderTarget, root: Path, tmp_path: Path
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_an_earlier_try_of_this_item_is_replaced_but_nothing_else(
+    target: FolderTarget,
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hard_links: bool,
 ) -> None:
+    if not hard_links:
+        _no_hard_links(monkeypatch)
     folder = target.prepare_album("Urlaub")
     (folder / NAME).write_bytes(b"earlier try")
     (folder / "1974-06-14_002.jpg").write_bytes(b"precious")
-    earlier = hashlib.sha1(b"earlier try", usedforsecurity=False).hexdigest()
+    earlier = tuple(
+        hashlib.sha1(data, usedforsecurity=False).hexdigest()
+        for data in (b"older try", b"earlier try")
+    )
     new = dataclasses.replace(built(tmp_path), earlier_sha1=earlier)
     result = target.send(new, item(), folder, PHOTO)
     assert (result.state, result.file_name) == ("done", NAME)

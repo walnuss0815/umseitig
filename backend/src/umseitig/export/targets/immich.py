@@ -207,8 +207,8 @@ class ImmichTarget:
         answer an upload with the trashed asset's id).
         """
         wanted = [{"id": built.path.name, "checksum": built.sha1}]
-        if built.earlier_sha1:
-            wanted.append({"id": "earlier", "checksum": built.earlier_sha1})
+        for number, checksum in enumerate(built.earlier_sha1):
+            wanted.append({"id": f"earlier{number}", "checksum": checksum})
         try:
             body = self._json(
                 "POST", "/api/assets/bulk-upload-check", asset=True, json={"assets": wanted}

@@ -38,10 +38,19 @@ log = logging.getLogger(__name__)
 BATCH_ITEMS = 20
 BATCH_SECONDS = 60
 MAX_ITEM_ATTEMPTS = 3
+# shortcut: a photo changed more often than this, each time followed by a kill before the item
+# was saved, may leave an older build behind under its own number; raise it if that ever shows
+KEPT_BUILDS = 5
 UNREACHABLE_DELAY = timedelta(minutes=2)
 KEY_DELAY = timedelta(minutes=15)
 CONTINUE = timedelta(0)
 OPEN = ("waiting", "sent")
+
+
+def known_builds(new: str, stored: str | None) -> list[str]:
+    """The SHA-1s of the builds that may have reached the target, newest first: `new` and what
+    `ExportItem.file_sha1` holds (a comma-separated list), without repeats, at most KEPT_BUILDS."""
+    return [new, *(sha for sha in (stored or "").split(",") if sha and sha != new)][:KEPT_BUILDS]
 
 
 def _fail(db: Session, item: ExportItem, code: str) -> None:
@@ -80,12 +89,14 @@ def _process(
                 extra_tags=client.extra_tags(photo, run.content_language),
                 exiftool=exiftool,
             )
-            earlier = item.file_sha1  # an earlier try may have sent a file with other bytes
+            # earlier tries may have sent files with other bytes, and a try that was killed
+            # before it sent anything must not make the target forget the one before it
+            builds = known_builds(built.sha1, item.file_sha1)
             # written only now: a change before the build would keep SQLite's write lock through it
             item.photo_version = version
-            item.file_sha256, item.file_sha1 = built.sha256, built.sha1
-            if earlier and earlier != built.sha1:
-                built = replace(built, earlier_sha1=earlier)
+            item.file_sha256, item.file_sha1 = built.sha256, ",".join(builds)
+            if len(builds) > 1:
+                built = replace(built, earlier_sha1=tuple(builds[1:]))
             db.commit()  # the checksums are saved before anything is sent
         album = None
         if item.album_name is not None:

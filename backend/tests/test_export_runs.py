@@ -464,6 +464,53 @@ def test_restart_after_the_photo_changed_does_not_duplicate_files(
     assert sha(settings.export_dir / (again.remote_id or "")) == again.file_sha256
 
 
+def test_two_kills_in_a_row_do_not_duplicate_files(
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = [make.photo().id for _ in range(3)]
+    run = start(editor, target, ids).json()
+    run_all(engine, settings, run["id"])
+    before = exported(settings)
+    # try 1 linked the file but died before the item was saved ...
+    lost = items(db, run["id"])[1]
+    lost.state, lost.remote_id, lost.file_name = "waiting", None, "1974-06-16_002.jpg"
+    db.get(ExportRun, uuid.UUID(run["id"])).state = "running"  # type: ignore[union-attr]
+    side = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == lost.photo_id)).one()
+    side.crop = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
+    db.commit()
+
+    def die(*_: Any) -> None:
+        raise Crash
+
+    # ... try 2 built the changed photo, saved its checksum, and died before linking it
+    with monkeypatch.context() as patched:
+        patched.setattr(FolderTarget, "_link", die)
+        with pytest.raises(Crash):
+            job.run_batch(engine, settings, uuid.UUID(run["id"]))
+    run_all(engine, settings, run["id"])  # try 3 builds the same bytes as try 2
+    # the killed try's hidden file stays until the next run after an hour removes it
+    assert [f for f in exported(settings) if "/." not in f] == before
+    again = items(db, run["id"])[1]
+    assert (again.state, again.remote_id) == ("done", "kids/Ohne Album/1974-06-16_002.jpg")
+    assert sha(settings.export_dir / (again.remote_id or "")) == again.file_sha256
+
+
+def test_the_builds_of_an_item_are_kept_newest_first_without_repeats() -> None:
+    assert job.known_builds("a", None) == ["a"]
+    assert job.known_builds("a", "a") == ["a"]
+    assert job.known_builds("b", "a") == ["b", "a"]
+    assert job.known_builds("b", "b,a") == ["b", "a"]
+    assert job.known_builds("a", "b,a") == ["a", "b"]
+    kept = job.known_builds("g", "f,e,d,c,b,a")
+    assert kept == ["g", "f", "e", "d", "c"]
+
+
 def test_unreachable_target_leaves_the_items_alone(
     editor: TestClient,
     db: Session,

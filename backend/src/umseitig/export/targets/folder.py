@@ -146,11 +146,11 @@ class FolderTarget:
             except FileExistsError:
                 if self._same_bytes(final, built):
                     return final, False
-                if built.earlier_sha1 and self._sha1(final) == built.earlier_sha1:
+                if built.earlier_sha1 and self._sha1(final) in built.earlier_sha1:
                     # this item's own file from a try that died before it was saved, and the
                     # photo changed since: a new number would leave the old version behind.
-                    # shortcut: only the last try's bytes are known; a file of a try before that,
-                    # with the photo changed twice between kills, still gets a new number
+                    # The gap between the check and the replace is the same accepted risk as the
+                    # claim in `_link`: a person writing that very name in between loses it.
                     os.replace(tmp, final)
                     return final, True
                 continue
