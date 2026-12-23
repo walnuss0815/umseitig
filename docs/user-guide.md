@@ -291,21 +291,21 @@ An Immich target works like a folder target; your admin sets it up with the addr
 What arrives in Immich:
 
 - the photo file with its date, description, tags and place inside it,
-- an Immich album with the name of the Umseitig album (an album of that name is reused; photos without an album are not added to an album),
+- an Immich album with the name of the Umseitig album (an album of that name is reused; photos without an album are not added to an album), with the album's description, period, place and notes as the Immich album's description,
 - for photos without a date: the scan date as the file date and the tag `date unknown` (`Datum unbekannt` when the export language is German). Filter by that tag in Immich to date these photos later.
 
 ### Where each field ends up
 
 | In Umseitig | In Immich |
 |---|---|
-| **Taken (Aufgenommen)** | The date of the photo. With a position (latitude and longitude), Immich shows the date in the time zone of that place; without one, it takes the time as UTC. |
+| **Taken (Aufgenommen)** | The date of the photo; the time you entered stays as it is. With a position (latitude and longitude), Immich shows it in the time zone of that place without converting it; without a position, it takes the time as UTC. |
 | An approximate date, or only a month, season, year or decade | The first day of it at 12:00 (Summer 1974 shows as 1 June 1974). The description says what is known, for example "Datum: Sommer 1974 (ungefähr)". |
 | A part of the day (`abends`) | The time it stands for (19:00); the description names the part of the day. |
-| No date | The scan date, and the tag `Datum unbekannt` (`date unknown`). |
+| No date | The scan date, and a tag: `date unknown` in an English export, `Datum unbekannt` in a German export. |
 | **Own description (Eigene Beschreibung)**, **Back text (Text der Rückseite)**, **Caption (Bildunterschrift)** | The description, in this order with the default template (your admin can change it). |
 | **Names on the back (Namen auf der Rückseite)** | The description, if the back text does not contain them already. They do not become people in Immich. |
 | **Tags (Schlagwörter)** | Tags. A `/` in a tag name makes nested tags: `Ausflüge/Ostsee` shows as `Ostsee` under `Ausflüge`. |
-| **Latitude (Breitengrad)** and **Longitude (Längengrad)** | The position on the map. Immich names the place itself from it, for example "Wrocław". |
+| **Latitude (Breitengrad)** and **Longitude (Längengrad)** | The position on the map. If reverse geocoding is enabled in Immich, it names the place itself from it, for example "Wrocław". |
 | **Place name (Ortsname)** | Not shown. It is written into the file, but Immich ignores it and only shows the place it finds for the coordinates. A place name without coordinates does not reach Immich. |
 | **Albums (Alben)** | The Immich album of the same name. Each photo goes into one album per export, see [Export](#export). |
 | The album's **Description (Beschreibung)**, **Period (Zeitraum)**, **Place (Ort)** and **Notes (Notizen)** | The description of the Immich album, one per line, for example "Zeitraum: Sommer 1974 (ungefähr)" and "Ort: Breslau". When you change them, the next export into that album updates it, and the new text replaces a description that was edited in Immich. If all four are empty, or several Umseitig albums have that name, the Immich album's description stays as it is. |
