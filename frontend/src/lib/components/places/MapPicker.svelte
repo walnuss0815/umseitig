@@ -41,6 +41,8 @@
 	let styled = '';
 	let pinned = false;
 
+	const STYLE_TIMEOUT_MS = 15_000;
+
 	const uid = $props.id();
 	const lookup = createLookup();
 	const found = $derived(lookup.matchesFor(query));
@@ -111,7 +113,9 @@
 
 	onMount(() => {
 		let gone = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		const stop = () => {
+			clearTimeout(timer);
 			map?.remove();
 			map = null;
 			marker = null;
@@ -137,20 +141,34 @@
 					cooperativeGestures: matchMedia('(pointer: coarse)').matches,
 					locale: mapLocale()
 				});
-				let drawn = false;
-				next.once('load', () => (drawn = true));
-				next.on('error', () => {
-					if (drawn || gone) return;
+				// only a style that cannot be loaded takes the map away; a tile, glyph or sprite that
+				// fails leaves it, as a slow or partly broken tile server is still a map
+				let styleLoaded = false;
+				const giveUp = (reason: unknown) => {
+					if (gone || styleLoaded) return;
+					console.warn('Map picker: the map style failed, only search remains.', reason);
 					stop();
 					fallback = true;
+				};
+				next.once('style.load', () => {
+					styleLoaded = true;
+					clearTimeout(timer);
 				});
+				timer = setTimeout(() => giveUp('no style after 15 s'), STYLE_TIMEOUT_MS);
+				next.on('error', (event) => giveUp(event.error));
 				next.on('click', (event) => setPoint(event.lngLat.wrap()));
 				const pin = new maplibre.Marker({ draggable: true });
-				pin.getElement().setAttribute('aria-label', m.map_pin());
+				const element = pin.getElement();
+				element.setAttribute('aria-label', m.map_pin());
+				// the pin is 27 × 41 px: transparent padding makes it a 45 px target; none at the bottom,
+				// as the tip sits on the bottom edge
+				element.style.boxSizing = 'content-box';
+				element.style.padding = '4px 9px 0';
 				pin.on('dragend', () => setPoint(pin.getLngLat().wrap()));
 				marker = pin;
 				map = next;
-			} catch {
+			} catch (error) {
+				console.warn('Map picker: the map could not be started, only search remains.', error);
 				stop();
 				fallback = true;
 			}
@@ -185,9 +203,13 @@
 			</ul>
 		{/if}
 	</div>
-	{#if fallback}
-		<p class="text-sm text-muted-foreground">{m.map_unavailable()}</p>
-	{:else}
+	<!-- present from the start, so that the note is announced when it appears -->
+	<div role="status">
+		{#if fallback}
+			<p class="text-sm text-muted-foreground">{m.map_unavailable()}</p>
+		{/if}
+	</div>
+	{#if !fallback}
 		<div
 			bind:this={container}
 			class="h-56 w-full overflow-hidden rounded-lg bg-muted sm:h-64"

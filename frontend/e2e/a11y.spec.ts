@@ -219,10 +219,17 @@ test('the map picker dialog is accessible without the map', async ({}, testInfo)
 		const page = await admin.newPage();
 		await page.setViewportSize(viewport);
 		// the map code never loads: the picker shows its search and coordinate fields
-		await page.route('**/*maplibre*', (route) => route.abort());
+		let hits = 0;
+		await page.route('**/*maplibre*', (route) => {
+			hits++;
+			return route.abort();
+		});
 		await open(page, `/photos/${ids.photoId}`);
 		await page.getByRole('button', { name: m.map_pick, exact: true }).click();
-		await expect(page.getByText(m.map_unavailable, { exact: true })).toBeVisible();
+		await expect(
+			page.getByRole('status').getByText(m.map_unavailable, { exact: true })
+		).toBeVisible();
+		expect(hits).toBeGreaterThan(0);
 		await expectAccessible(page, testInfo, `map picker ${viewport.width}`);
 		await page.close();
 	}

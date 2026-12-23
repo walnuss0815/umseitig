@@ -4,6 +4,7 @@ import {
 	test,
 	type APIRequestContext,
 	type BrowserContext,
+	type Locator,
 	type Page
 } from '@playwright/test';
 import { openNav, userContext } from './library';
@@ -614,19 +615,142 @@ test('with the map off the picker still searches and takes coordinates', async (
 	}
 });
 
+async function useTypedPoint(dialog: Locator) {
+	await dialog.getByLabel(m.photopage_latitude, { exact: true }).fill('12.5');
+	await dialog.getByLabel(m.photopage_longitude, { exact: true }).fill('-3');
+	await dialog.getByRole('button', { name: m.map_use_point, exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(latitude()).toHaveValue('12.5');
+	await expect(longitude()).toHaveValue('-3');
+}
+
 test('a failing map import falls back', async () => {
-	await page.route('**/*maplibre*', (route) => route.abort());
+	let hits = 0;
+	await page.route('**/*maplibre*', (route) => {
+		hits++;
+		return route.abort();
+	});
 	try {
 		const dialog = await openPicker();
-		await dialog.getByLabel(m.photopage_latitude, { exact: true }).fill('12.5');
-		await dialog.getByLabel(m.photopage_longitude, { exact: true }).fill('-3');
-		await dialog.getByRole('button', { name: m.map_use_point, exact: true }).click();
-		await expect(dialog).toHaveCount(0);
-		await expect(latitude()).toHaveValue('12.5');
-		await expect(longitude()).toHaveValue('-3');
+		// the note is announced: it appears in a status region
+		await expect(dialog.getByRole('status').getByText(m.map_unavailable)).toBeVisible();
+		expect(hits).toBeGreaterThan(0);
+		await useTypedPoint(dialog);
 	} finally {
 		await page.unroute('**/*maplibre*');
 	}
+});
+
+test('a map script that fails to load falls back', async () => {
+	await open();
+	let hits = 0;
+	// the library is a lazy chunk with a hashed name: found by what is in it
+	await page.route('**/_app/immutable/chunks/*.js', async (route) => {
+		const response = await route.fetch();
+		if (!(await response.text()).includes('maplibregl-canvas')) return route.fulfill({ response });
+		hits++;
+		return route.abort();
+	});
+	try {
+		await page.getByRole('button', { name: m.map_pick, exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByText(m.map_unavailable, { exact: true })).toBeVisible();
+		expect(hits).toBeGreaterThan(0);
+		await useTypedPoint(dialog);
+	} finally {
+		await page.unroute('**/_app/immutable/chunks/*.js');
+	}
+});
+
+const CORS = { 'access-control-allow-origin': '*' };
+const TILE_STYLE = {
+	version: 8,
+	sources: { s: { type: 'vector', tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'] } },
+	layers: [
+		{ id: 'bg', type: 'background', paint: { 'background-color': '#f0e8c0' } },
+		{ id: 'l', type: 'line', source: 's', 'source-layer': 'x' }
+	]
+};
+
+// The picker with the map on and its style at tiles.test, answered by `answer`.
+async function withStyle(
+	answer: (url: string) => { status: number; body: string },
+	run: () => Promise<void>
+) {
+	const url = (await (await request().get('/api/v1/settings/map')).json()) as {
+		light_style: string;
+		dark_style: string;
+	};
+	const set = (data: object) =>
+		request().put('/api/v1/settings/map', { headers: HEADERS, data: { enabled: true, ...data } });
+	expect(
+		(
+			await set({
+				light_style: 'https://tiles.test/style.json',
+				dark_style: 'https://tiles.test/style.json'
+			})
+		).ok()
+	).toBe(true);
+	await page.route('https://tiles.test/**', (route) => {
+		const { status, body } = answer(route.request().url());
+		return route.fulfill({ status, headers: CORS, contentType: 'application/json', body });
+	});
+	try {
+		await run();
+	} finally {
+		await page.unroute('https://tiles.test/**');
+		await set({ light_style: url.light_style, dark_style: url.dark_style });
+	}
+}
+
+test('a tile that fails keeps the map, and the pin is a 44 px target', async () => {
+	const tiles: string[] = [];
+	await withStyle(
+		(url) => {
+			if (url.endsWith('/style.json')) return { status: 200, body: JSON.stringify(TILE_STYLE) };
+			tiles.push(url);
+			return { status: 404, body: '' };
+		},
+		async () => {
+			await open();
+			await latitude().fill('');
+			await longitude().fill('');
+			await page.getByRole('button', { name: m.map_pick, exact: true }).click();
+			const dialog = page.getByRole('dialog');
+			const canvas = dialog.locator('canvas.maplibregl-canvas');
+			await expect(canvas).toBeVisible({ timeout: 30_000 });
+			await expect.poll(() => tiles.length, { timeout: 15_000 }).toBeGreaterThan(0);
+			await page.waitForTimeout(1_000);
+			await expect(dialog.getByText(m.map_unavailable, { exact: true })).toHaveCount(0);
+			await expect(canvas).toBeVisible();
+
+			const box = (await canvas.boundingBox())!;
+			await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+			const pin = (await dialog.locator('.maplibregl-marker').boundingBox())!;
+			expect(pin.width).toBeGreaterThanOrEqual(44);
+			expect(pin.height).toBeGreaterThanOrEqual(44);
+			await dialog.getByRole('button', { name: m.map_use_point, exact: true }).click();
+			await expect(dialog).toHaveCount(0);
+			await expect(latitude()).toHaveValue('50');
+		}
+	);
+});
+
+test('a style that fails to load falls back', async () => {
+	const asked: string[] = [];
+	await withStyle(
+		(url) => {
+			asked.push(url);
+			return { status: 404, body: '{}' };
+		},
+		async () => {
+			const dialog = await openPicker();
+			await expect(dialog.getByRole('status').getByText(m.map_unavailable)).toBeVisible();
+			expect(asked.length).toBeGreaterThan(0);
+			await expect(dialog.locator('canvas')).toHaveCount(0);
+			await useTypedPoint(dialog);
+		}
+	);
 });
 
 test('only https styles are saved', async () => {
