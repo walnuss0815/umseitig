@@ -354,17 +354,30 @@ test('an album of 30 photos is reviewed with the keyboard only', async ({}, test
 		await idle(page);
 		await expect(page.getByTestId('review-front')).toBeVisible();
 		await page.keyboard.press('a');
+		await idle(page);
 		const over = page.getByTestId('over-confirmed');
+		const which = page.locator('[data-testid=suggestion][data-field=place]').getByRole('radio');
 		await expect
-			.poll(async () => (await over.count()) > 0 || (await progressText(page)) === done + 1)
+			.poll(
+				async () =>
+					(await over.count()) > 0 ||
+					(await which.count()) > 0 ||
+					(await progressText(page)) === done + 1
+			)
 			.toBe(true);
 		if ((await over.count()) > 0) {
 			confirmed++;
 			await expect(over).toContainText('1950');
-			await expect(page.getByTestId('suggestion')).toHaveCount(1);
 			await progress(page, done, total);
 			await idle(page);
 			await page.keyboard.press('2');
+			await idle(page);
+		}
+		// Accept all never takes a "Which place?": its own accept does
+		if ((await progressText(page)) !== done + 1 && (await which.count()) > 0) {
+			await expect(page.getByTestId('suggestion')).toHaveCount(1);
+			await progress(page, done, total);
+			await page.keyboard.press('3');
 		}
 		await progress(page, done + 1, total);
 	}

@@ -385,7 +385,7 @@ test('a saved name is completed as a suggestion that keeps the name', async () =
 	await open();
 	const suggestion = page.locator('[data-testid=field-suggestion][data-field=place]');
 	await expect(suggestion).toContainText(
-		m.review_source.replace('{source}', m.review_source_lookup)
+		m.review_source.replace('{source}', m.review_source_places)
 	);
 	// it adds coordinates to the name: no hint that it replaces a value of the person's
 	await expect(suggestion).toContainText(m.review_adds_coordinates.replace('{name}', "Oma's"));
