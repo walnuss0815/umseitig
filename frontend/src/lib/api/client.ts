@@ -34,6 +34,7 @@ export type CheckOut = components['schemas']['CheckOut'];
 export type BulkItem = components['schemas']['BulkPhoto'] | components['schemas']['BulkSide'];
 export type PhotoItem = components['schemas']['PhotoItem'];
 export type PhotoPage = components['schemas']['PhotoPage'];
+export type Neighbours = components['schemas']['Neighbours'];
 export type PhotoRef = components['schemas']['BulkItem'];
 export type BulkSet = components['schemas']['BulkSet'];
 export type AlbumOut = components['schemas']['AlbumOut'];

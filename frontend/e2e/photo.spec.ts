@@ -597,7 +597,9 @@ test('previous and next keep their places', async () => {
 	// while the neighbours are asked for, both wait disabled
 	let release!: () => void;
 	const gate = new Promise<void>((resolve) => (release = resolve));
-	await page.route(/\/api\/v1\/photos\?/, async (route) => {
+	const asked: string[] = [];
+	await page.route(/\/api\/v1\/photos\/[0-9a-f-]+\/neighbours\?/, async (route) => {
+		asked.push(new URL(route.request().url()).search);
 		await gate;
 		await route.fallback();
 	});
@@ -611,11 +613,13 @@ test('previous and next keep their places', async () => {
 	const place = async (id: string) => (await page.getByTestId(id).boundingBox())!;
 	const waiting = { previous: await place('previous'), next: await place('next') };
 	release();
-	await page.unroute(/\/api\/v1\/photos\?/);
+	await page.unroute(/\/api\/v1\/photos\/[0-9a-f-]+\/neighbours\?/);
 	await expect(page.getByTestId('next')).toHaveAttribute(
 		'href',
 		`/photos/${nav[2]}?album_id=${navAlbumId}`
 	);
+	// one request with the grid's filters, not the grid itself
+	expect(asked).toEqual([`?album_id=${navAlbumId}`]);
 	await expect(page.getByTestId('previous')).toHaveAttribute('href', /\/photos\//);
 	// known and enabled: the same place as while waiting
 	for (const id of ['previous', 'next'] as const) {

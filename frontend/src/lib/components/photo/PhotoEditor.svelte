@@ -13,6 +13,7 @@
 	import {
 		api,
 		type AlbumOut,
+		type Neighbours,
 		type PhotoOut,
 		type SuggestionOut,
 		type SideEditOut,
@@ -44,7 +45,6 @@
 		type Field,
 		type PhotoForm
 	} from '#lib/photos/form.js';
-	import type { Neighbours } from '#lib/photos/neighbours.js';
 	import { describeDate, storedReading } from '#lib/photos/dates.js';
 	import { placeProblem } from '#lib/photos/fields.js';
 	import { tabFrom, tabHash, type Tab } from '#lib/photos/tabs.js';
