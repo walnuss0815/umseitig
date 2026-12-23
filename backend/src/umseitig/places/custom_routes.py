@@ -14,6 +14,7 @@ from umseitig.imports.schemas import AlbumRef
 from umseitig.library.photos import bulk_edit, lock_photos, refuse
 from umseitig.library.schemas import BulkIn, BulkItem, BulkSet, PlaceIn
 from umseitig.models import Album, CustomPlace, Photo, User
+from umseitig.places.backfill import queue_open_custom
 from umseitig.places.custom import lock_names, reset_backfill, taken
 from umseitig.places.normalise import place_key
 
@@ -210,6 +211,8 @@ def patch_custom_place(
         reset_backfill(db)
     new = _spot(place)
     changed = old != new
+    if (old.latitude, old.longitude) != (new.latitude, new.longitude):
+        queue_open_custom(db, place.id, place.version)
     return CustomPlaceSaved(
         place=CustomPlaceOut.model_validate(place),
         photo_count=len(_affected(db, old, new)) if changed else 0,
@@ -246,7 +249,9 @@ def apply_custom_place(place_id: uuid.UUID, body: ApplyIn, user: Editor, db: DbS
 @router.delete("/{place_id}", status_code=204)
 def delete_custom_place(place_id: uuid.UUID, _: Editor, db: DbSession) -> None:
     lock_names(db)
-    db.delete(_get(db, place_id))
+    place = _get(db, place_id)
+    db.delete(place)
+    queue_open_custom(db, place.id, place.version)
 
 
 @router.post("/{place_id}/aliases")

@@ -9,7 +9,14 @@ from sqlalchemy.orm import Session, SessionTransaction
 
 from tests.jobhelpers import queued
 from tests.modelhelpers import add_reader
-from tests.suggesthelpers import add_custom, make_album, make_photo, run, suggestions
+from tests.suggesthelpers import (
+    add_custom,
+    make_album,
+    make_photo,
+    run,
+    run_album,
+    suggestions,
+)
 from umseitig.ai import review
 from umseitig.config import Settings, get_settings
 from umseitig.export.settings import (
@@ -293,3 +300,39 @@ def test_a_save_is_completed_ahead_of_the_analysis_and_the_backfill_is_not(
     run_backfill()
     job = db.scalars(select(Job).where(Job.type == "suggest.photo")).one()
     assert job.priority == Priority.AI
+
+
+def test_moving_or_deleting_a_place_refreshes_its_open_suggestions(
+    db: Session, settings: Settings, login_as: Callable[[str], TestClient]
+) -> None:
+    editor = login_as("editor")
+    place = editor.post("/api/v1/custom-places", json=BODY).json()
+    url = f"/api/v1/custom-places/{place['id']}"
+    photo = photo_with(db, settings, "Grandma's house")
+    other = photo_with(db, settings, "Breslau")
+    album = make_album(db, place_name="Grandma's house")
+    run(db, photo)
+    run(db, other)
+    run_album(db, album)
+    assert [s.value["latitude"] for s in suggestions(db, photo, "place")] == [51.1]
+    db.query(Job).delete()
+    db.commit()
+
+    r = editor.patch(url, json={"version": 1, "latitude": 52.0, "longitude": 18.0})
+    assert r.status_code == 200
+    assert queued(db, "suggest.photo") == [{"photo_id": str(photo.id)}]
+    assert queued(db, "suggest.album") == [{"album_id": str(album.id)}]
+    assert {j.priority for j in db.scalars(select(Job))} == {Priority.IMPORT}
+    run(db, photo)
+    run_album(db, album)
+    assert [s.value["latitude"] for s in suggestions(db, photo, "place")] == [52.0]
+    assert [s.value["latitude"] for s in suggestions(db, album, "place")] == [52.0]
+
+    db.query(Job).delete()
+    db.commit()
+    assert editor.delete(url).status_code == 204
+    assert queued(db, "suggest.photo") == [{"photo_id": str(photo.id)}]
+    run(db, photo)
+    run_album(db, album)
+    assert suggestions(db, photo, "place") == []
+    assert suggestions(db, album, "place") == []

@@ -9,7 +9,7 @@ from umseitig.config import get_settings
 from umseitig.db import make_engine
 from umseitig.jobs.queue import Priority, enqueue
 from umseitig.jobs.registry import register
-from umseitig.models import AiReader, Album, CustomPlace, Photo
+from umseitig.models import AiReader, Album, CustomPlace, Photo, Suggestion
 from umseitig.settings_store import get_setting, set_setting
 
 MARKER = "places.backfill_done"
@@ -58,6 +58,25 @@ def queue_completion(db: Session, target: Photo | Album) -> None:
         # a person is waiting for it: ahead of the analysis of a whole import
         _queue(
             db, isinstance(target, Photo), target.id, target.version, _reader(db), Priority.IMPORT
+        )
+
+
+def queue_open_custom(db: Session, place_id: UUID, version: int) -> None:
+    """After a custom place moved or went: queues the suggestions of exactly the targets with an
+    open suggestion of it, so `sync` gives them its coordinates or replaces them."""
+    found = db.execute(
+        select(Suggestion.photo_id, Suggestion.album_id).where(
+            Suggestion.state == "open", Suggestion.value_key.contains(f"custom:{place_id}")
+        )
+    ).all()
+    for photo_id, album_id in set(found):
+        target_id = photo_id or album_id
+        enqueue(
+            db,
+            "suggest.photo" if photo_id else "suggest.album",
+            {"photo_id" if photo_id else "album_id": str(target_id)},
+            priority=Priority.IMPORT,
+            dedupe_key=f"suggest:custom:{target_id}:{place_id}:{version}",
         )
 
 
