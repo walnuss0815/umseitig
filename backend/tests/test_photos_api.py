@@ -219,6 +219,18 @@ def test_neighbours_keep_the_filters(api: TestClient, db: Session) -> None:
     assert neighbours(api, middle)["next"] != str(mine[2].id)
 
 
+def test_neighbours_keep_the_crop_check_filter(api: TestClient, db: Session) -> None:
+    first = seed(db, date=day(1970), crop_origin="unsure")
+    seed(db, date=day(1971))
+    middle = seed(db, date=day(1972), back=True, back_crop_origin="unsure")
+    seed(db, date=day(1973))
+    last = seed(db, date=day(1974), crop_origin="unsure")
+    assert neighbours(api, str(middle.id), crop_check=1) == {
+        "prev": str(first.id),
+        "next": str(last.id),
+    }
+
+
 def test_neighbours_of_a_missing_or_hidden_photo(
     api: TestClient, login_as: Callable[[str], TestClient], db: Session
 ) -> None:
