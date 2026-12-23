@@ -912,11 +912,13 @@ def test_a_resumed_item_is_looked_up_by_its_earlier_checksum_too(
     db.commit()
     run_all(engine, settings, run_id)
     [row] = items(db, run_id)
-    if trashed:
-        assert (row.state, row.error) == ("failed", "immich_in_trash")
+    if trashed:  # not there for the user, and not the current build: the current one is sent
+        assert (row.state, row.error) == ("done", None)
+        assert row.remote_id != asset["id"]
+        assert immich.count("POST", "/api/assets") == 2
     else:
         assert (row.state, row.remote_id) == ("already_there", asset["id"])
-    assert immich.count("POST", "/api/assets") == 1  # no second copy
+        assert immich.count("POST", "/api/assets") == 1  # no second copy
 
 
 # --- assets in Immich's trash ----------------------------------------------------------------

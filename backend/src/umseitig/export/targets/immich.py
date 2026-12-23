@@ -202,11 +202,13 @@ class ImmichTarget:
         """The id of the asset Immich has for this file, so that it is not sent again.
 
         A try of this item that died after the upload may have sent other bytes (the rebuild is
-        not byte-identical), so its checksum is asked about too. An asset in Immich's trash is not
-        there for the user: the item fails until it is restored or deleted for good (Immich would
-        answer an upload with the trashed asset's id).
+        not byte-identical), so its checksum is asked about too. The current build in Immich's
+        trash is not there for the user: the item fails until it is restored or deleted for good
+        (Immich would answer an upload with the trashed asset's id). An earlier build in the trash
+        is ignored: the current one is uploaded as usual.
         """
-        wanted = [{"id": built.path.name, "checksum": built.sha1}]
+        current = built.path.name
+        wanted = [{"id": current, "checksum": built.sha1}]
         for number, checksum in enumerate(built.earlier_sha1):
             wanted.append({"id": f"earlier{number}", "checksum": checksum})
         try:
@@ -220,7 +222,9 @@ class ImmichTarget:
             if isinstance(result, dict) and result.get("action") == "reject":
                 if result.get("reason") == "duplicate" and result.get("assetId"):
                     if result.get("isTrashed"):
-                        raise TargetError("immich_in_trash")
+                        if result.get("id") == current:
+                            raise TargetError("immich_in_trash")
+                        continue
                     found = found or str(result["assetId"])
         return found
 
