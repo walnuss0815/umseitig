@@ -105,7 +105,9 @@ test('photos beyond the limit of the suggestion list are fetched when they are s
 
 // the grid order in two pages: p1 and p2, then p3 once `release` is called; the list of
 // suggestions is cut off, so p3 is known only from the order
-function twoPages() {
+function twoPages(
+	late: () => Promise<Answer> = () => ok({ items: [{ id: 'p3' }], next_cursor: null })
+) {
 	open.p1 = Array.from({ length: 1000 }, (_, i) => sug(`x${i}`, 'p1'));
 	open.p3 = [sug('s4', 'p3')];
 	versions.p3 = 1;
@@ -120,7 +122,7 @@ function twoPages() {
 		if (!options.params.query?.cursor) {
 			return ok({ items: [{ id: 'p1' }, { id: 'p2' }], next_cursor: 'c2' });
 		}
-		return gate.then(() => ok({ items: [{ id: 'p3' }], next_cursor: null }));
+		return gate.then(late);
 	});
 	return release;
 }
@@ -137,6 +139,36 @@ test('the review starts on the first page and the rest of the queue follows', as
 	await vi.waitFor(() => expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2', 'p3']));
 	expect(session.more).toBe(false);
 	expect(session.entry?.key).toBe('p1');
+});
+
+test('a photo that comes again on a later page is in the queue once', async () => {
+	const release = twoPages(() => ok({ items: [{ id: 'p1' }, { id: 'p3' }], next_cursor: null }));
+	const session = new ReviewSession();
+	await session.load(null);
+	release();
+	await vi.waitFor(() => expect(session.more).toBe(false));
+	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2', 'p3']);
+});
+
+test('a page that fails is a failed load, never a finished review', async () => {
+	const release = twoPages(() => Promise.resolve({ response: { ok: false, status: 500 } }));
+	const session = new ReviewSession();
+	await session.load(null);
+	session.entries = session.entries.map(({ key }) => ({ key, open: [] }));
+	release();
+	await vi.waitFor(() => expect(session.failed).toBe(true));
+	expect(session.more).toBe(false);
+	expect(session.finished).toBe(false);
+});
+
+test('leaving the review stops the paging', async () => {
+	const release = twoPages();
+	const session = new ReviewSession();
+	await session.load(null);
+	session.destroy();
+	release();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2']);
 });
 
 test('the queue is not finished while pages are still coming', async () => {

@@ -64,7 +64,9 @@ export class ReviewSession {
 		return reviewed(this.entries);
 	}
 	get finished() {
-		return !this.more && this.entries.length > 0 && this.reviewed === this.entries.length;
+		return (
+			!this.more && !this.failed && this.entries.length > 0 && this.reviewed === this.entries.length
+		);
 	}
 
 	async load(albumId: string | null, keep: string | null = null) {
@@ -102,7 +104,7 @@ export class ReviewSession {
 		const rest = this.#rest(cursor, loaded);
 		// a photo beyond the first page is looked for before the queue is shown
 		if (keep && !this.entries.some((entry) => entry.key === keep)) await rest;
-		if (loaded !== this.#loads) return;
+		if (loaded !== this.#loads || this.failed) return;
 		const at = this.entries.findIndex((entry) => entry.key === keep);
 		this.loading = false;
 		await this.go(Math.max(at, 0));
@@ -128,14 +130,23 @@ export class ReviewSession {
 			const page = await this.#page(this.#albumId, cursor).catch(() => null);
 			if (loaded !== this.#loads) return;
 			if (!page) {
-				toast.error(m.error_unknown());
+				// a queue with a hole must not end as "all reviewed": the retry loads it again
+				this.failed = true;
+				this.loading = false;
 				break;
 			}
-			this.#ids.push(...page.items.map((item) => item.id));
+			// a decision can move a photo past the cursor, so a page may repeat one
+			const seen = Object.fromEntries(this.#ids.map((id) => [id, true]));
+			this.#ids.push(...page.items.map((item) => item.id).filter((id) => !seen[id]));
 			cursor = page.next_cursor;
 			this.#merge();
 		}
 		this.more = false;
+	}
+
+	// Leaving the review: the paging of the queue stops.
+	destroy() {
+		this.#loads++;
 	}
 
 	// The queue with the photos known so far, on the same entry, keeping what was fetched for them.

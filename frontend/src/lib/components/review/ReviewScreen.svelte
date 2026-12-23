@@ -2,7 +2,7 @@
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import KeyboardIcon from '@lucide/svelte/icons/keyboard';
@@ -37,6 +37,7 @@
 	let working = $state(0);
 
 	untrack(() => void session.load(albumId));
+	onDestroy(() => session.destroy());
 	void api
 		.GET('/ai/status')
 		.then(({ data }) => {
