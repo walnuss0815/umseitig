@@ -219,7 +219,7 @@ For each suggestion choose:
 - **Edit (Bearbeiten)**: change the value, then **Save (Speichern)**.
 - **Ignore (Ignorieren)**: the suggestion is dropped and does not come back unless a new reading gives a different value.
 
-**Accept all (Alle übernehmen)** accepts all suggestions of the photo (or of the album), **Ignore all (Alle ignorieren)** ignores them all. Accept all never takes a place the AI matched to one of your own places, nor a **Which place? (Welcher Ort?)** question, and none that would replace a value you set: each of those needs its own accept. For a place, you may be asked **Which place? (Welcher Ort?)** when several places have that name; the choice shows the region and the number of inhabitants. Every choice keeps the name as it was read and only adds the coordinates of the chosen place; **Name only, without coordinates (Nur der Name, ohne Koordinaten)** adds none.
+**Accept all (Alle übernehmen)** accepts all suggestions of the photo (or of the album), **Ignore all (Alle ignorieren)** ignores them all. Accept all never takes a place the AI matched to one of your own places, nor any place that comes with a **Which place? (Welcher Ort?)** question (whether the reader or the place database found it), and none that would replace a value you set: each of those needs its own accept. For a place, you may be asked **Which place? (Welcher Ort?)** when several places have that name; the choice shows the region and the number of inhabitants. Every choice keeps the name as it was read and only adds the coordinates of the chosen place; **Name only, without coordinates (Nur der Name, ohne Koordinaten)** adds none.
 
 On a computer use the keys in [Keyboard shortcuts](#keyboard-shortcuts). On a phone, swipe to the next or previous photo and use the buttons to accept and ignore. A swipe alone never saves anything.
 
@@ -299,7 +299,7 @@ What arrives in Immich:
 | In Umseitig | In Immich |
 |---|---|
 | **Taken (Aufgenommen)** | The date of the photo; the time you entered stays as it is. With a position (latitude and longitude), Immich shows it in the time zone of that place without converting it; without a position, it takes the time as UTC. |
-| An approximate date, or only a month, season, year or decade | The first day of it at 12:00 (Summer 1974 shows as 1 June 1974). The description says what is known, for example "Datum: Sommer 1974 (ungefähr)". |
+| An approximate date, or only a month, season, year or decade | The first day of it at 12:00 (Summer 1974 shows as 1 June 1974). The description says what is known, for example "Datum: Sommer 1974 (ungefähr)". The text you typed for the date (such as `Sommer 74`) is not exported, on purpose: only the date it stands for. |
 | A part of the day (`abends`) | The time it stands for (19:00); the description names the part of the day. |
 | No date | The scan date, and a tag: `date unknown` in an English export, `Datum unbekannt` in a German export. |
 | **Own description (Eigene Beschreibung)**, **Back text (Text der Rückseite)**, **Caption (Bildunterschrift)** | The description, in this order with the default template (your admin can change it). |
@@ -308,7 +308,7 @@ What arrives in Immich:
 | **Latitude (Breitengrad)** and **Longitude (Längengrad)** | The position on the map. If reverse geocoding is enabled in Immich, it names the place itself from it, for example "Wrocław". |
 | **Place name (Ortsname)** | Not shown. It is written into the file, but Immich ignores it and only shows the place it finds for the coordinates. A place name without coordinates does not reach Immich. |
 | **Albums (Alben)** | The Immich album of the same name. Each photo goes into one album per export, see [Export](#export). |
-| The album's **Description (Beschreibung)**, **Period (Zeitraum)**, **Place (Ort)** and **Notes (Notizen)** | The description of the Immich album, one per line, for example "Zeitraum: Sommer 1974 (ungefähr)" and "Ort: Breslau". When you change them, the next export into that album updates it, and the new text replaces a description that was edited in Immich. If all four are empty, or several Umseitig albums have that name, the Immich album's description stays as it is. |
+| The album's **Description (Beschreibung)**, **Period (Zeitraum)**, **Place (Ort)** and **Notes (Notizen)** | The description of the Immich album, one per line, for example "Zeitraum: Sommer 1974 (ungefähr)" and "Ort: Breslau". When you change them, the next export into that album updates it, and the new text replaces a description that was edited in Immich. The album's coordinates are not sent: an Immich album has no field for them. If all four are empty, or several Umseitig albums have that name, the Immich album's description stays as it is. |
 | The back | Never sent. What is written on it arrives as the back text. |
 | **Scan quality (Scan-Qualität)** | Never sent. |
 
