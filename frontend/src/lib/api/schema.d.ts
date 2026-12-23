@@ -2824,6 +2824,8 @@ export interface components {
         };
         /** SuggestionOut */
         SuggestionOut: {
+            /** Ai Match */
+            ai_match: boolean;
             /** Album Id */
             album_id: string | null;
             /** Candidates */

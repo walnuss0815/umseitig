@@ -846,6 +846,8 @@
 	"review_source_period": "Albumzeitraum",
 	"review_source_envelope": "Umschlag, {source}",
 	"review_source_lookup": "Ortsdatenbank",
+	"review_source_places": "deine Orte",
+	"review_source_ai": "KI",
 	"review_source_none": "unbekannt",
 	"review_agree": "beide Leser stimmen überein",
 	"review_original": "Gelesen als: {text}",

@@ -79,9 +79,14 @@ export function originalText(s: Pick<SuggestionOut, 'field' | 'value' | 'origin'
 // Both readers read the same date.
 export const agrees = (s: Pick<SuggestionOut, 'value'>) => valueOf(s).agreement === true;
 
-export function sourceText(s: Pick<SuggestionOut, 'origin' | 'sources' | 'album_id'>): string {
+export function sourceText(
+	s: Pick<SuggestionOut, 'origin' | 'sources' | 'album_id' | 'value' | 'ai_match'>
+): string {
 	if (s.origin === 'album_period') return m.review_source_period();
-	if (s.origin === 'lookup') return m.review_source_lookup();
+	if (s.ai_match) return m.review_source_ai();
+	if (s.origin === 'lookup') {
+		return valueOf(s).source === 'custom' ? m.review_source_places() : m.review_source_lookup();
+	}
 	if (s.sources.length === 0) return m.review_source_none();
 	return s.sources
 		.map((source) =>

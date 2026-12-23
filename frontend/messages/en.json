@@ -846,6 +846,8 @@
 	"review_source_period": "album period",
 	"review_source_envelope": "envelope, {source}",
 	"review_source_lookup": "place database",
+	"review_source_places": "your places",
+	"review_source_ai": "AI",
 	"review_source_none": "unknown",
 	"review_agree": "both readers agree",
 	"review_original": "Read as: {text}",

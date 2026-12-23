@@ -77,6 +77,10 @@ test('the source names the reader and its model, the period or the check', () =>
 	);
 	expect(sourceText(sug('date', date, { origin: 'album_period' }))).toBe('album period');
 	expect(sourceText(sug('place', {}, { origin: 'lookup', sources: [] }))).toBe('place database');
+	expect(sourceText(sug('place', { source: 'custom' }, { origin: 'lookup' }))).toBe('your places');
+	expect(
+		sourceText(sug('place', {}, { ai_match: true, sources: [reader(null, 'place_synonym')] }))
+	).toBe('AI');
 	expect(sourceText(sug('period', {}, { album_id: 'a', sources: [reader('reader_2', 'b')] }))).toBe(
 		'envelope, reader 2 (b)'
 	);
