@@ -1,3 +1,4 @@
+import dataclasses
 import errno
 import hashlib
 import os
@@ -92,6 +93,25 @@ def test_same_bytes_under_the_name_count_as_already_there(
     result = target.send(built(tmp_path), item(), folder, PHOTO)
     assert (result.state, result.file_name) == ("already_there", NAME)
     assert files(root) == [f"kids/Urlaub/{NAME}"]
+
+
+def test_the_earlier_try_of_this_item_is_replaced_but_nothing_else(
+    target: FolderTarget, root: Path, tmp_path: Path
+) -> None:
+    folder = target.prepare_album("Urlaub")
+    (folder / NAME).write_bytes(b"earlier try")
+    (folder / "1974-06-14_002.jpg").write_bytes(b"precious")
+    earlier = hashlib.sha1(b"earlier try", usedforsecurity=False).hexdigest()
+    new = dataclasses.replace(built(tmp_path), earlier_sha1=earlier)
+    result = target.send(new, item(), folder, PHOTO)
+    assert (result.state, result.file_name) == ("done", NAME)
+    assert (folder / NAME).read_bytes() == b"jpeg bytes"
+
+    other = dataclasses.replace(built(tmp_path, b"other"), earlier_sha1=earlier)
+    result = target.send(other, item("1974-06-14_002.jpg"), folder, PHOTO)
+    assert result.file_name == "1974-06-14_003.jpg"
+    assert (folder / "1974-06-14_002.jpg").read_bytes() == b"precious"
+    assert not [f for f in files(root) if ".tmp" in f]
 
 
 def test_a_crash_leaves_only_a_hidden_file_and_the_next_run_removes_it(

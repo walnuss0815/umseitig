@@ -36,6 +36,7 @@ from umseitig.models import (
     ExportTarget,
     Job,
     Photo,
+    PhotoSide,
     User,
     now,
 )
@@ -434,6 +435,33 @@ def test_restart_does_not_duplicate_files(
     db.expire_all()
     final = db.get(ExportRun, uuid.UUID(run["id"]))
     assert final is not None and final.state == "done"
+
+
+def test_restart_after_the_photo_changed_does_not_duplicate_files(
+    editor: TestClient,
+    db: Session,
+    target: ExportTarget,
+    make: Maker,
+    engine: Engine,
+    settings: Settings,
+) -> None:
+    ids = [make.photo().id for _ in range(3)]
+    run = start(editor, target, ids).json()
+    run_all(engine, settings, run["id"])
+    before = exported(settings)
+    # the worker died after the file was linked but before the item was saved; then the photo
+    # was cropped (as the crop backfill does), so the rebuild has other bytes
+    lost = items(db, run["id"])[1]
+    lost.state, lost.remote_id, lost.file_name = "waiting", None, "1974-06-16_002.jpg"
+    db.get(ExportRun, uuid.UUID(run["id"])).state = "running"  # type: ignore[union-attr]
+    side = db.scalars(select(PhotoSide).where(PhotoSide.photo_id == lost.photo_id)).one()
+    side.crop = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
+    db.commit()
+    run_all(engine, settings, run["id"])
+    assert exported(settings) == before
+    again = items(db, run["id"])[1]
+    assert (again.state, again.remote_id) == ("done", "kids/Ohne Album/1974-06-16_002.jpg")
+    assert sha(settings.export_dir / (again.remote_id or "")) == again.file_sha256
 
 
 def test_unreachable_target_leaves_the_items_alone(

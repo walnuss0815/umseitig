@@ -1,4 +1,5 @@
 import errno
+import hashlib
 import os
 import re
 import secrets
@@ -44,7 +45,8 @@ def _sync_folder(folder: Path) -> None:
 
 
 class FolderTarget:
-    """Writes final files under `UMSEITIG_EXPORT_DIR/<subfolder>/<album>/`, never over a file.
+    """Writes final files under `UMSEITIG_EXPORT_DIR/<subfolder>/<album>/`, never over a file
+    (except an unsaved earlier try of the same item, see `_place`).
 
     A file is written to a hidden `.<name>.<random>.tmp` in its folder, then hard-linked to its
     name: the link fails when the name is taken, and the final name never shows a half file. Where
@@ -130,7 +132,8 @@ class FolderTarget:
         """Gives `tmp` its final name: the planned one, or the next free number.
 
         Returns the path and whether it is new. A file with a wanted name and the very same bytes
-        means an earlier try got this far (or the photo is there already), so it is kept.
+        means an earlier try got this far (or the photo is there already), so it is kept. A file
+        with the bytes of this item's earlier build is replaced: the only file ever written over.
         """
         assert item.file_name is not None and item.album_name is not None  # noqa: S101
         for extra in range(MAX_TRIES):
@@ -143,6 +146,13 @@ class FolderTarget:
             except FileExistsError:
                 if self._same_bytes(final, built):
                     return final, False
+                if built.earlier_sha1 and self._sha1(final) == built.earlier_sha1:
+                    # this item's own file from a try that died before it was saved, and the
+                    # photo changed since: a new number would leave the old version behind.
+                    # shortcut: only the last try's bytes are known; a file of a try before that,
+                    # with the photo changed twice between kills, still gets a new number
+                    os.replace(tmp, final)
+                    return final, True
                 continue
             return final, True
         raise TargetError("no_free_name", item.file_name)
@@ -154,6 +164,17 @@ class FolderTarget:
             return path.stat().st_size == built.size and sha256_file(path) == built.sha256
         except OSError:
             return False  # a dangling link or unreadable file: the name is simply taken
+
+    @staticmethod
+    def _sha1(path: Path) -> str | None:
+        digest = hashlib.sha1(usedforsecurity=False)
+        try:
+            with path.open("rb") as file:
+                while chunk := file.read(1 << 20):
+                    digest.update(chunk)
+        except OSError:
+            return None
+        return digest.hexdigest()
 
     def _link(self, tmp: Path, final: Path) -> None:
         try:
