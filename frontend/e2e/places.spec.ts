@@ -208,6 +208,61 @@ test('Enter picks a match only after the arrow keys moved to it', async () => {
 	await expect(latitude()).toHaveValue('51.1');
 });
 
+test('the first arrow key keeps the first match; Enter while composing is left alone', async () => {
+	const created = await page.context().request.post('/api/v1/custom-places', {
+		headers: HEADERS,
+		data: { name: "Grandma's garden", aliases: [], latitude: 52.2, longitude: 18.0 }
+	});
+	expect(created.status()).toBe(201);
+	const garden = ((await created.json()) as { id: string }).id;
+	customPlaces.push(garden);
+	try {
+		await open();
+		await latitude().fill('');
+		await longitude().fill('');
+		// two prefix matches, the garden sorts first: ArrowDown then Enter takes it, not the second
+		await nameField().fill('Grandma');
+		await expect(option(HOUSE)).toBeVisible();
+		await page.keyboard.press('ArrowDown');
+		await page.keyboard.press('Enter');
+		await expect(nameField()).toHaveValue("Grandma's garden");
+		await expect(latitude()).toHaveValue('52.2');
+
+		// a second ArrowDown does move on
+		await nameField().fill('Grandma');
+		await expect(option(HOUSE)).toBeVisible();
+		await page.keyboard.press('ArrowDown');
+		await page.keyboard.press('ArrowDown');
+		await page.keyboard.press('Enter');
+		await expect(nameField()).toHaveValue(HOUSE);
+
+		// PageDown counts as moving, Enter then takes what it reached
+		await nameField().fill('Grandma');
+		await expect(option(HOUSE)).toBeVisible();
+		await page.keyboard.press('PageDown');
+		await page.keyboard.press('Enter');
+		await expect(nameField()).not.toHaveValue('Grandma');
+
+		// Enter of an input method that is composing is not ours: the list stays open
+		await nameField().fill('Grandma');
+		await expect(option(HOUSE)).toBeVisible();
+		const composing = await nameField().evaluate((input) => {
+			const event = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				isComposing: true,
+				bubbles: true,
+				cancelable: true
+			});
+			input.dispatchEvent(event);
+			return event.defaultPrevented;
+		});
+		expect(composing).toBe(false);
+		await expect(option(HOUSE)).toBeVisible();
+	} finally {
+		await page.context().request.delete(`/api/v1/custom-places/${garden}`, { headers: HEADERS });
+	}
+});
+
 test('a name that looks like a pair stays a name', async () => {
 	await open();
 	await latitude().fill('');

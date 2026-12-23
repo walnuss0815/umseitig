@@ -54,14 +54,30 @@
 	let open = $derived(found.length > 0 && document.activeElement?.id === nameId);
 	let selected = $state('');
 	// bits-ui highlights the first match as soon as the list opens and Enter would pick it; Enter
-	// counts as a pick only after the arrow keys moved through the list
+	// counts as a pick only after a navigation key moved through the list. The first ArrowDown or
+	// ArrowUp keeps the highlighted first match (it would move to the second or wrap to the last).
 	let navigated = false;
+	const MOVES = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'];
 
 	function keydown(event: KeyboardEvent, next: (event: KeyboardEvent) => void) {
-		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') navigated = true;
+		// an input method that is composing owns its keys
+		if (event.isComposing) return next(event);
 		if (event.key === 'Enter' && !navigated) {
 			open = false;
 			return;
+		}
+		if (MOVES.includes(event.key)) {
+			const first = !navigated;
+			navigated = true;
+			if (
+				first &&
+				(event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+				open &&
+				document.querySelector('[role="option"][data-highlighted]')
+			) {
+				event.preventDefault();
+				return;
+			}
 		}
 		next(event);
 	}
