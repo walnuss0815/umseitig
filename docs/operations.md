@@ -385,7 +385,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Use `docker compose up -d --build` to build the image from source instead of pulling it, and `docker compose up -d umseitig` if you [run without the model](#run-without-the-model). Check afterwards with `docker compose ps` that the container is healthy; the database is migrated when it has started. The image tag in `compose.yaml` is `1`: the newest 1.x release, so an update never crosses a major version by itself. `edge` is built from the main branch for people who want the newest changes; use `1.0.0` style tags to pin an exact release.
+Use `docker compose up -d --build` to build the image from source instead of pulling it, and `docker compose up -d umseitig` if you [run without the model](#run-without-the-model). Check afterwards with `docker compose ps` that the container is healthy; the database is migrated when it has started. The image tag in `compose.yaml` is `1`: the newest 1.x release, so an update never crosses a major version by itself. `edge` is built from the main branch for people who want the newest changes; use `1.0.0` style tags to pin an exact release. A new major release changes the tag in `compose.yaml` by hand (in the release pull request), release-please does not.
 
 The first update to a version with AI reading downloads about 5.6 GB in the new `models` service and uses up to 12 GB of memory (`UMSEITIG_MODELS_MEM_LIMIT`). The bundled reader is enabled at once, and the whole library is queued for reading one time, which takes long on a CPU. To update without it, see [Run without the model](#run-without-the-model) before you start.
 
