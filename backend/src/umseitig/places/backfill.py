@@ -89,13 +89,21 @@ def _queue(
             )
 
 
-def queue_completion(db: Session, target: Photo | Album) -> None:
+def queue_completion(db: Session, target: Photo | Album, version: int | None = None) -> None:
     """Queues the exact lookup of a saved name that has no coordinates, and with a reader and at
-    least one custom place the question which of them the name means."""
+    least one custom place the question which of them the name means.
+
+    `version` is the one the save is about to give the target: a job queued for the version before
+    it, and still running, would otherwise absorb this one."""
     if target.place_name and target.latitude is None:
         # a person is waiting for it: ahead of the analysis of a whole import
         _queue(
-            db, isinstance(target, Photo), target.id, target.version, _reader(db), Priority.IMPORT
+            db,
+            isinstance(target, Photo),
+            target.id,
+            target.version if version is None else version,
+            _reader(db),
+            Priority.IMPORT,
         )
 
 

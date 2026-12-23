@@ -378,7 +378,7 @@ def write_field(
     if old == new:
         return False
     if field == "place":
-        queue_completion(db, photo)
+        queue_completion(db, photo, photo.version + 1)  # every caller bumps it after
     # an undo lands here too: the restored value has no known origin, so it counts as typed
     record_person_write(db, photo.id, field, new, user_id, origin)
     return True

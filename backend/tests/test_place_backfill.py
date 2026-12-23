@@ -193,7 +193,7 @@ def test_saving_a_name_without_coordinates_queues_its_completion(
 ) -> None:
     editor = login_as("editor")
     photo = photo_with(db, settings, None)
-    key = f"suggest:place:{photo.id}:{photo.version}"
+    key = f"suggest:place:{photo.id}:{photo.version + 1}"
     r = editor.patch(
         f"/api/v1/photos/{photo.id}", json={"version": photo.version, "place": {"name": "Breslau"}}
     )
