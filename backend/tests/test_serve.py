@@ -13,7 +13,7 @@ import httpx2
 import pytest
 
 from umseitig.config import Settings
-from umseitig.serve import serve, uvicorn_kwargs
+from umseitig.serve import _reap_orphans, serve, uvicorn_kwargs
 
 
 def test_serve_stops_with_clear_message_when_data_dir_not_writable(settings: Settings) -> None:
@@ -34,6 +34,20 @@ def test_serve_warns_when_the_place_database_is_missing(
         serve(settings, with_worker=False)
     assert "UMSEITIG_PLACES_DB" in caplog.text
     assert str(settings.places_db) in caplog.text
+
+
+def test_reap_orphans_waits_for_dead_children_but_not_the_worker() -> None:
+    def dead_child() -> subprocess.Popen[bytes]:
+        child = subprocess.Popen([sys.executable, "-c", "pass"])  # noqa: S603
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)  # dead, not yet reaped
+        return child
+
+    worker, orphan = dead_child(), dead_child()
+    _reap_orphans(keep=worker.pid)
+    with pytest.raises(ChildProcessError):
+        os.waitpid(orphan.pid, os.WNOHANG)
+    assert os.waitpid(worker.pid, os.WNOHANG)[0] == worker.pid
+    _reap_orphans(keep=None)  # no child left
 
 
 def test_uvicorn_kwargs_without_trusted_proxies(settings: Settings) -> None:

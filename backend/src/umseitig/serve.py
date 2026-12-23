@@ -4,6 +4,7 @@ import os
 import signal
 import sys
 import threading
+from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -50,6 +51,18 @@ def _worker_main(settings: dict[str, Any]) -> None:
         ai.join(STOP_GRACE)
 
 
+def _reap_orphans(keep: int | None) -> None:
+    """Reaps the dead children other than `keep`: as PID 1, the decode children a crashed worker
+    left behind are ours, and nobody else waits for them. The worker is joined, not reaped here."""
+    try:
+        for task in Path(f"/proc/{os.getpid()}/task").iterdir():
+            for pid in map(int, (task / "children").read_text().split()):
+                if pid != keep:
+                    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG)  # reaps it only if dead
+    except OSError:
+        pass  # gone meanwhile, or no /proc
+
+
 def _supervise(settings: Settings, stopping: threading.Event) -> None:
     ctx = multiprocessing.get_context("spawn")
     process = None
@@ -60,6 +73,8 @@ def _supervise(settings: Settings, stopping: threading.Event) -> None:
             process.start()
             while process.is_alive() and not stopping.is_set():
                 process.join(0.5)
+                if os.getpid() == 1:
+                    _reap_orphans(process.pid)
             if not stopping.is_set():
                 log.error("worker exited with code %s; restarting", process.exitcode)
                 stopping.wait(RESTART_PAUSE)
