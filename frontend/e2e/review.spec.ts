@@ -40,6 +40,19 @@ const progressText = async (p: Page) => {
 	const text = (await p.getByTestId('review-progress').textContent()) ?? '';
 	return Number(/\d+/.exec(text)?.[0]);
 };
+// While a preview renders, review-front/-back are placeholders that the loaded image replaces:
+// measure only after both images are there.
+const imagesLoaded = async (p: Page) => {
+	for (const side of ['review-front', 'review-back'])
+		await expect
+			.poll(() =>
+				p
+					.locator(`img[data-testid="${side}"]`)
+					.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)
+					.catch(() => false)
+			)
+			.toBe(true);
+};
 const overflows = (p: Page) =>
 	p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 
@@ -229,6 +242,7 @@ test('the photo page and the review fit 1024×720 with the most suggestions', as
 		await page.keyboard.press('j'); // seeded photo 7 comes first in grid order
 		await page.keyboard.press('j'); // photo 0: six suggestions, four place candidates
 		await expect(page.getByTestId('rotation-preview')).toBeVisible();
+		await imagesLoaded(page);
 		expect(await fits(), `review ${size.width}`).toBe(true);
 		const first = page.getByTestId('suggestion').first();
 		for (const id of ['accept', 'edit', 'ignore'])
@@ -393,8 +407,7 @@ test('on a phone the buttons decide and a swipe only moves', async () => {
 	// accept the album's notes with the button, then look at a photo
 	await page.getByTestId('accept').first().click();
 	await progress(page, 1, total);
-	await expect(page.getByTestId('review-front')).toBeVisible();
-	await expect(page.getByTestId('review-back')).toBeVisible();
+	await imagesLoaded(page);
 
 	// front above back, no sideways scrolling, targets of 44 px
 	const front = (await page.getByTestId('review-front').boundingBox())!;
