@@ -55,6 +55,14 @@
 			text: () => m.about_gemma()
 		},
 		{
+			id: 'maplibre',
+			name: 'MapLibre GL JS',
+			licence: 'BSD-3-Clause',
+			url: 'https://maplibre.org/',
+			licenceUrl: 'https://github.com/maplibre/maplibre-gl-js/blob/main/LICENSE.txt',
+			text: () => m.about_maplibre()
+		},
+		{
 			id: 'webdav',
 			name: 'hacdias/webdav',
 			licence: 'MIT',

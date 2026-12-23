@@ -3,6 +3,7 @@
 	import { onDestroy } from 'svelte';
 	import type { CustomPlaceOut, CustomPlaceSaved } from '#lib/api/client.js';
 	import CustomPlaceDialog from '#lib/components/places/CustomPlaceDialog.svelte';
+	import MapPickButton from '#lib/components/places/MapPickButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -10,6 +11,7 @@
 	import { parsePair, placeProblem } from '#lib/photos/fields.js';
 	import { saveAlias } from '#lib/places/alias.js';
 	import { createLookup } from '#lib/places/lookup.svelte.js';
+	import type { PickedPoint } from '#lib/places/mapSettings.js';
 	import { pick } from '#lib/places/pick.js';
 	import { candidateText } from '#lib/review/format.js';
 
@@ -121,6 +123,12 @@
 		name = saved.name;
 		latitude = String(saved.latitude);
 		longitude = String(saved.longitude);
+		alias = null;
+		lookup.clear();
+	}
+
+	function used(point: PickedPoint) {
+		({ name, latitude, longitude } = point);
 		alias = null;
 		lookup.clear();
 	}
@@ -244,6 +252,9 @@
 		<p id={problemId} role="alert" class="text-sm text-destructive">
 			{problem === 'pair' ? m.bulk_place_pair() : m.bulk_place_range()}
 		</p>
+	{/if}
+	{#if !readonly}
+		<MapPickButton {latitude} {longitude} {name} onuse={used} />
 	{/if}
 </div>
 

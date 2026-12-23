@@ -489,6 +489,16 @@ The defaults of these arguments in the `Dockerfile` pin the asset shipped with t
 
 Saved place names without coordinates are completed in the background: the worker runs one pass (`places.backfill`) at the first start and again after a custom place is created, gets an alias or changes its name or aliases. The pass only queues lookups and, with a reader enabled, the question which custom place a name means; every result is a suggestion that someone accepts in the review.
 
+## Map
+
+The place picker ("Pick on map", "Auf der Karte wählen") shows a map next to its search and coordinate fields. It is drawn in the browser with [MapLibre GL JS](https://maplibre.org/) from vector tiles. Admins switch it on or off and set the style addresses under Admin → Map (Verwaltung → Karte): one style for the light and one for the dark theme, each the address of a MapLibre `style.json` starting with `https://`. The defaults are the OpenFreeMap styles `https://tiles.openfreemap.org/styles/liberty` and `https://tiles.openfreemap.org/styles/dark`.
+
+- **Privacy:** the browser, not the server, loads the style, tiles, glyphs and sprites from the hosts named in the style. Those hosts learn the visitor's IP address and, by the tiles asked for, the area of the map that is viewed. Nothing else is sent, and the picker loads nothing before it opens. Switch the map off to avoid this; the picker then still searches places and takes coordinates.
+- **OpenFreeMap** needs no key and has no limit for normal use, but no service level either. Map data is © OpenMapTiles, © OpenStreetMap contributors; the map shows this attribution.
+- **Self-hosted tiles:** run your own tile server (for example [OpenFreeMap](https://github.com/hyperknot/openfreemap), Protomaps or a tileserver with OpenMapTiles data) and put the addresses of its styles under Admin → Map. The style must be reachable from the browsers of your users and must allow cross-origin requests. Addresses with `http://`, with a user name or password, or with spaces are refused.
+- **No map without WebGL2:** a browser without WebGL2, a style that cannot be loaded, or the switch off all show the note "The map is not available here" and the search and coordinate fields.
+- **Content-Security-Policy:** Umseitig sets none today. If you add one in front of it, allow the hosts of the style, tiles, glyphs and sprites in `connect-src` and the sprites in `img-src`, and `worker-src 'self'` (the map worker is part of the app and loaded from a file, so `blob:` is not needed).
+
 ## Export targets
 
 Every exported photo is a JPEG with its caption, date, place and tags written into the file (ExifTool is part of the image). The album is not written into the file: it only decides the folder of a folder target and the Immich album. Admins add targets under Admin → Export targets (Verwaltung → Exportziele) and set the file name pattern (`{date}_{number}.jpg` by default) and the description template under Admin → Export settings (Verwaltung → Export-Einstellungen). How editors use them is in the [User guide](user-guide.md#export).
@@ -542,4 +552,5 @@ The same list is in [NOTICE](../NOTICE) and on the About page of the app.
 - [ExifTool](https://exiftool.org/), Artistic-1.0 or GPL-1.0+: writes the metadata of exported photos. It is the unmodified Debian package `libimage-exiftool-perl` (see `/usr/share/doc/libimage-exiftool-perl/copyright` in the image). Umseitig runs it as a separate program and does not link to it.
 - [llama.cpp](https://github.com/ggml-org/llama.cpp), MIT: the official image runs as the separate `models` container, not part of the Umseitig image.
 - [Gemma 4 E4B](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF) (GGUF files by unsloth), Apache-2.0 ([Gemma terms](https://ai.google.dev/gemma/docs/gemma_4_license)): downloaded by the `models` container on first start, not part of the Umseitig image.
+- [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js), BSD-3-Clause: draws the map of the place picker in the browser; map data © OpenMapTiles, © OpenStreetMap contributors is shown on the map.
 - [hacdias/webdav](https://github.com/hacdias/webdav), MIT: the optional `webdav` profile runs its official image as a separate container.

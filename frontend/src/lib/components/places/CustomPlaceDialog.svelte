@@ -8,11 +8,13 @@
 	} from '#lib/api/client.js';
 	import AreaField from '#lib/components/AreaField.svelte';
 	import Field from '#lib/components/Field.svelte';
+	import MapPickButton from '#lib/components/places/MapPickButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { errorText } from '#lib/errors.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { parseCoordinate, placeProblem } from '#lib/photos/fields.js';
+	import type { PickedPoint } from '#lib/places/mapSettings.js';
 
 	// Creates a custom place, or edits `place`. `old` is what the place was before an edit: the
 	// photos that use it are changed from that.
@@ -148,6 +150,13 @@
 					autocomplete="off"
 				/>
 			</div>
+			<!-- a search result must not rename the place: only the point is taken -->
+			<MapPickButton
+				{latitude}
+				{longitude}
+				{name}
+				onuse={(point: PickedPoint) => ({ latitude, longitude } = point)}
+			/>
 			{#if error}
 				<p role="alert" class="text-sm text-destructive">{error}</p>
 			{/if}

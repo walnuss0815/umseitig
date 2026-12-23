@@ -40,6 +40,13 @@ Gemma 4
   of the Umseitig image. Copyright Google DeepMind, Apache-2.0.
   https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF
 
+MapLibre GL JS
+  maplibre-gl, Copyright (c) MapLibre contributors, BSD-3-Clause License. It is
+  bundled into the web app and loaded when the place picker opens.
+  https://github.com/maplibre/maplibre-gl-js
+  The map shows map data (c) OpenMapTiles and (c) OpenStreetMap contributors
+  with the default OpenFreeMap styles; the style names its own attribution.
+
 hacdias/webdav
   The optional `webdav` profile of the Compose file runs the official image
   ghcr.io/hacdias/webdav as a separate container. It is not part of the

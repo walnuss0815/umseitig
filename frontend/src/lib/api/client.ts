@@ -68,6 +68,7 @@ export type Candidate = components['schemas']['Candidate'];
 export type CustomPlaceOut = components['schemas']['CustomPlaceOut'];
 export type CustomPlaceSaved = components['schemas']['CustomPlaceSaved'];
 export type OldPlace = components['schemas']['OldPlace'];
+export type MapSettings = components['schemas']['MapSettings'];
 export type AlbumRef = components['schemas']['AlbumRef'];
 export type ReaderOut = components['schemas']['ReaderOut'];
 export type ReaderIn = components['schemas']['ReaderIn'];

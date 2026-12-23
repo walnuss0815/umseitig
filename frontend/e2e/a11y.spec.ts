@@ -73,6 +73,7 @@ const ROUTES = [
 	'/admin/targets',
 	'/admin/export',
 	'/admin/ai',
+	'/admin/map',
 	'/admin/signin',
 	'/about'
 ];
@@ -209,5 +210,20 @@ test('the dialogs of the places page are accessible', async ({}, testInfo) => {
 		}
 	} finally {
 		await admin.request.delete(`/api/v1/custom-places/${id}`, { headers: HEADERS });
+	}
+});
+
+// eslint-disable-next-line no-empty-pattern -- Playwright wants a destructured first argument
+test('the map picker dialog is accessible without the map', async ({}, testInfo) => {
+	for (const viewport of [DESKTOP, PHONE]) {
+		const page = await admin.newPage();
+		await page.setViewportSize(viewport);
+		// the map code never loads: the picker shows its search and coordinate fields
+		await page.route('**/*maplibre*', (route) => route.abort());
+		await open(page, `/photos/${ids.photoId}`);
+		await page.getByRole('button', { name: m.map_pick, exact: true }).click();
+		await expect(page.getByText(m.map_unavailable, { exact: true })).toBeVisible();
+		await expectAccessible(page, testInfo, `map picker ${viewport.width}`);
+		await page.close();
 	}
 });

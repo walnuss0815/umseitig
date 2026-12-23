@@ -541,3 +541,106 @@ test('a duplicate name is refused', async () => {
 	await dialog.getByRole('button', { name: m.save, exact: true }).click();
 	await expect(dialog.getByRole('alert')).toHaveText(m.error_place_name_taken);
 });
+
+async function setMap(enabled: boolean) {
+	await page.goto('/admin/map');
+	const toggle = page.getByRole('switch', { name: m.map_enabled });
+	await expect(toggle).toBeVisible();
+	if ((await toggle.isChecked()) !== enabled) await toggle.click();
+	await page.getByRole('button', { name: m.save, exact: true }).click();
+	await expect
+		.poll(
+			async () =>
+				((await (await request().get('/api/v1/settings/map')).json()) as { enabled: boolean })
+					.enabled
+		)
+		.toBe(enabled);
+}
+
+async function openPicker() {
+	await open();
+	await latitude().fill('');
+	await longitude().fill('');
+	await page.getByRole('button', { name: m.map_pick, exact: true }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText(m.map_unavailable, { exact: true })).toBeVisible();
+	return dialog;
+}
+
+test('with the map off the picker still searches and takes coordinates', async () => {
+	await setMap(false);
+	try {
+		const loaded: string[] = [];
+		page.on('request', (r) => /maplibre/.test(r.url()) && loaded.push(r.url()));
+		await open();
+		await nameField().fill('Bei Oma');
+		await latitude().fill('');
+		await longitude().fill('');
+		await page.getByRole('button', { name: m.map_pick, exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByText(m.map_unavailable, { exact: true })).toBeVisible();
+		const search = dialog.getByLabel(m.map_search, { exact: true });
+		const use = dialog.getByRole('button', { name: m.map_use_point, exact: true });
+
+		// an exact alias keeps the name of the field
+		await search.fill("Oma's");
+		await dialog.getByRole('button', { name: HOUSE }).click();
+		await use.click();
+		await expect(dialog).toHaveCount(0);
+		await expect(nameField()).toHaveValue('Bei Oma');
+		await expect(latitude()).toHaveValue('51.1');
+		await expect(longitude()).toHaveValue('17');
+
+		// a prefix match takes the name that matched
+		await page.getByRole('button', { name: m.map_pick, exact: true }).click();
+		await search.fill('Grand');
+		await dialog.getByRole('button', { name: HOUSE }).click();
+		await use.click();
+		await expect(dialog).toHaveCount(0);
+		await expect(nameField()).toHaveValue(HOUSE);
+		await expect(latitude()).toHaveValue('51.1');
+
+		// a pair in the search box sets the point and leaves the name alone
+		await page.getByRole('button', { name: m.map_pick, exact: true }).click();
+		await search.fill('48.2, 16.37');
+		await use.click();
+		await expect(dialog).toHaveCount(0);
+		await expect(nameField()).toHaveValue(HOUSE);
+		await expect(latitude()).toHaveValue('48.2');
+		await expect(longitude()).toHaveValue('16.37');
+		expect(loaded).toEqual([]);
+	} finally {
+		await setMap(true);
+	}
+});
+
+test('a failing map import falls back', async () => {
+	await page.route('**/*maplibre*', (route) => route.abort());
+	try {
+		const dialog = await openPicker();
+		await dialog.getByLabel(m.photopage_latitude, { exact: true }).fill('12.5');
+		await dialog.getByLabel(m.photopage_longitude, { exact: true }).fill('-3');
+		await dialog.getByRole('button', { name: m.map_use_point, exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(latitude()).toHaveValue('12.5');
+		await expect(longitude()).toHaveValue('-3');
+	} finally {
+		await page.unroute('**/*maplibre*');
+	}
+});
+
+test('only https styles are saved', async () => {
+	await page.goto('/admin/map');
+	const light = page.getByLabel(m.map_light_style, { exact: true });
+	const saved = await light.inputValue();
+	await light.fill('http://x/style.json');
+	await page.getByRole('button', { name: m.save, exact: true }).click();
+	await expect(
+		page.getByRole('alert').filter({ hasText: m.error_style_url_not_https })
+	).toBeVisible();
+	const now = (await (await request().get('/api/v1/settings/map')).json()) as {
+		light_style: string;
+	};
+	expect(now.light_style).toBe(saved);
+	expect(now.light_style).toMatch(/^https:\/\//);
+});
