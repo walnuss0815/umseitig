@@ -52,7 +52,7 @@ from umseitig.models import (
     User,
 )
 from umseitig.models import now as utcnow
-from umseitig.places.backfill import queue_completion
+from umseitig.places.backfill import probe_once, queue_completion
 from umseitig.storage.previews import rerender
 
 PAGE = 120
@@ -466,27 +466,28 @@ def bulk_edit(db: Session, user: User, body: BulkIn, batch: uuid.UUID | None = N
     if stale:
         raise refuse(409, "version_conflict", photo_ids=_ids(stale))
     batch = batch or uuid.uuid4()
-    for item in sorted(body.items, key=lambda i: i.photo_id):
-        photo = photos[item.photo_id]
-        edits: dict[str, Any] = {}
-        if "date_text" in sent:
-            edits["date_text"] = ops.date_text
-        if "place" in sent:
-            edits["place"] = (ops.place or PlaceIn()).value()
-        if ops.add_tags or ops.remove_tags:
-            drop = {tag_key(n) for n in ops.remove_tags or []}
-            keep = [t.name for t in photo.tags if t.name_key not in drop]
-            edits["tags"] = [*keep, *(ops.add_tags or [])]
-        if touched_albums:
-            current = {uuid.UUID(a) for a in field_value(photo, "albums")}
-            edits["albums"] = (current | ({ops.add_album} if ops.add_album else set())) - (
-                {ops.remove_album} if ops.remove_album else set()
-            )
-        if ops.rotation_delta:
-            edits["rotation_delta"] = ops.rotation_delta
-        if ops.trash:
-            edits["trash"] = True
-        edit_photo(db, user, photo, edits, batch)
+    with probe_once(db):
+        for item in sorted(body.items, key=lambda i: i.photo_id):
+            photo = photos[item.photo_id]
+            edits: dict[str, Any] = {}
+            if "date_text" in sent:
+                edits["date_text"] = ops.date_text
+            if "place" in sent:
+                edits["place"] = (ops.place or PlaceIn()).value()
+            if ops.add_tags or ops.remove_tags:
+                drop = {tag_key(n) for n in ops.remove_tags or []}
+                keep = [t.name for t in photo.tags if t.name_key not in drop]
+                edits["tags"] = [*keep, *(ops.add_tags or [])]
+            if touched_albums:
+                current = {uuid.UUID(a) for a in field_value(photo, "albums")}
+                edits["albums"] = (current | ({ops.add_album} if ops.add_album else set())) - (
+                    {ops.remove_album} if ops.remove_album else set()
+                )
+            if ops.rotation_delta:
+                edits["rotation_delta"] = ops.rotation_delta
+            if ops.trash:
+                edits["trash"] = True
+            edit_photo(db, user, photo, edits, batch)
     db.flush()
     return BulkResult(
         batch_id=batch,

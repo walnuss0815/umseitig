@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -16,13 +18,29 @@ MARKER = "places.backfill_done"
 CHUNK = 500
 
 
+@contextmanager
+def probe_once(db: Session) -> Iterator[None]:
+    """Within it, the reader is looked up once, however many names are completed (a bulk edit)."""
+    db.info["place_reader"] = {}
+    try:
+        yield
+    finally:
+        del db.info["place_reader"]
+
+
 def _reader(db: Session) -> str | None:
     """The reader that would ask which custom place a name means: none without a custom place."""
-    if db.scalar(select(CustomPlace.id).limit(1)) is None:
-        return None
-    return db.scalar(
-        select(AiReader.slot).where(AiReader.enabled.is_(True)).order_by(AiReader.slot).limit(1)
-    )
+    cache: dict[str, str | None] | None = db.info.get("place_reader")
+    if cache is not None and "slot" in cache:
+        return cache["slot"]
+    slot = None
+    if db.scalar(select(CustomPlace.id).limit(1)) is not None:
+        slot = db.scalar(
+            select(AiReader.slot).where(AiReader.enabled.is_(True)).order_by(AiReader.slot).limit(1)
+        )
+    if cache is not None:
+        cache["slot"] = slot
+    return slot
 
 
 def _queue(

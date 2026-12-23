@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, func, select
+from sqlalchemy import Engine, event, func, select
 from sqlalchemy.orm import Session, SessionTransaction
 
 from tests.jobhelpers import queued
@@ -336,3 +336,29 @@ def test_moving_or_deleting_a_place_refreshes_its_open_suggestions(
     run_album(db, album)
     assert suggestions(db, photo, "place") == []
     assert suggestions(db, album, "place") == []
+
+
+def test_a_bulk_place_edit_looks_for_the_reader_once(
+    db: Session, settings: Settings, login_as: Callable[[str], TestClient]
+) -> None:
+    add_custom(db, "Oma")
+    add_reader(db)
+    photos = [photo_with(db, settings, None) for _ in range(4)]
+    items = [{"photo_id": str(p.id), "version": p.version} for p in photos]
+    probes: list[str] = []
+
+    def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        if statement.startswith("SELECT") and "FROM custom_place" in statement:
+            probes.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", count)
+    try:
+        r = login_as("editor").post(
+            "/api/v1/photos/bulk", json={"items": items, "set": {"place": {"name": "Breslau"}}}
+        )
+    finally:
+        event.remove(Engine, "before_cursor_execute", count)
+    assert r.status_code == 200, r.text
+    assert len(queued(db, "suggest.photo")) == 4
+    assert len(queued(db, "ai.place_synonyms")) == 4
+    assert len(probes) == 1
