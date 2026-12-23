@@ -103,6 +103,61 @@ test('photos beyond the limit of the suggestion list are fetched when they are s
 	expect(session.entries[1].open?.map((s) => s.id)).toEqual(['s2', 's3']);
 });
 
+// the grid order in two pages: p1 and p2, then p3 once `release` is called; the list of
+// suggestions is cut off, so p3 is known only from the order
+function twoPages() {
+	open.p1 = Array.from({ length: 1000 }, (_, i) => sug(`x${i}`, 'p1'));
+	open.p3 = [sug('s4', 'p3')];
+	versions.p3 = 1;
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	const rest = get.getMockImplementation()!;
+	get.mockImplementation((path, options) => {
+		if (path === '/suggestions' && !options.params.query?.photo_id) {
+			return ok(Object.values(open).flat().slice(0, 1000));
+		}
+		if (path !== '/photos') return rest(path, options);
+		if (!options.params.query?.cursor) {
+			return ok({ items: [{ id: 'p1' }, { id: 'p2' }], next_cursor: 'c2' });
+		}
+		return gate.then(() => ok({ items: [{ id: 'p3' }], next_cursor: null }));
+	});
+	return release;
+}
+
+test('the review starts on the first page and the rest of the queue follows', async () => {
+	const release = twoPages();
+	const session = new ReviewSession();
+	await session.load(null);
+	expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2']);
+	expect(session.photo?.id).toBe('p1');
+	expect(session.more).toBe(true);
+
+	release();
+	await vi.waitFor(() => expect(session.entries.map((e) => e.key)).toEqual(['p1', 'p2', 'p3']));
+	expect(session.more).toBe(false);
+	expect(session.entry?.key).toBe('p1');
+});
+
+test('the queue is not finished while pages are still coming', async () => {
+	const release = twoPages();
+	const session = new ReviewSession();
+	await session.load(null);
+	session.entries = session.entries.map(({ key }) => ({ key, open: [] }));
+	expect(session.finished).toBe(false);
+	release();
+	await vi.waitFor(() => expect(session.more).toBe(false));
+});
+
+test('a reload stays on a photo beyond the first page', async () => {
+	const release = twoPages();
+	release();
+	const session = new ReviewSession();
+	await session.load(null, 'p3');
+	expect(session.entry?.key).toBe('p3');
+	expect(session.photo?.id).toBe('p3');
+});
+
 test('moving along the queue never saves anything', async () => {
 	const session = new ReviewSession();
 	await session.load(null);

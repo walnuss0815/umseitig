@@ -157,6 +157,36 @@ test('the open suggestions filter lists the photos and starts the review', async
 	await other.close();
 });
 
+test('the review shows its first photo before the later pages of the queue arrive', async () => {
+	const page = await editor.newPage();
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	let held = 0;
+	// the grid order in two pages: the first photo, then the others once `release` is called
+	await page.route(/\/api\/v1\/photos\?.*open_suggestions=true/, async (route) => {
+		const url = new URL(route.request().url());
+		const cursor = url.searchParams.get('cursor');
+		url.searchParams.delete('cursor');
+		const all = (await (await route.fetch({ url: url.toString() })).json()) as {
+			items: unknown[];
+		};
+		if (cursor) {
+			held++;
+			await gate;
+			return route.fulfill({ json: { items: all.items.slice(1), next_cursor: null } });
+		}
+		return route.fulfill({ json: { items: all.items.slice(0, 1), next_cursor: 'rest' } });
+	});
+	await page.goto('/review');
+	await expect(page.getByTestId('review-position')).toBeVisible();
+	await expect(page.getByTestId('review-front')).toBeVisible();
+	expect(held).toBe(1);
+	await expect(page.getByTestId('review-finished')).toHaveCount(0);
+	release();
+	await progress(page, 0, COUNT + 4);
+	await page.close();
+});
+
 test('fixed numbers: place is 3 on two photos and in both screens', async () => {
 	const page = await editor.newPage();
 	await page.setViewportSize(DESKTOP);

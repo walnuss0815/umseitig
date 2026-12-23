@@ -38,11 +38,19 @@ export class ReviewSession {
 	loading = $state(true);
 	failed = $state(false);
 	busy = $state(false);
+	// more photos of the queue are still being fetched
+	more = $state(false);
 	// what happened last, for the live region
 	notice = $state('');
 	conflict = $state<Conflict | null>(null);
 
 	#albumId: string | null = null;
+	// what the queue is built from, as far as it is fetched
+	#ids: string[] = [];
+	#wanted: SuggestionOut[] = [];
+	#cut = false;
+	// the number of the latest load: the paging of an older one stops
+	#loads = 0;
 	// a slow answer of an entry the person has left is dropped
 	#shown = 0;
 
@@ -56,57 +64,91 @@ export class ReviewSession {
 		return reviewed(this.entries);
 	}
 	get finished() {
-		return this.entries.length > 0 && this.reviewed === this.entries.length;
+		return !this.more && this.entries.length > 0 && this.reviewed === this.entries.length;
 	}
 
 	async load(albumId: string | null, keep: string | null = null) {
 		this.#albumId = albumId;
+		const loaded = ++this.#loads;
 		this.loading = true;
 		this.failed = false;
+		this.more = false;
+		let cursor: string | null;
 		try {
-			const [album, order, suggestions] = await Promise.all([
+			const [album, first, suggestions] = await Promise.all([
 				albumId ? api.GET('/albums/{album_id}', { params: { path: { album_id: albumId } } }) : null,
-				this.#order(albumId),
+				this.#page(albumId, null),
 				api.GET('/suggestions', {
 					params: {
 						query: { state: 'open', limit: LIMIT, ...(albumId ? { album_id: albumId } : {}) }
 					}
 				})
 			]);
-			if (!suggestions.data || (album && !album.data) || !order) throw new Error('load');
+			if (!suggestions.data || (album && !album.data) || !first) throw new Error('load');
 			this.album = album?.data ?? null;
 			// the albums of other photos have their own review
-			const wanted = albumId ? suggestions.data : suggestions.data.filter((s) => s.photo_id);
-			this.entries = buildQueue(order, wanted, suggestions.data.length >= LIMIT);
+			this.#wanted = albumId ? suggestions.data : suggestions.data.filter((s) => s.photo_id);
+			this.#cut = suggestions.data.length >= LIMIT;
+			this.#ids = first.items.map((item) => item.id);
+			cursor = first.next_cursor;
+			this.entries = buildQueue(this.#ids, this.#wanted, this.#cut);
 		} catch {
 			this.failed = true;
 			this.loading = false;
 			return;
 		}
+		// Only the first page is awaited; the person sees the first photo while the rest comes in.
+		this.more = cursor !== null;
+		const rest = this.#rest(cursor, loaded);
+		// a photo beyond the first page is looked for before the queue is shown
+		if (keep && !this.entries.some((entry) => entry.key === keep)) await rest;
+		if (loaded !== this.#loads) return;
 		const at = this.entries.findIndex((entry) => entry.key === keep);
 		this.loading = false;
 		await this.go(Math.max(at, 0));
 	}
 
-	async #order(albumId: string | null): Promise<string[] | null> {
-		const ids: string[] = [];
-		let cursor: string | null = null;
-		do {
-			const { data }: { data?: PhotoPage } = await api.GET('/photos', {
-				params: {
-					query: {
-						open_suggestions: true,
-						limit: PAGE,
-						cursor,
-						...(albumId ? { album_id: albumId } : {})
-					}
+	async #page(albumId: string | null, cursor: string | null): Promise<PhotoPage | null> {
+		const { data } = await api.GET('/photos', {
+			params: {
+				query: {
+					open_suggestions: true,
+					limit: PAGE,
+					cursor,
+					...(albumId ? { album_id: albumId } : {})
 				}
-			});
-			if (!data) return null;
-			ids.push(...data.items.map((item) => item.id));
-			cursor = data.next_cursor;
-		} while (cursor);
-		return ids;
+			}
+		});
+		return data ?? null;
+	}
+
+	// The pages after the first one, each added to the queue as it arrives. A newer load ends this.
+	async #rest(cursor: string | null, loaded: number) {
+		while (cursor !== null) {
+			const page = await this.#page(this.#albumId, cursor).catch(() => null);
+			if (loaded !== this.#loads) return;
+			if (!page) {
+				toast.error(m.error_unknown());
+				break;
+			}
+			this.#ids.push(...page.items.map((item) => item.id));
+			cursor = page.next_cursor;
+			this.#merge();
+		}
+		this.more = false;
+	}
+
+	// The queue with the photos known so far, on the same entry, keeping what was fetched for them.
+	#merge() {
+		const key = this.entry?.key;
+		const known = Object.fromEntries(this.entries.map((entry) => [entry.key, entry]));
+		this.entries = buildQueue(this.#ids, this.#wanted, this.#cut).map(
+			(entry) => known[entry.key] ?? entry
+		);
+		this.index = Math.max(
+			this.entries.findIndex((entry) => entry.key === key),
+			0
+		);
 	}
 
 	// Shows the entry at `index`, with the photo and the suggestions as they are now.
