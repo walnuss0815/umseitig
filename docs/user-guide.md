@@ -219,7 +219,7 @@ For each suggestion choose:
 - **Edit (Bearbeiten)**: change the value, then **Save (Speichern)**.
 - **Ignore (Ignorieren)**: the suggestion is dropped and does not come back unless a new reading gives a different value.
 
-**Accept all (Alle übernehmen)** accepts all suggestions of the photo, **Ignore all (Alle ignorieren)** ignores them all. For a place, you may be asked **Which place? (Welcher Ort?)** when several places have that name; the choice shows the region and the number of inhabitants. Every choice keeps the name as it was read and only adds the coordinates of the chosen place; **Name only, without coordinates (Nur der Name, ohne Koordinaten)** adds none.
+**Accept all (Alle übernehmen)** accepts all suggestions of the photo (or of the album), **Ignore all (Alle ignorieren)** ignores them all. Accept all never takes a place the AI matched to one of your own places, nor a **Which place? (Welcher Ort?)** question, and none that would replace a value you set: each of those needs its own accept. For a place, you may be asked **Which place? (Welcher Ort?)** when several places have that name; the choice shows the region and the number of inhabitants. Every choice keeps the name as it was read and only adds the coordinates of the chosen place; **Name only, without coordinates (Nur der Name, ohne Koordinaten)** adds none.
 
 On a computer use the keys in [Keyboard shortcuts](#keyboard-shortcuts). On a phone, swipe to the next or previous photo and use the buttons to accept and ignore. A swipe alone never saves anything.
 
