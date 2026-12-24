@@ -332,12 +332,19 @@ def test_jobs_wait_while_the_server_is_off_and_continue_by_themselves(
     thread.start()
     try:
         deadline = time.monotonic() + 30
-        while not fake.attempts and time.monotonic() < deadline:
+        # more than one try, with the delay growing
+        while fake.attempts < 2 and time.monotonic() < deadline:
             time.sleep(0.05)
-        time.sleep(1)  # more than one try, with the delay growing
-        db.expire_all()
-        assert readings(db) == []
-        assert {j.state for j in ai_jobs(db)} == {"queued"}
+        # a job is `running` while it makes its try: wait until it is held back again
+        states: set[str] = set()
+        while time.monotonic() < deadline:
+            assert readings(db) == []
+            states = {j.state for j in ai_jobs(db)}
+            assert states <= {"queued", "running"}
+            if states == {"queued"}:
+                break
+            time.sleep(0.02)
+        assert states == {"queued"}
         assert db.query(AiReader).one().next_try_at is not None
         fake.online = True
         while len(readings(db)) < 2 and time.monotonic() < deadline:
