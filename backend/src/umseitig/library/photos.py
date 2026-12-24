@@ -476,7 +476,7 @@ def patch_photo(db: Session, user: User, photo_id: uuid.UUID, body: PhotoPatch) 
 
 
 def bulk_edit(db: Session, user: User, body: BulkIn, batch: uuid.UUID | None = None) -> BulkResult:
-    # shortcut: several queries per photo in bulk (1,000 photos: about 2 s on SQLite, which is
+    # shortcut: several queries per photo in bulk (1,000 photos take 2 to 6 s on SQLite, which is
     # write-locked meanwhile), preload memberships and tags if that gets too slow
     ops = body.set
     sent = ops.model_fields_set
