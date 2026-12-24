@@ -63,7 +63,7 @@ spec:
           {{- end }}
           image: {{ include "umseitig.image" . | quote }}
           imagePullPolicy: {{ include "umseitig.pullPolicy" . }}
-          command:
+          args:
             - umseitig
             - serve
             - --no-worker

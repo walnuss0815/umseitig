@@ -35,8 +35,10 @@ tests:
           path: spec.template.spec.enableServiceLinks
           value: false
       - equal:
-          path: spec.template.spec.containers[0].command
+          path: spec.template.spec.containers[0].args
           value: [umseitig, serve, --no-worker]
+      - notExists:
+          path: spec.template.spec.containers[0].command
       - equal:
           path: spec.template.spec.containers[0].resources.limits.cpu
           value: "2"
@@ -110,8 +112,10 @@ tests:
           path: spec.template.spec.terminationGracePeriodSeconds
           value: 120
       - equal:
-          path: spec.template.spec.containers[0].command
+          path: spec.template.spec.containers[0].args
           value: [umseitig, worker]
+      - notExists:
+          path: spec.template.spec.containers[0].command
       - equal:
           path: spec.template.spec.containers[0].livenessProbe.exec.command
           value: [umseitig, worker, --check-heartbeat]
