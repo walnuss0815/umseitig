@@ -57,6 +57,7 @@ ADD --checksum=sha256:df53b42101d5b9eaf9acbfb88b82aed9ea491118c2f81b981571f971ce
     /app/models/orientation.onnx
 COPY --from=py /app/.venv /app/.venv
 COPY --from=web /web/build /app/static
+COPY LICENSE NOTICE /app/
 COPY --from=places /out /app/data
 USER 1000:1000
 VOLUME ["/data", "/import", "/export"]

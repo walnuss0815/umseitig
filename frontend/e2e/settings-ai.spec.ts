@@ -265,6 +265,10 @@ test('the settings are usable on a phone and the About page names its sources', 
 	}
 	await expect(page.getByTestId('credit-geonames')).toContainText('CC BY 4.0');
 	await expect(page.getByTestId('credit-gemma')).toContainText('Apache-2.0');
+	const licences = page.getByTestId('third-party-licenses');
+	const response = await page.request.get((await licences.getAttribute('href'))!);
+	expect(response.ok()).toBe(true);
+	expect(await response.text()).toContain('maplibre-gl');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(
 		false
 	);

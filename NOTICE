@@ -52,6 +52,15 @@ MapLibre GL JS
   The map shows map data (c) OpenMapTiles and (c) OpenStreetMap contributors
   with the default OpenFreeMap styles; the style names its own attribution.
 
+Web app libraries
+  The license texts of the npm packages bundled into the web app are in
+  THIRD_PARTY_LICENSES.md, which the app serves next to index.html and the
+  image keeps in /app/static. Two CSS sources are not in that file:
+  Tailwind CSS (the preflight reset), Copyright (c) Tailwind Labs, Inc., MIT
+  License, https://github.com/tailwindlabs/tailwindcss, and tw-animate-css,
+  Copyright (c) Wombosvideo, MIT License,
+  https://github.com/Wombosvideo/tw-animate-css
+
 hacdias/webdav
   The optional `webdav` profile of the Compose file runs the official image
   ghcr.io/hacdias/webdav as a separate container. It is not part of the

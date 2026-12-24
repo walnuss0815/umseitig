@@ -740,6 +740,7 @@
 	"about_llamacpp": "The model server of the Compose file, a separate container. It is not part of the Umseitig image.",
 	"about_webdav": "An optional WebDAV server (the webdav profile of the Compose file) that scanners can write to, a separate container. It is not part of the Umseitig image.",
 	"about_gemma": "The default reader model (Gemma 4 E4B, GGUF files by unsloth). It is downloaded on first start into the models volume and is not part of the Umseitig image.",
+	"about_libraries": "Licences of the libraries in the web app",
 	"ai_title": "AI",
 	"ai_intro": "Models read the writing on backs and the captions and date stamps on fronts. What they read is only ever offered as suggestions that you accept or ignore.",
 	"ai_load_failed": "The AI settings could not be loaded.",

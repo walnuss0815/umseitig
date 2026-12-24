@@ -114,4 +114,15 @@
 			</ul>
 		</Card.Content>
 	</Card.Root>
+	<p class="text-sm">
+		<a
+			href="/THIRD_PARTY_LICENSES.md"
+			target="_blank"
+			rel="external noopener noreferrer"
+			class="underline underline-offset-4"
+			data-testid="third-party-licenses"
+		>
+			{m.about_libraries()}
+		</a>
+	</p>
 </div>

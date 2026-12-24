@@ -740,6 +740,7 @@
 	"about_llamacpp": "Der Modellserver der Compose-Datei, ein eigener Container. Er gehört nicht zum Umseitig-Image.",
 	"about_webdav": "Ein optionaler WebDAV-Server (das Profil webdav der Compose-Datei), auf den Scanner schreiben können, ein eigener Container. Er gehört nicht zum Umseitig-Image.",
 	"about_gemma": "Das Standardmodell zum Lesen (Gemma 4 E4B, GGUF-Dateien von unsloth). Es wird beim ersten Start in das Volume models geladen und gehört nicht zum Umseitig-Image.",
+	"about_libraries": "Lizenzen der Bibliotheken in der Web-App",
 	"ai_title": "KI",
 	"ai_intro": "Modelle lesen die Schrift auf Rückseiten sowie Bildunterschriften und Datumsstempel auf Vorderseiten. Was sie lesen, wird nur als Vorschlag angeboten, den du übernimmst oder ignorierst.",
 	"ai_load_failed": "Die KI-Einstellungen konnten nicht geladen werden.",
