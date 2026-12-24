@@ -45,9 +45,12 @@ Support: Umseitig is maintained by one person in spare time. Issues are read, bu
 
 ## Quick start
 
-You need Docker with Compose.
+You need Docker with Compose and a checkout of a release (the latest is listed at https://github.com/walnuss0815/umseitig/releases).
 
 ```sh
+git clone https://github.com/walnuss0815/umseitig
+cd umseitig
+git checkout v<version>
 mkdir data import export
 sudo chown 1000:1000 data import export
 cp .env.example .env

@@ -8,11 +8,12 @@ Umseitig runs as one container (the app and its worker, with SQLite or PostgreSQ
 
 You need Docker with Compose, about 10 GB of free disk space for the image and the AI model, and a place for your photos.
 
-1. Get the files: clone the repository, or download `compose.yaml` and `.env.example` (and `webdav.yml` for the optional WebDAV server) into an empty folder.
+1. Get the files of a release, not of the head of `main`, which can be ahead of the published image. The releases are listed at https://github.com/walnuss0815/umseitig/releases. Clone the repository and check out the release, or download `compose.yaml` and `.env.example` (and `webdav.yml` for the optional WebDAV server) of that tag into an empty folder.
 
    ```sh
    git clone https://github.com/walnuss0815/umseitig
    cd umseitig
+   git checkout v<version>
    ```
 
 2. Create the folders and the settings file:
@@ -148,9 +149,12 @@ You need:
 
    Use an `httpRoute` instead of the `ingress` for the Gateway API. Both workloads need the same settings, so set `env` in both. Behind ingress-nginx also set `nginx.ingress.kubernetes.io/proxy-body-size: 15000m` in `server.ingress.annotations` (50 times the default `UMSEITIG_MAX_FILE_MB`; see [Install with Docker Compose](#install-with-docker-compose) for the reasoning). Set `models.enabled: false` to run without the AI model server, see [AI models](#ai-models).
 
-3. Install from the checkout:
+3. Install from a checkout of a release, not of the head of `main` (the releases are listed at https://github.com/walnuss0815/umseitig/releases). Save `values.yaml` inside the clone, or pass its path to `-f`:
 
    ```sh
+   git clone https://github.com/walnuss0815/umseitig
+   cd umseitig
+   git checkout v<version>
    helm install umseitig ./charts/umseitig -f values.yaml
    ```
 
