@@ -214,6 +214,39 @@ def test_purge_drops_kept_failed_jobs_of_gone_sides_and_old_edits(
     assert {j.dedupe_key for j in db.query(Job)} == {k for k, keep in kinds.items() if keep}
 
 
+def add_failed(db: Session, key: str | None, type_: str = "analysis.front") -> None:
+    row = load(db, add(db, dedupe_key=key))
+    row.type, row.state = type_, "failed"
+    row.updated_at = NOW - KEEP_FINISHED - MINUTE
+    db.commit()
+
+
+def test_purge_drops_kept_failed_jobs_with_an_unparsable_key(
+    db: Session, engine: Engine, settings: Settings
+) -> None:
+    front = make_photo(db, settings).front
+    live = f"analysis:{front.id}:{front.edit_version}"
+    for key in (live, None, "analysis", "analysis:not-a-uuid:0", f"analysis:{front.id}:x"):
+        add_failed(db, key)
+    assert purge_finished(engine, NOW) == 4
+    assert [j.dedupe_key for j in db.query(Job)] == [live]
+
+
+def test_purge_looks_at_the_kept_failed_jobs_in_chunks(
+    db: Session, engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(queue, "CHUNK", 2)
+    live = [
+        f"analysis:{front.id}:{front.edit_version}"
+        for front in (make_photo(db, settings).front for _ in range(3))
+    ]
+    gone = [f"analysis:{uuid.uuid4()}:0" for _ in range(5)]
+    for key in (*live, *gone):
+        add_failed(db, key)
+    assert purge_finished(engine, NOW) == 5
+    assert {j.dedupe_key for j in db.query(Job)} == set(live)
+
+
 def test_lock_exclusive_and_takeover(engine: Engine) -> None:
     ttl = 30 * timedelta(seconds=1)
     assert acquire_lock(engine, "scan", "A", ttl, NOW)

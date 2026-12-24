@@ -27,9 +27,11 @@ BACKOFF = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=25))
 LEASE = timedelta(seconds=60)
 HEARTBEAT_SECONDS = 20
 KEEP_FINISHED = timedelta(days=7)
-# a failed job of these types stays while its side exists at the edit version of its key (the second
-# and third part of the key): the key keeps the schedulers from queueing the version again
+# a failed job of these types stays while its side (second part of the key) exists at the edit
+# version in the key (third part): the key keeps the schedulers from queueing that version again.
+# Unparsable keys are dropped.
 KEEP_FAILED = ("analysis.front", "orientation.detect")
+CHUNK = 1000  # ids per query, well below the bind-parameter limit of SQLite and psycopg
 # model jobs run on a loop of their own, so a slow or offline model never holds up imports,
 # previews or exports
 AI_TYPES = ("ai.*",)
@@ -251,20 +253,22 @@ def purge_finished(engine: Engine, now: datetime) -> int:
             )
         ).all()
         wanted = {job_id: _side_version(key) for job_id, key in kept}
-        sides = {side for side, _ in filter(None, wanted.values())}
-        live = (
-            {
+        sides = list({side for side, _ in filter(None, wanted.values())})
+        live: set[tuple[UUID, int]] = set()
+        for start in range(0, len(sides), CHUNK):
+            live.update(
                 (side, version)
                 for side, version in conn.execute(
-                    select(PhotoSide.id, PhotoSide.edit_version).where(PhotoSide.id.in_(sides))
+                    select(PhotoSide.id, PhotoSide.edit_version).where(
+                        PhotoSide.id.in_(sides[start : start + CHUNK])
+                    )
                 )
-            }
-            if sides
-            else set()
-        )
+            )
         stale = [job_id for job_id, side in wanted.items() if side not in live]
-        if stale:
-            removed += conn.execute(delete(Job).where(Job.id.in_(stale))).rowcount
+        for start in range(0, len(stale), CHUNK):
+            removed += conn.execute(
+                delete(Job).where(Job.id.in_(stale[start : start + CHUNK]))
+            ).rowcount
     return removed
 
 
