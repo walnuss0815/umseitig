@@ -77,6 +77,12 @@ async function openPairs(request: APIRequestContext): Promise<{ items: Pair[]; c
 const between = (items: Pair[], x: string, y: string) =>
 	items.find((p) => [p.a.id, p.b.id].sort().join() === [x, y].sort().join());
 
+// A write waits for a background job that holds the database, up to the busy timeout of the server:
+// its toast and its effect come only then.
+const BACKGROUND = 30_000;
+const decided = (x: string, y: string) =>
+	expect.poll(() => isOpen(x, y), { timeout: BACKGROUND }).toBe(false);
+
 const isOpen = async (x: string, y: string) =>
 	between((await openPairs(admin.request)).items, x, y) !== undefined;
 
@@ -353,9 +359,9 @@ test('"Not a duplicate" asks first, decides a pair, and can be undone', async ()
 	await page.keyboard.press('n');
 	await expect(asked(page).getByRole('button', { name: m.duplicates_not_duplicate })).toBeFocused();
 	await page.keyboard.press('Enter');
+	await decided(x, z);
 	await expect(page.getByText(m.duplicates_not_duplicate_done)).toBeVisible();
 	await expect(badge(page)).toHaveText(String(count - 1));
-	expect(await isOpen(x, z)).toBe(false);
 	// it cannot be merged
 	const refused = await admin.request.post(`/api/v1/duplicates/${pair.a.id}/${pair.b.id}/merge`, {
 		headers: HEADERS,
@@ -365,8 +371,8 @@ test('"Not a duplicate" asks first, decides a pair, and can be undone', async ()
 
 	// the toast takes it back, and the page is at the pair again
 	await page.getByRole('button', { name: m.duplicates_undo }).click();
+	await expect.poll(() => isOpen(x, z), { timeout: BACKGROUND }).toBe(true);
 	await expect(page.getByText(m.duplicates_reopened)).toBeVisible();
-	expect(await isOpen(x, z)).toBe(true);
 	await expect(badge(page)).toHaveText(String(count));
 	await expect
 		.poll(async () =>
@@ -380,15 +386,15 @@ test('"Not a duplicate" asks first, decides a pair, and can be undone', async ()
 	// decided again, this time with the button
 	await page.getByTestId('not-duplicate').click();
 	await asked(page).getByRole('button', { name: m.duplicates_not_duplicate }).click();
+	await decided(x, z);
 	// the toast of the first decision may still be there
 	await expect(page.getByText(m.duplicates_not_duplicate_done).last()).toBeVisible();
-	await expect.poll(() => isOpen(x, z)).toBe(false);
 
 	const [, y, w] = second;
 	await showPair(page, y, w);
 	await page.getByTestId('not-duplicate').click();
 	await asked(page).getByRole('button', { name: m.duplicates_not_duplicate }).click();
-	await expect.poll(() => isOpen(y, w)).toBe(false);
+	await decided(y, w);
 	await page.close();
 });
 
