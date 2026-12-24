@@ -39,7 +39,7 @@ EOF
 
 FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libimage-exiftool-perl \
+    && apt-get install -y --no-install-recommends libimage-exiftool-perl tini \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir /data /import /export /app /app/models \
     && chown 1000:1000 /data /import /export
@@ -63,4 +63,6 @@ VOLUME ["/data", "/import", "/export"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=4)"]
+# an init as PID 1 reaps the decode children a crashed worker leaves behind
+ENTRYPOINT ["tini", "--"]
 CMD ["umseitig", "serve"]
