@@ -1,5 +1,6 @@
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -11,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from tests import jobhelpers
+from tests.suggesthelpers import make_photo
 from umseitig.config import Settings
 from umseitig.jobs import queue, registry, worker
 from umseitig.jobs.locks import acquire_lock, release_lock
@@ -172,11 +174,15 @@ def test_purge_finished(db: Session, engine: Engine) -> None:
     assert {j.id for j in db.query(Job)} == {recent, queued}
 
 
-def test_purge_keeps_failed_jobs_that_block_a_new_queueing(db: Session, engine: Engine) -> None:
+def test_purge_keeps_failed_jobs_that_block_a_new_queueing(
+    db: Session, engine: Engine, settings: Settings
+) -> None:
+    front = make_photo(db, settings).front
+    version = front.edit_version
     kinds = {
-        add(db, run_after=NOW): "analysis.front",
-        add(db, run_after=NOW): "orientation.detect",
-        add(db, run_after=NOW): "test.echo",
+        add(db, dedupe_key=f"analysis:{front.id}:{version}"): "analysis.front",
+        add(db, dedupe_key=f"orientation:{front.id}:{version}:rev"): "orientation.detect",
+        add(db): "test.echo",
     }
     for job_id, type_ in kinds.items():
         row = load(db, job_id)
@@ -185,6 +191,27 @@ def test_purge_keeps_failed_jobs_that_block_a_new_queueing(db: Session, engine: 
         db.commit()
     assert purge_finished(engine, NOW) == 1
     assert {j.type for j in db.query(Job)} == {"analysis.front", "orientation.detect"}
+
+
+def test_purge_drops_kept_failed_jobs_of_gone_sides_and_old_edits(
+    db: Session, engine: Engine, settings: Settings
+) -> None:
+    front = make_photo(db, settings).front
+    kinds = {
+        f"analysis:{front.id}:{front.edit_version}": True,
+        f"orientation:{front.id}:{front.edit_version}:rev": True,
+        f"analysis:{uuid.uuid4()}:0": False,  # the side is gone
+        f"orientation:{front.id}:{front.edit_version + 1}:rev": False,  # an edit made it stale
+    }
+    for key in kinds:
+        job_id = add(db, dedupe_key=key)
+        row = load(db, job_id)
+        row.type = "analysis.front" if key.startswith("analysis") else "orientation.detect"
+        row.state = "failed"
+        row.updated_at = NOW - KEEP_FINISHED - MINUTE
+        db.commit()
+    assert purge_finished(engine, NOW) == 2
+    assert {j.dedupe_key for j in db.query(Job)} == {k for k, keep in kinds.items() if keep}
 
 
 def test_lock_exclusive_and_takeover(engine: Engine) -> None:

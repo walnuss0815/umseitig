@@ -9,7 +9,7 @@ from sqlalchemy import ColumnElement, Engine, and_, delete, not_, or_, select, t
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from umseitig.models import Job
+from umseitig.models import Job, PhotoSide
 from umseitig.models import now as utcnow
 
 
@@ -27,7 +27,8 @@ BACKOFF = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=25))
 LEASE = timedelta(seconds=60)
 HEARTBEAT_SECONDS = 20
 KEEP_FINISHED = timedelta(days=7)
-# a failed job of these types stays: its key keeps the schedulers from queueing the version again
+# a failed job of these types stays while its side exists at the edit version of its key (the second
+# and third part of the key): the key keeps the schedulers from queueing the version again
 KEEP_FAILED = ("analysis.front", "orientation.detect")
 # model jobs run on a loop of their own, so a slow or offline model never holds up imports,
 # previews or exports
@@ -235,12 +236,42 @@ def retry_later(engine: Engine, job_id: UUID, worker: str, delay: timedelta, now
 
 
 def purge_finished(engine: Engine, now: datetime) -> int:
+    cutoff = now - KEEP_FINISHED
     with engine.begin() as conn:
-        result = conn.execute(
+        removed = conn.execute(
             delete(Job).where(
                 Job.state.in_(("done", "failed")),
-                Job.updated_at < now - KEEP_FINISHED,
+                Job.updated_at < cutoff,
                 not_(and_(Job.state == "failed", Job.type.in_(KEEP_FAILED))),
             )
+        ).rowcount
+        kept = conn.execute(
+            select(Job.id, Job.dedupe_key).where(
+                Job.state == "failed", Job.type.in_(KEEP_FAILED), Job.updated_at < cutoff
+            )
+        ).all()
+        wanted = {job_id: _side_version(key) for job_id, key in kept}
+        sides = {side for side, _ in filter(None, wanted.values())}
+        live = (
+            {
+                (side, version)
+                for side, version in conn.execute(
+                    select(PhotoSide.id, PhotoSide.edit_version).where(PhotoSide.id.in_(sides))
+                )
+            }
+            if sides
+            else set()
         )
-    return result.rowcount
+        stale = [job_id for job_id, side in wanted.items() if side not in live]
+        if stale:
+            removed += conn.execute(delete(Job).where(Job.id.in_(stale))).rowcount
+    return removed
+
+
+def _side_version(key: str | None) -> tuple[UUID, int] | None:
+    """The side and edit version of `analysis:<side>:<n>` and `orientation:<side>:<n>:<model>`."""
+    try:
+        _, side, version, *_ = (key or "").split(":")
+        return UUID(side), int(version)
+    except ValueError:
+        return None
