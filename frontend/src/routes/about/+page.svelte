@@ -116,7 +116,7 @@
 	</Card.Root>
 	<p class="text-sm">
 		<a
-			href="/THIRD_PARTY_LICENSES.md"
+			href="/THIRD_PARTY_LICENSES.txt"
 			target="_blank"
 			rel="external noopener noreferrer"
 			class="underline underline-offset-4"

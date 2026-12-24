@@ -25,7 +25,7 @@ export default defineConfig({
 			emitTsDeclarations: true
 		})
 	],
-	build: { license: { fileName: 'THIRD_PARTY_LICENSES.md' } },
+	build: { license: { fileName: 'THIRD_PARTY_LICENSES.txt' } },
 	server: {
 		proxy: {
 			'/api': 'http://localhost:8080',

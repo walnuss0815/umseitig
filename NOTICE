@@ -54,7 +54,7 @@ MapLibre GL JS
 
 Web app libraries
   The license texts of the npm packages bundled into the web app are in
-  THIRD_PARTY_LICENSES.md, which the app serves next to index.html and the
+  THIRD_PARTY_LICENSES.txt, which the app serves next to index.html and the
   image keeps in /app/static. Two CSS sources are not in that file:
   Tailwind CSS (the preflight reset), Copyright (c) Tailwind Labs, Inc., MIT
   License, https://github.com/tailwindlabs/tailwindcss, and tw-animate-css,
