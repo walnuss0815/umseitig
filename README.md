@@ -74,6 +74,6 @@ Without Nix you need Python 3.14, [uv](https://docs.astral.sh/uv/), Node.js 24, 
 
 CI scans the repository, the Helm chart and the image with Trivy (`trivy.yaml`; `bash scripts/test-trivy-gate.sh` tests the policy) and fails on a fixable HIGH or CRITICAL finding. An accepted exception goes into `.trivyignore.yaml` with a reason (`statement`), the affected package (`purls`, with version) and an `expired_at` date.
 
-The frontend pins pnpm through `packageManager` (10.33.0). `frontend/.npmrc` turns off pnpm's switch to that version, so a different pnpm 10 works too.
+The frontend pins pnpm through `packageManager` in `frontend/package.json`. `frontend/.npmrc` turns off pnpm's switch to that version, so a different pnpm 10 works too.
 
 Run the backend suite in parallel with `pytest -n 4` (with PostgreSQL every worker uses its own database `<name>_gw0`, `<name>_gw1`, …, created on demand). Every backend test has a 120 s limit (`timeout` in `backend/pyproject.toml`); raise it for a slow test with `@pytest.mark.timeout(300)`.
