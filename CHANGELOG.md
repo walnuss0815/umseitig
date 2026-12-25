@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.0.0](https://github.com/walnuss0815/umseitig/compare/v0.1.0...v1.0.0) (2026-12-25)
+## 1.0.0 (2026-12-25)
 
 
 ### Features
