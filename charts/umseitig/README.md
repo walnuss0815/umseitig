@@ -1,7 +1,7 @@
 # umseitig
 
 <!-- x-release-please-start-version -->
-![Version](https://img.shields.io/static/v1?label=Version&message=0.1.0&color=informational&style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
+![Version](https://img.shields.io/static/v1?label=Version&message=1.0.0&color=informational&style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 <!-- x-release-please-end -->
 
 Self-hosted app for scanned paper photos, with a separate worker and an optional bundled model server
