@@ -18,6 +18,25 @@ mkdir -p "$schemas"
 
 fail() { echo "FAIL ${chart#"$root"/}: $*" >&2; exit 1; }
 
+# The schema hosts refuse bursts from shared CI runners now and then. Only a failed download is
+# tried again, after a pause; the cache keeps what came through, and a real error fails at once.
+validate() {
+  local out pause
+  for pause in 10 30 60 0; do
+    if out=$(kubeconform -strict -summary -cache "$schemas" -kubernetes-version "$1" \
+      -schema-location default \
+      -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+      "$tmp/rendered.yaml" 2>&1); then
+      echo "$out" >&2
+      return 0
+    fi
+    echo "$out" >&2
+    grep -q 'failed downloading schema' <<<"$out" && [[ $pause -gt 0 ]] || return 1
+    echo "schema download failed, trying again in ${pause}s" >&2
+    sleep "$pause"
+  done
+}
+
 shopt -s nullglob
 files=("$chart"/ci/*-values.yaml)
 [[ ${#files[@]} -gt 0 ]] || fail "no ci/*-values.yaml"
@@ -30,10 +49,7 @@ for f in "${files[@]}"; do
   fi
   ! grep -q 'external-secrets.io' "$tmp/rendered.yaml" || fail "$ci: no External Secrets Operator resources"
   for v in $KUBERNETES_VERSIONS; do
-    kubeconform -strict -summary -cache "$schemas" -kubernetes-version "$v" \
-      -schema-location default \
-      -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-      "$tmp/rendered.yaml" >&2 || fail "$ci: kubeconform $v"
+    validate "$v" || fail "$ci: kubeconform $v"
   done
 done
 
