@@ -19,6 +19,7 @@ pnpm-debug.log*
 /data/
 /import/
 /export/
+backup/
 
 # Frontend build output
 frontend/build/
