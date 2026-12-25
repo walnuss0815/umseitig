@@ -12,8 +12,9 @@ root=$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")
 chart=$root/charts/umseitig
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-# one schema download per URL for all ci files instead of one per render
-mkdir "$tmp/schemas"
+# one schema download per URL for all ci files instead of one per render; KUBECONFORM_CACHE keeps them across runs
+schemas=${KUBECONFORM_CACHE:-$tmp/schemas}
+mkdir -p "$schemas"
 
 fail() { echo "FAIL ${chart#"$root"/}: $*" >&2; exit 1; }
 
@@ -29,7 +30,7 @@ for f in "${files[@]}"; do
   fi
   ! grep -q 'external-secrets.io' "$tmp/rendered.yaml" || fail "$ci: no External Secrets Operator resources"
   for v in $KUBERNETES_VERSIONS; do
-    kubeconform -strict -summary -cache "$tmp/schemas" -kubernetes-version "$v" \
+    kubeconform -strict -summary -cache "$schemas" -kubernetes-version "$v" \
       -schema-location default \
       -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
       "$tmp/rendered.yaml" >&2 || fail "$ci: kubeconform $v"

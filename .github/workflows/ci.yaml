@@ -263,7 +263,23 @@ jobs:
           echo "${HELM_SCHEMA_SHA256}  $RUNNER_TEMP/schema.tgz" | sha256sum -c -
           mkdir -p "$plugins/helm-values-schema-json"
           tar -xzf "$RUNNER_TEMP/schema.tgz" -C "$plugins/helm-values-schema-json"
+      - name: Find the kubeconform schema cache key
+        id: schemas
+        run: |
+          crd=$(grep -F 'CRDs-catalog' scripts/check-chart.sh | sha256sum | cut -c1-16)
+          prefix="kubeconform-schemas-${KUBECONFORM_VERSION}-${KUBERNETES_VERSIONS// /-}-"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}${crd}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kubeconform-schemas
+          key: ${{ steps.schemas.outputs.key }}
+          restore-keys: |
+            ${{ steps.schemas.outputs.prefix }}
+            kubeconform-schemas-${{ env.KUBECONFORM_VERSION }}-
       - run: scripts/check-chart.sh
+        env:
+          KUBECONFORM_CACHE: ${{ runner.temp }}/kubeconform-schemas
 
   kind:
     needs: [chart]
