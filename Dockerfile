@@ -24,8 +24,8 @@ RUN uv sync --locked --no-dev --no-editable
 # nothing. Setting only one of the two fails the build. Override with
 #   --build-arg PLACES_URL=<asset url> --build-arg PLACES_SHA256=<its sha256>
 FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS places
-ARG PLACES_URL=
-ARG PLACES_SHA256=
+ARG PLACES_URL=https://github.com/walnuss0815/umseitig/releases/download/places-2026-12-25/places-2026-12-25.sqlite
+ARG PLACES_SHA256=463c815908155980d7e573911baf12bb44fce96fe8f0bbe5d4955ce30a1484dd
 RUN mkdir /out && python - <<'EOF'
 import hashlib, os, sys, urllib.request
 url, want = os.environ["PLACES_URL"], os.environ["PLACES_SHA256"]
