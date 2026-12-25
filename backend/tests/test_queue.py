@@ -294,8 +294,11 @@ def test_unknown_type_fails(settings: Settings, db: Session) -> None:
 
 
 def test_handler_retry_later_and_error(settings: Settings, db: Session) -> None:
+    retried = threading.Event()
+
     @registry.register("test.retry")
     def _retry(_: dict[str, object]) -> None:
+        retried.set()
         raise queue.RetryLater(timedelta(hours=1))
 
     @registry.register("test.error")
@@ -309,6 +312,8 @@ def test_handler_retry_later_and_error(settings: Settings, db: Session) -> None:
         settings,
         lambda: (
             load(db, error).error == "ValueError: bad input"
+            # a job that was never claimed is also queued with 0 attempts
+            and retried.is_set()
             and load(db, retry).state == "queued"
             and load(db, retry).attempts == 0
         ),
